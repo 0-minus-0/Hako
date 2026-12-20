@@ -145,7 +145,7 @@ its primary action is disabled; use Empty box or Single app.
   `Agent · TUI`, `Agent · Web UI`, `GUI app`, `TUI app` or `Empty box`.
 - **Icon**: extracted from the box into `~/.local/state/hako/icons/<box>.png`,
   else fetched automatically from the package desktop `URL=` / `pacman -Si`
-  homepage (same website icon discovery as **Change icon…**), else a monogram
+  homepage (same website icon discovery as **Edit box…**), else a monogram
   tile. The card uses this custom override if one is set, otherwise this
   extracted/site icon; the app-menu launcher uses the effective icon with the
   Hako badge.
@@ -172,73 +172,78 @@ the workspace first.
   `wl-clipboard`, so `wl-copy` / `wl-paste` work inside the box through the
   Wayland proxy.
 
-### Changing a box icon
+### Editing a box: icon, title, notes and command
 
-Select any boxed agent, custom app or Empty box and press `e` (**Change
-icon…**) — or choose the action in the detail drawer. The dialog offers:
+Press `e` (**Edit box — icon, title & notes…**) on any boxed card or choose it
+in the detail drawer. One dialog edits everything in one save:
 
-- **Choose image file…** — opens Omarchy's file chooser for a PNG, SVG, JPG/JPEG
-  or WebP image (max 4 MB).
-- **Full image link or website URL** — paste a full direct image URL (for example
-  `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/notion.png`) or a
-  website such as `https://notion.so`. Find icons and copy a full PNG/SVG link
-  from the dialog's clickable [dashboardicons.com](https://dashboardicons.com/)
-  link (it opens in your browser). For a website Hako tries the page's
-  `<link rel="apple-touch-icon">`, then `/apple-touch-icon.png`, then icon links,
-  then the Google favicon service (256 px). If none yields a valid image, paste
-  a direct PNG/SVG/JPG/WebP URL.
-- **Reset to default** — shown in the dialog when an override exists; removes
-  the override and restores the original icon. There is no separate `E` shortcut.
-
-Hako validates and converts the icon into a private PNG under
-`~/.local/state/hako/icons/overrides/<box>-<hash>.png`, updates the card and
-(for agent/app boxes) rebuilds the launcher icon with the Hako badge. Empty
-boxes only update their card icon because they have no launcher. Removing a box
-also cleans up its override.
-
-### Editing box name and info
-
-Press `m` (**Edit box info…**) on any boxed card or choose it in the detail
-drawer. The dialog edits:
-
-- **Name** — required display name shown on the card, detail title and launcher
-  (`<Name> (Hako)`); wrapper header and desktop database are refreshed.
+- **Icon** — preview plus **Choose image…** (PNG, SVG, JPG/JPEG or WebP, max
+  4 MB), **Icon or website URL** (full image URL or a website such as
+  `https://notion.so`), or **Reset** to the original icon. The dialog links to
+  [dashboardicons.com](https://dashboardicons.com/) for finding icon links.
+  For a website Hako tries `<link rel="apple-touch-icon">`, then
+  `/apple-touch-icon.png`, then icon links, then the Google favicon service;
+  otherwise paste a direct PNG/SVG/JPG/WebP URL.
+- **Title** — required display name shown on the card, detail title and
+  launcher (`<Name> (Hako)`).
 - **Tagline** — short subtitle on the card and launcher comment.
-- **Description / notes** — free-form notes shown at the top of the detail
-  drawer (up to 800 characters, multi-line).
+- **Description / notes** — multi-line notes shown at the top of the detail
+  drawer (up to 800 characters).
 - **Launch command** — app boxes only; validated inside the box before saving.
 
-Custom and Empty boxes update their `~/.local/state/hako/custom/<id>.json`.
-Built-in Hermes/OpenClaw overrides are written to
-`~/.local/state/hako/meta/<id>.json` and removed again when the fields match the
-built-in defaults. The internal `id`, container name, workspace folder and
-snapshots are never renamed.
+The dialog also explains the box's type (`Agent · TUI`, `Agent · Web UI`,
+`GUI app`, `TUI app`, `Empty box`). Choosing a file or resetting the icon only
+prepares a preview: **Save changes** commits metadata, command and icon
+together, rewrites the launcher once, and rolls back metadata/icons/launcher
+if validation or Incus fails. Cancel leaves the box untouched. Custom and
+Empty boxes update `~/.local/state/hako/custom/<id>.json`; built-in
+Hermes/OpenClaw overrides live in `~/.local/state/hako/meta/<id>.json` and are
+removed when fields match the built-in values again. Icon overrides are stored
+privately at `~/.local/state/hako/icons/overrides/<box>-<hash>.png`. The
+internal `id`, container name, workspace folder and snapshots never change.
+There is no separate `m` action.
 
-### Profile settings & resource limits
+### Profile settings and resource limits
 
-![Shared profile settings](../assets/screenshots/settings.png)
+![Settings — this box, defaults and all Incus profiles](../assets/screenshots/settings.png)
 
-Press `,` or click **Settings** in the header. The **Shared profile &
-resources** dialog edits the shared `hako-agent` Incus profile. Every Hako box
-uses the same profile, so the values are **per-box limits applied to all boxes**
-(for example RAM 3072 MiB gives each box its own 3 GiB cap, not 3 GiB shared
-total). Hako has no per-box override UI. The dialog shows the profile name,
-box/running counts and an expandable **Show profile** read-only limits preview.
+Press `,` or click **Settings** in the header. Settings has three tabs:
 
-- **RAM limit per box (MiB)** — default 4096 (4 GiB), 512..host RAM.
-- **CPU cores per box** — `0` = unlimited, or 1..host CPU cores (`limits.cpu`).
-- **Max processes per box** — `0` = unlimited, or 64..65536 (`limits.processes`).
-- **Allow swap** — `limits.memory.swap`.
-- **Start on boot** — `boot.autostart` (default off; legacy per-box overrides
-  are cleared so existing boxes inherit the profile value).
-- **Reset defaults** restores 4 GiB RAM, unlimited CPU/processes, swap on and
-  autostart off.
+- **This box** edits per-box overrides for the selected card: RAM limit (MiB,
+  512..host RAM), CPU cores (1..host CPUs), max processes (64..65536), allow
+  swap and start on boot. Every field shows its source — **Inherited from
+  `hako-agent` profile** (or Incus default) or **Box override**. Editing a
+  field creates a local override; **Reset** removes just that override and
+  restores the inherited value, while **Reset all box overrides** clears all
+  five. Overrides live in the instance's local Incus config
+  (`limits.memory`, `limits.cpu`, `limits.processes`, `limits.memory.swap`,
+  `boot.autostart`), so Incus applies them after profiles and memory/CPU/
+  process limits take effect live where supported. A box-local CPU or
+  process limit must be a positive value; use Reset to return to the profile
+  default (the profile's `0` means unlimited). Use 65536 processes for no
+  practical per-box cap.
+- **All Hako boxes** edits the shared `hako-agent` default profile: RAM
+  (default 4096 MiB), CPU cores (`0` = unlimited), max processes (`0` =
+  unlimited or 64..65536), swap and boot autostart. These are defaults for
+  every Hako box that inherits them — a 3 GiB setting gives each box its own
+  3 GiB cap, not a shared pool. Saving here updates `hako-agent` and never
+  erases per-box overrides; the dialog shows how many boxes inherit all
+  defaults and how many have overrides. **Reset defaults** restores 4 GiB RAM,
+  unlimited CPU/processes, swap on, autostart off.
+- **Incus profiles** explains the Incus model and lists **every** profile on
+  the host (not only `hako-agent`): `default` (Incus system profile),
+  `hako-agent` (Hako-managed), and any other profiles, with role, instance
+  count/list, config keys and devices. Selecting a profile shows its full
+  summary and the `incus profile show` command. The selected box's profile
+  chain (for example `default → hako-agent`) and whether local overrides apply
+  last are shown above the list. Only `hako-agent` defaults and per-box
+  overrides are editable; other profiles are read-only.
 
-Settings are validated and saved privately to
-`~/.local/state/hako/settings.json`; the backend re-renders the profile and
-edits `hako-agent`, so limits apply live to existing boxes where Incus supports
-it (memory, CPU affinity and process limits are applied live) and otherwise on
-the next start. Security-critical profile fields stay fixed and are not exposed.
+Settings defaults are validated and saved privately to
+`~/.local/state/hako/settings.json`; the backend re-renders `hako-agent` and
+rolls back on Incus failure. `settings.update_box` validates and applies
+local overrides with rollback on failure. Security-critical profile keys stay
+fixed and are not exposed. Ctrl+1/2/3 switches Settings tabs.
 
 ### Checkpoints
 

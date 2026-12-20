@@ -136,7 +136,7 @@ class BoxInfoTests(unittest.TestCase):
     def test_builtin_override_roundtrip_and_reset(self):
         base = dict(hako.CATALOG["hermes"])
         with mock.patch.object(hako_agents, "_wire_agent") as wire:
-            updated = hako._update_box_info("hermes", {
+            updated = hako._update_box("hermes", {
                 "name": "My Hermes", "tagline": "My tagline", "description": "Line 1\nLine 2",
             })
         wire.assert_called_once()
@@ -145,7 +145,7 @@ class BoxInfoTests(unittest.TestCase):
         self.assertEqual(hako._get_def("hermes")["description"], "Line 1\nLine 2")
         self.assertTrue(os.path.exists(os.path.join(hako_config.META_DIR, "hermes.json")))
         with mock.patch.object(hako_agents, "_wire_agent"):
-            hako._update_box_info("hermes", {
+            hako._update_box("hermes", {
                 "name": base["name"], "tagline": base["tagline"], "description": base["description"],
             })
         self.assertFalse(os.path.exists(os.path.join(hako_config.META_DIR, "hermes.json")))
@@ -162,7 +162,7 @@ class BoxInfoTests(unittest.TestCase):
             json.dump(defn, fh)
         with mock.patch.object(hako_agents, "_command_valid", return_value=True) as valid, \
              mock.patch.object(hako_agents, "_wire_agent") as wire:
-            updated = hako._update_box_info("custom-demo", {
+            updated = hako._update_box("custom-demo", {
                 "name": "Demo App", "tagline": "New tag", "description": "New notes",
                 "command": "demo --safe-flag",
             })
@@ -175,12 +175,82 @@ class BoxInfoTests(unittest.TestCase):
         self.assertEqual(saved["command"], "demo --safe-flag")
         with mock.patch.object(hako_agents, "_command_valid", return_value=False):
             with self.assertRaises(hako.SandboxError):
-                hako._update_box_info("custom-demo", {"name": "Broken", "command": "missing"})
+                hako._update_box("custom-demo", {"name": "Broken", "command": "missing"})
         self.assertEqual(hako._read_json(path, {})["name"], "Demo App")
 
     def test_builtin_rejects_launch_command_edit(self):
         with self.assertRaises(hako.SandboxError):
-            hako._update_box_info("hermes", {"name": "Hermes", "command": "evil"})
+            hako._update_box("hermes", {"name": "Hermes", "command": "evil"})
+
+
+class BoxEditTransactionTests(unittest.TestCase):
+    PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = self.tmp.name
+        self.patch = mock.patch.multiple(
+            hako_config,
+            STATE_DIR=os.path.join(base, "state"),
+            CUSTOM_DIR=os.path.join(base, "state", "custom"),
+            META_DIR=os.path.join(base, "state", "meta"),
+            RUNTIME_DIR=os.path.join(base, "state", "runtime"),
+            ICONS_DIR=os.path.join(base, "state", "icons"),
+            ICON_OVERRIDE_DIR=os.path.join(base, "state", "icons", "overrides"),
+            BASELINE_DIR=os.path.join(base, "state", "baseline"),
+            AGENTS_ROOT=os.path.join(base, "Agents"),
+            ICON_DIR=os.path.join(base, "icons"),
+            APPS_DIR=os.path.join(base, "applications"),
+            BIN_DIR=os.path.join(base, "bin"),
+        )
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        self.tmp.cleanup()
+
+    def test_icon_and_metadata_save_and_reset_together(self):
+        with mock.patch.object(hako_agents, "_load_icon_source", return_value=("png", self.PNG)), \
+             mock.patch.object(hako_agents, "_convert_icon_bytes_to_png", return_value=self.PNG), \
+             mock.patch.object(hako_agents, "_wire_agent") as wire:
+            updated = hako._update_box("hermes", {
+                "name": "My Hermes", "tagline": "Tag", "description": "Notes",
+                "icon_action": "file", "icon_path": "/tmp/icon.png",
+            })
+        wire.assert_called_once()
+        self.assertEqual(updated["name"], "My Hermes")
+        self.assertEqual(updated["tagline"], "Tag")
+        self.assertEqual(updated["description"], "Notes")
+        self.assertTrue(updated["custom_icon"])
+        self.assertEqual(len(hako._override_icon_files("hermes")), 1)
+        self.assertEqual(hako._get_def("hermes")["name"], "My Hermes")
+        with mock.patch.object(hako_agents, "_wire_agent") as wire:
+            reset = hako._update_box("hermes", {
+                "name": "My Hermes", "tagline": "Tag", "description": "Notes",
+                "icon_action": "reset",
+            })
+        self.assertTrue(reset["custom_icon"] is False)
+        self.assertEqual(hako._override_icon_files("hermes"), [])
+        self.assertEqual(reset["icon"], hako._get_def("hermes")["icon"])
+
+    def test_meta_and_icon_rollback_when_launcher_write_fails(self):
+        with mock.patch.object(hako_agents, "_load_icon_source", return_value=("png", self.PNG)), \
+             mock.patch.object(hako_agents, "_convert_icon_bytes_to_png", return_value=self.PNG), \
+             mock.patch.object(hako_agents, "_wire_agent"):
+            hako._update_box("hermes", {
+                "name": "First", "tagline": "Tag", "description": "Notes",
+                "icon_action": "file", "icon_path": "/tmp/icon.png",
+            })
+        icons_before = list(hako._override_icon_files("hermes"))
+        with mock.patch.object(hako_agents, "_wire_agent", side_effect=hako.SandboxError("launcher failed")):
+            with self.assertRaises(hako.SandboxError):
+                hako._update_box("hermes", {
+                    "name": "Second", "tagline": "Changed", "description": "Changed",
+                    "icon_action": "reset",
+                })
+        self.assertEqual(hako._get_def("hermes")["name"], "First")
+        self.assertEqual(hako._get_def("hermes")["tagline"], "Tag")
+        self.assertEqual(sorted(hako._override_icon_files("hermes")), sorted(icons_before))
 
 
 class GuiAppTests(unittest.TestCase):
@@ -311,7 +381,7 @@ class GuiRootCompatTests(unittest.TestCase):
                  mock.patch.object(hako_config, "RUNTIME_DIR", os.path.join(tmp, "runtime")), \
                  mock.patch.object(hako_agents, "_command_valid", return_value=True) as valid, \
                  mock.patch.object(hako_agents, "_wire_agent"):
-                updated = hako._update_box_info("custom-zed", {"command": "zeditor --new"})
+                updated = hako._update_box("custom-zed", {"command": "zeditor --new"})
             valid.assert_called_once_with(
                 "hako-custom-zed", "env ZED_ALLOW_ROOT=true zeditor --new")
             self.assertEqual(updated["command"], "env ZED_ALLOW_ROOT=true zeditor --new")
@@ -368,15 +438,17 @@ class SettingsTests(unittest.TestCase):
             hako_config.SETTINGS_FILE,
             hako_profiles._host_resources,
             hako_containers._containers_map,
+            hako_profiles._profiles_list,
         )
         hako_config.SETTINGS_FILE = os.path.join(self.tmp.name, "settings.json")
         self.host = {"cpus": 16, "memory_bytes": 32 * 1024 ** 3, "memory_mib": 32768}
         hako_profiles._host_resources = lambda: dict(self.host)
         hako_containers._containers_map = lambda: {}
+        hako_profiles._profiles_list = lambda: []
 
     def tearDown(self):
         (hako_config.SETTINGS_FILE, hako_profiles._host_resources,
-         hako_containers._containers_map) = self._saved
+         hako_containers._containers_map, hako_profiles._profiles_list) = self._saved
         self.tmp.cleanup()
 
     def test_settings_defaults_and_roundtrip(self):
@@ -413,16 +485,14 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(partial["memory_mib"], 4096)
         self.assertEqual(partial["cpu_cores"], 2)
 
-    def test_settings_update_applies_profile_and_clears_autostart_override(self):
+    def test_settings_update_profile_applies_without_clearing_overrides(self):
         hako._write_private(hako_config.SETTINGS_FILE, json.dumps(dict(hako.DEFAULT_SETTINGS)))
-        with mock.patch.object(hako_rpc, "_prepare_profile", return_value={"ok": True, "updated": True}) as prep, \
-             mock.patch.object(hako_rpc, "_clear_launch_autostart_overrides") as clear:
-            res = hako.rpc_settings_update({
+        with mock.patch.object(hako_rpc, "_prepare_profile", return_value={"ok": True, "updated": True}) as prep:
+            res = hako.rpc_settings_update_profile({
                 "memory_mib": 2048, "cpu_cores": 1, "max_processes": 1024,
                 "swap": False, "autostart": True,
             })
         prep.assert_called_once_with(force=True)
-        clear.assert_called_once_with()
         self.assertEqual(res["settings"]["memory_mib"], 2048)
         self.assertEqual(res["settings"]["cpu_cores"], 1)
         self.assertTrue(res["settings"]["autostart"])
@@ -431,6 +501,8 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(res["profile"]["name"], "hako-agent")
         self.assertIn("limits.memory: 2GiB", res["profile"]["limits"])
         self.assertIn('limits.cpu: "1"', res["profile"]["limits"])
+        self.assertIn("boxes", res)
+        self.assertIn("profiles", res)
 
     def test_profile_summary_reports_usage_and_limit_lines(self):
         settings = {
@@ -488,8 +560,149 @@ class SettingsTests(unittest.TestCase):
         hako._write_private(hako_config.SETTINGS_FILE, json.dumps(previous))
         with mock.patch.object(hako_rpc, "_prepare_profile", side_effect=[hako.SandboxError("incus failed"), {"ok": True}]):
             with self.assertRaises(hako.SandboxError):
-                hako.rpc_settings_update({"memory_mib": 2048})
+                hako.rpc_settings_update_profile({"memory_mib": 2048})
         self.assertEqual(hako._load_settings(), previous)
+
+    def test_box_effective_resources_sources_and_overrides(self):
+        profiles = {
+            "default": {"name": "default", "config": {}},
+            "hako-agent": {"name": "hako-agent", "config": {
+                "limits.memory": "4GiB", "limits.cpu": "2", "limits.memory.swap": "true",
+                "boot.autostart": "false",
+            }},
+        }
+        state = {
+            "exists": True, "status": "running", "profiles": ["default", "hako-agent"],
+            "config": {"limits.memory": "6GiB", "limits.cpu": "3"},
+            "expanded_config": {
+                "limits.memory": "6GiB", "limits.cpu": "3", "limits.memory.swap": "true",
+                "boot.autostart": "false",
+            },
+        }
+        defn = {"id": "demo", "container": "hako-demo", "type": "empty"}
+        info = hako_profiles._box_resource_state(defn, state, profiles)
+        self.assertEqual(info["effective"]["memory_mib"], 6144)
+        self.assertEqual(info["effective"]["cpu_cores"], 3)
+        self.assertEqual(info["effective"]["max_processes"], 0)
+        self.assertTrue(info["effective"]["swap"])
+        self.assertFalse(info["effective"]["autostart"])
+        self.assertTrue(info["has_override"]["memory_mib"])
+        self.assertTrue(info["has_override"]["cpu_cores"])
+        self.assertFalse(info["has_override"]["swap"])
+        self.assertEqual(info["sources"]["memory_mib"]["label"], "Box override")
+        self.assertEqual(info["sources"]["swap"]["name"], "hako-agent")
+        self.assertEqual(info["display"]["memory_mib"], "6 GiB")
+        self.assertEqual(info["display"]["max_processes"], "Unlimited")
+        self.assertEqual(info["overrides"]["memory_mib"], 6144)
+        self.assertIsNone(info["overrides"]["swap"])
+        self.assertEqual(info["inherited"]["memory_mib"], 4096)
+        self.assertEqual(info["inherited"]["cpu_cores"], 2)
+        self.assertEqual(info["inherit_sources"]["memory_mib"]["label"], "hako-agent profile")
+        self.assertEqual(info["inherit_sources"]["max_processes"]["label"], "Incus default")
+        self.assertEqual(info["sources"]["max_processes"]["label"], "Incus default")
+
+    def test_box_override_validation(self):
+        host = {"cpus": 8, "memory_mib": 16384, "memory_bytes": 16 * 1024 ** 3}
+        self.assertEqual(hako_profiles._validate_box_overrides({
+            "memory_mib": "2048", "cpu_cores": 2, "max_processes": "512",
+            "swap": False, "autostart": True,
+        }, host), {
+            "memory_mib": 2048, "cpu_cores": 2, "max_processes": 512,
+            "swap": False, "autostart": True,
+        })
+        self.assertEqual(hako_profiles._validate_box_overrides({"cpu_cores": None}, host), {"cpu_cores": None})
+        for bad in (
+            {"memory_mib": 256},
+            {"cpu_cores": 0},
+            {"cpu_cores": 9},
+            {"max_processes": 0},
+            {"max_processes": 32},
+            {"swap": "maybe"},
+            {"unknown": 1},
+        ):
+            with self.assertRaises(hako.SandboxError):
+                hako_profiles._validate_box_overrides(bad, host)
+
+    def test_apply_box_overrides_sets_unsets_and_rolls_back(self):
+        calls = []
+        container = "hako-demo"
+        state = {"hako-demo": {"exists": True, "config": {"limits.memory": "4GiB"}}}
+        host = {"cpus": 8, "memory_mib": 16384, "memory_bytes": 16 * 1024 ** 3}
+
+        def fake_incus(args, timeout=120, input_text=None, binary=False):
+            calls.append(args)
+            return 0, "", ""
+
+        with mock.patch.object(hako_profiles, "_host_resources", return_value=host), \
+             mock.patch.object(hako_containers, "_containers_map", return_value=state), \
+             mock.patch.object(hako_profiles, "_incus", side_effect=fake_incus):
+            hako_profiles._apply_box_overrides(container, {
+                "memory_mib": 2048, "cpu_cores": 1, "max_processes": 256,
+                "swap": False, "autostart": True,
+            })
+        self.assertIn(["config", "set", container, "limits.memory=2GiB"], calls)
+        self.assertIn(["config", "set", container, "limits.cpu=1"], calls)
+        self.assertIn(["config", "set", container, "limits.processes=256"], calls)
+        self.assertIn(["config", "set", container, "limits.memory.swap=false"], calls)
+        self.assertIn(["config", "set", container, "boot.autostart=true"], calls)
+
+        calls.clear()
+
+        def fake_incus_fail(args, timeout=120, input_text=None, binary=False):
+            calls.append(args)
+            if args[-1] == "limits.processes=128":
+                return 1, "", "invalid value"
+            return 0, "", ""
+
+        with mock.patch.object(hako_profiles, "_host_resources", return_value=host), \
+             mock.patch.object(hako_containers, "_containers_map", return_value={
+                 "hako-demo": {"exists": True, "config": {"limits.cpu": "1"}},
+             }), \
+             mock.patch.object(hako_profiles, "_incus", side_effect=fake_incus_fail):
+            with self.assertRaises(hako.SandboxError):
+                hako_profiles._apply_box_overrides("hako-demo", {
+                    "memory_mib": 2048, "cpu_cores": 2, "max_processes": 128,
+                })
+        # Earlier changes are rolled back in reverse order.
+        self.assertIn(["config", "set", "hako-demo", "limits.cpu=1"], calls)
+        self.assertIn(["config", "unset", "hako-demo", "limits.memory"], calls)
+
+    def test_profile_rows_expose_all_profiles_and_usage(self):
+        rows = hako_profiles._profile_rows([
+            {"name": "default", "description": "Default Incus profile", "config": {},
+             "devices": {}, "used_by": ["/1.0/instances/other"]},
+            {"name": "hako-agent", "description": "Hako", "config": {
+                "limits.memory": "4GiB", "limits.cpu": "2", "security.privileged": "false",
+                "cloud-init.vendor-data": "x" * 4000,
+             }, "devices": {"workspace": {"type": "proxy", "listen": "unix:/mnt/w"}},
+             "used_by": ["/1.0/instances/hako-hermes"]},
+        ])
+        self.assertEqual([r["name"] for r in rows], ["hako-agent", "default"])
+        self.assertEqual(rows[1]["role"], "Incus default")
+        self.assertEqual(rows[0]["role"], "Hako managed")
+        self.assertEqual(rows[0]["used_by"], ["hako-hermes"])
+        self.assertEqual(rows[0]["hako_boxes"], ["hako-hermes"])
+        keys = [i["key"] for i in rows[0]["config_items"]]
+        self.assertIn("limits.memory", keys)
+        self.assertIn("security.privileged", keys)
+        cloud = next(i for i in rows[0]["config_items"] if i["key"] == "cloud-init.vendor-data")
+        self.assertIn("inline cloud-init data", cloud["value"])
+        self.assertEqual(rows[0]["devices"][0]["name"], "workspace")
+
+    def test_box_kind_descriptions_distinguish_agent_app_and_interface(self):
+        hermes = hako._box_kind({"id": "hermes", "builtin": True, "type": "tui"})
+        openclaw = hako._box_kind({"id": "openclaw", "builtin": True, "type": "gui"})
+        zed = hako._box_kind({"id": "custom-zed", "type": "gui", "package": "zed"})
+        btop = hako._box_kind({"id": "custom-btop", "type": "tui", "package": "btop"})
+        empty = hako._box_kind({"id": "empty-demo", "type": "empty"})
+        self.assertIn("terminal", hermes["kind_description"])
+        self.assertIn("dashboard", openclaw["kind_description"])
+        self.assertIn("desktop", zed["kind_description"])
+        self.assertIn("terminal", btop["kind_description"])
+        self.assertIn("workbench", empty["kind_description"])
+        for info in (hermes, openclaw, zed, btop, empty):
+            self.assertTrue(info["kind_description"])
+            self.assertTrue(info["open_label"])
 
     def test_empty_box_catalog_and_tools(self):
         # Empty boxes are user-created named definitions, not a fixed card.

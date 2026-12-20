@@ -193,6 +193,17 @@ BorderSurface {
             value: app.badgeLabel(app.currentAgent())
             valueColor: app.kindColor(app.currentAgent())
           }
+          Text {
+            visible: app.currentAgent() !== null && app.currentAgent().newBox !== true
+            width: parent.width
+            text: app.currentAgent() ? String(app.currentAgent().kind_description || "") : ""
+            color: app.dim
+            font.family: app.fontFamily
+            font.pixelSize: Math.max(9, Style.font.caption - 1)
+            wrapMode: Text.WordWrap
+            lineHeight: 1.1
+            bottomPadding: Style.space(3)
+          }
           FactRow {
             app: detailCard.app
             label: "machine"

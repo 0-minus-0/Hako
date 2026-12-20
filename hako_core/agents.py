@@ -149,8 +149,10 @@ def _clean_info_multiline(value, label, limit):
     return text
 
 
-def _update_box_info(agent_id, params):
+def _update_box(agent_id, params):
+    """Single transactional mutation for box text, command and icon."""
     defn = _get_def(agent_id)
+    agent_id = defn["id"]
     params = params if isinstance(params, dict) else {}
     new_name = _clean_info_single(
         params.get("name", defn.get("name", agent_id)), "Box name", config.INFO_MAX_NAME, required=True)
@@ -167,6 +169,24 @@ def _update_box_info(agent_id, params):
         container = defn["container"]
         if not _command_valid(container, command):
             raise SandboxError("command not found in box: %s" % command)
+    icon_action = str(params.get("icon_action", "keep") or "keep").strip().lower()
+    if icon_action not in ("keep", "file", "url", "reset"):
+        raise SandboxError("unknown icon action")
+    new_png = None
+    icon_source = ""
+    if icon_action == "file":
+        path = str(params.get("icon_path", "")).strip()
+        if not path:
+            raise SandboxError("choose an image file")
+        ext, raw = _load_icon_source(path)
+        new_png = _convert_icon_bytes_to_png(ext, raw, 512)
+        icon_source = path
+    elif icon_action == "url":
+        value = str(params.get("icon_url", "")).strip()
+        if not value:
+            raise SandboxError("enter an icon URL or website URL")
+        ext, raw, icon_source = _resolve_icon_from_url(value)
+        new_png = _convert_icon_bytes_to_png(ext, raw, 512)
     values = {"name": new_name, "tagline": new_tagline, "description": new_description}
     if defn.get("builtin", False):
         base = config.CATALOG.get(agent_id, {})
@@ -174,30 +194,121 @@ def _update_box_info(agent_id, params):
         for field in ("name", "tagline", "description"):
             if values[field] != str(base.get(field, "")):
                 overrides[field] = values[field]
-        path = _meta_override_path(agent_id)
-        if overrides:
-            os.makedirs(config.META_DIR, exist_ok=True)
-            _write_private(path, json.dumps(overrides, indent=2))
-        else:
-            try:
-                if os.path.exists(path):
-                    os.remove(path)
-            except OSError:
-                pass
+        target_path = _meta_override_path(agent_id)
+        old_meta_exists = os.path.exists(target_path)
+        try:
+            with open(target_path, "r", encoding="utf-8") as fh:
+                old_meta_text = fh.read()
+        except OSError:
+            old_meta_text = None
+        new_meta_text = json.dumps(overrides, indent=2) if overrides else None
     else:
-        path = os.path.join(config.CUSTOM_DIR, "%s.json" % agent_id)
-        data = _read_json(path, None)
+        target_path = os.path.join(config.CUSTOM_DIR, "%s.json" % agent_id)
+        data = _read_json(target_path, None)
         if not isinstance(data, dict):
             raise SandboxError("box definition not found")
+        old_meta_exists = True
+        try:
+            with open(target_path, "r", encoding="utf-8") as fh:
+                old_meta_text = fh.read()
+        except OSError:
+            old_meta_text = None
         data.update(values)
         if command is not None:
             data["command"] = command
-        _write_private(path, json.dumps(data, indent=2))
+        new_meta_text = json.dumps(data, indent=2)
+    moved = []
+    backup_dir = None
+    new_dest = None
+    new_dest_existed = False
+    try:
+        _ensure_state_dirs()
+        if new_png is not None:
+            _ensure_state_dirs()
+            os.makedirs(config.ICON_OVERRIDE_DIR, exist_ok=True)
+            digest = hashlib.sha256(new_png).hexdigest()[:16]
+            new_dest = os.path.join(config.ICON_OVERRIDE_DIR, "%s-%s.png" % (agent_id, digest))
+            new_dest_existed = os.path.exists(new_dest)
+            tmpdest = new_dest + ".tmp.%d" % os.getpid()
+            with open(tmpdest, "wb") as fh:
+                fh.write(new_png)
+            try:
+                os.chmod(tmpdest, 0o600)
+            except OSError:
+                pass
+            os.replace(tmpdest, new_dest)
+            try:
+                os.utime(new_dest, None)
+            except OSError:
+                pass
+        if icon_action in ("file", "url", "reset"):
+            old_icons = _override_icon_files(agent_id)
+            if icon_action == "reset":
+                to_move = list(old_icons)
+            else:
+                new_abs = os.path.abspath(new_dest) if new_dest else ""
+                to_move = [p for p in old_icons if os.path.abspath(p) != new_abs]
+            if to_move:
+                backup_dir = tempfile.mkdtemp(prefix=".edit-icons-", dir=config.STATE_DIR)
+                for path in to_move:
+                    dest_backup = os.path.join(backup_dir, os.path.basename(path))
+                    os.replace(path, dest_backup)
+                    moved.append((path, dest_backup))
+        if new_meta_text is None:
+            try:
+                if os.path.exists(target_path):
+                    os.remove(target_path)
+            except OSError:
+                pass
+        else:
+            os.makedirs(os.path.dirname(target_path), exist_ok=True)
+            _write_private(target_path, new_meta_text)
+        updated = _get_def(agent_id)
+        if updated.get("type") != "empty":
+            _wire_agent(updated)
+    except Exception:
+        try:
+            if old_meta_exists and old_meta_text is not None:
+                os.makedirs(os.path.dirname(target_path), exist_ok=True)
+                _write_private(target_path, old_meta_text)
+            elif not old_meta_exists and os.path.exists(target_path):
+                os.remove(target_path)
+        except OSError:
+            pass
+        if new_dest and not new_dest_existed:
+            try:
+                os.remove(new_dest)
+            except OSError:
+                pass
+        for path, dest_backup in reversed(moved):
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                os.replace(dest_backup, path)
+            except OSError:
+                pass
+        if backup_dir:
+            shutil.rmtree(backup_dir, ignore_errors=True)
+        try:
+            restored = _get_def(agent_id)
+            if restored.get("type") != "empty":
+                _wire_agent(restored)
+        except Exception:  # noqa: BLE001 — best-effort launcher restore
+            pass
+        raise
+    if backup_dir:
+        shutil.rmtree(backup_dir, ignore_errors=True)
     updated = _get_def(agent_id)
-    if not updated.get("builtin", False) and updated.get("type") == "empty":
-        return updated
-    _wire_agent(updated)
-    return updated
+    return {
+        "id": agent_id,
+        "name": updated.get("name", agent_id),
+        "tagline": updated.get("tagline", ""),
+        "description": updated.get("description", ""),
+        "command": updated.get("command", ""),
+        "icon": _box_icon_effective(updated, agent_id),
+        "icon_default": updated.get("icon") or os.path.join(config.ASSETS_DIR, "badge.png"),
+        "custom_icon": bool(_box_icon_override(agent_id)),
+        "icon_source": icon_source,
+    }
 
 
 def _box_kind(defn):
@@ -210,17 +321,31 @@ def _box_kind(defn):
             "mode": "shell",
             "mode_label": "Terminal",
             "badge_label": "Empty box",
+            "kind_description": "Plain Arch workbench with no agent. Opens a root terminal in /workspace with git, Node.js, Python and base-devel.",
+            "open_label": "Open terminal",
         }
     if defn.get("builtin"):
         web = defn.get("id") == "openclaw"
-        mode = "web" if web else ("gui" if app_type == "gui" else "tui")
-        mode_label = "Web UI" if web else ("GUI" if app_type == "gui" else "TUI")
+        if web:
+            mode, mode_label = "web", "Web UI"
+            description = "AI agent with a local web dashboard inside its own box. Opens the dashboard in your browser."
+            open_label = "Open dashboard"
+        elif app_type == "gui":
+            mode, mode_label = "gui", "GUI"
+            description = "AI agent with a desktop interface inside its own box. Opens through the box's Wayland/X11 proxy."
+            open_label = "Open agent"
+        else:
+            mode, mode_label = "tui", "TUI"
+            description = "AI agent that works in a terminal inside its own box. Opens in a box terminal."
+            open_label = "Open in terminal"
         return {
             "kind": "agent",
             "kind_label": "Agent",
             "mode": mode,
             "mode_label": mode_label,
             "badge_label": "Agent · " + mode_label,
+            "kind_description": description,
+            "open_label": open_label,
         }
     if app_type == "gui":
         return {
@@ -229,6 +354,8 @@ def _box_kind(defn):
             "mode": "gui",
             "mode_label": "GUI",
             "badge_label": "GUI app",
+            "kind_description": "Desktop GUI application in its own box. Opens as a normal window on your desktop through the box's Wayland/X11 proxy.",
+            "open_label": "Open app",
         }
     return {
         "kind": "tui_app",
@@ -236,6 +363,8 @@ def _box_kind(defn):
         "mode": "tui",
         "mode_label": "TUI",
         "badge_label": "TUI app",
+        "kind_description": "Terminal application in its own box. Opens in a box terminal.",
+        "open_label": "Open in terminal",
     }
 
 
@@ -259,7 +388,10 @@ def _agent_row(defn, containers):
         "mode": kind_info["mode"],
         "mode_label": kind_info["mode_label"],
         "badge_label": kind_info["badge_label"],
+        "kind_description": kind_info["kind_description"],
+        "open_label": kind_info["open_label"],
         "icon": _box_icon_effective(defn, agent_id),
+        "icon_default": defn.get("icon") or os.path.join(config.ASSETS_DIR, "badge.png"),
         "custom_icon": bool(_box_icon_override(agent_id)),
         "boxed": bool(state["exists"]),
         "exists": bool(state["exists"]),
@@ -305,4 +437,4 @@ def _agent_row(defn, containers):
     return row
 
 
-__all__ = ['_load_custom_defs', '_meta_override_path', '_read_meta_override', '_apply_meta_override', '_builtin_def', '_get_def', '_all_defs', '_empty_def_for_name', '_has_host_config', '_clean_info_single', '_clean_info_multiline', '_update_box_info', '_box_kind', '_agent_row']
+__all__ = ['_load_custom_defs', '_meta_override_path', '_read_meta_override', '_apply_meta_override', '_builtin_def', '_get_def', '_all_defs', '_empty_def_for_name', '_has_host_config', '_clean_info_single', '_clean_info_multiline', '_update_box', '_box_kind', '_agent_row']

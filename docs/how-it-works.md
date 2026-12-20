@@ -22,7 +22,7 @@ Incus through its CLI.
 |---|---|
 | `manifest.json` | Marketplace manifest (`io.github.0-minus-0.hako`, `bar-widget` + `overlay`) |
 | `App.qml` | Overlay controller: state, RPC, keyboard routing, header, grid shell, footer, confirm; renders `ui/` components |
-| `ui/*.qml` | Cards, detail drawer, setup screen, New box / Settings / box-info / icon dialogs, progress / working / help overlays (each gets `app: root`) |
+| `ui/*.qml` | Cards, detail drawer, setup screen, New box / Settings / Edit box dialogs, progress / working / help overlays (each gets `app: root`) |
 | `BarWidget.qml` | Compact colored Hako mark + boxed count (no dot); click toggles the overlay |
 | `lib/rpc.js` | QML side of the JSON-RPC bridge (one bridge process per component) |
 | `hako.py` | Thin CLI/RPC entrypoint (`_handle`, `--attach`/`--open`, stdin loop); re-exports backend helpers |
@@ -74,12 +74,12 @@ The profile gives every container:
   `plocate`, `pulseaudio`, `mesa-utils`, `less`, `nano`, `which`; then `yay`
   is installed from the Omarchy repository after the keyring is trusted.
 - **Services**: systemd; pacman-init is disabled after bootstrapping.
-- **Resources**: `limits.memory` (default `4GiB`), `limits.memory.swap`,
-  optional `limits.cpu` / `limits.processes` and `boot.autostart` — one shared
-  per-box limit for every container using the profile. Edit them in
-  **Settings** (`settings.update` → `_render_profile` → profile edit); the
-  dialog shows the shared profile name, box usage and a read-only **Show
-  profile** limits preview.
+- **Resources (defaults)**: `limits.memory` (default `4GiB`),
+  `limits.memory.swap`, optional `limits.cpu` / `limits.processes` and
+  `boot.autostart`. These are the defaults for every container using
+  `hako-agent`; edit them under **Settings → All Hako boxes**
+  (`settings.update_profile` → `_render_profile` → profile edit). A box with
+  local overrides keeps its own values.
 - **GUI / audio proxies** (bound to the current user, never the network):
   - Wayland socket → `/mnt/wayland`
   - X11 socket → `/mnt/X0`
@@ -94,14 +94,34 @@ The profile gives every container:
 The profile contains no passwordless sudo rules and no download-and-execute
 installers.
 
+
+### Incus profiles and per-box overrides
+
+Incus applies an instance's profiles in order (`default`, then `hako-agent`
+for Hako boxes), then its own local config. Hako's **Settings** exposes both
+layers:
+
+- **This box** stores per-box overrides directly on the Incus instance
+  (`incus config set <box> limits.memory=…`, etc.; `incus config unset` to
+  inherit again). Effective values and their sources (box override vs a named
+  profile vs Incus default) are resolved from `incus list --format json`.
+- **All Hako boxes** edits the `hako-agent` profile defaults and counts boxes
+  inheriting all defaults vs boxes with overrides; changing defaults never
+  erases per-box overrides.
+- **Incus profiles** lists every profile from
+  `incus profile list --format json` with role (`Hako managed`, `Incus
+  default`, `Other profile`), instance usage, summarized config and devices.
+  Profiles are read-only there except the Hako-managed defaults; the tab also
+  shows the selected box's profile chain.
+
 ## Containers and jobs
 
 - Containers are named `hako-hermes`, `hako-openclaw`, `hako-empty-<name>`
   (one per named Empty box) and `hako-custom-<package>`, all under a `hako-`
   prefix.
 - Every container inherits `boot.autostart` from the shared `hako-agent`
-  profile (Settings defaults it to off); Hako starts it when you open the agent
-  or terminal.
+  profile unless it has a per-box override (the profile defaults it to off);
+  Hako starts it when you open the agent or terminal.
 - New containers are launched with `incus launch images:archlinux/cloud <name>
   -p default -p hako-agent`, then Hako waits for `cloud-init status` to report
   `done` (up to 15 minutes).
@@ -193,14 +213,15 @@ definition JSON.
    Hako boxes run apps as root, so GUI apps that reject root get a launch env
    prefix automatically (Zed: `env ZED_ALLOW_ROOT=true zeditor`); existing
    custom boxes are migrated on the next status check.
-   Each row also carries `kind` / `kind_label`, `mode` / `mode_label` and a
-   card `badge_label`: `Agent · TUI` (Hermes), `Agent · Web UI` (OpenClaw),
-   `GUI app` (custom GUI), `TUI app` (custom terminal) or `Empty box`.
+   Each row also carries `kind` / `kind_label`, `kind_description`,
+   `open_label`, `mode` / `mode_label` and a card `badge_label`: `Agent · TUI`
+   (Hermes), `Agent · Web UI` (OpenClaw), `GUI app` (custom GUI), `TUI app`
+   (custom terminal) or `Empty box`.
 4. Icon: copies the package's icon out of the box (desktop `Icon=` or icon
    theme lookup in hicolor/Adwaita/pixmaps), converts it to a 256×256 PNG in
    `~/.local/state/hako/icons/<agent>.png`; if none exists, fetches the icon
    from the desktop `URL=` / package homepage with the same website discovery
-   as Change icon…, and only then falls back to a monogram tile. The card shows
+   as Edit box…, and only then falls back to a monogram tile. The card shows
    the app icon; the launcher icon is that icon with the Hako badge composited
    on top.
 5. Custom definition: `~/.local/state/hako/custom/<agent>.json` holds id, name,
@@ -244,37 +265,31 @@ For every non-empty box Hako writes:
   no blinking dot). Named Empty boxes keep the amber crate-with-prompt icon
   (`assets/agents/empty.png`) so they stay visually distinct from the Hako
   mark.
-- Users can override any boxed card's icon: **Change icon…** (`e`) opens a
-  dialog where you can choose a local PNG/SVG/JPG/WebP file or paste a full
-  image URL / website URL. The dialog links to
-  [dashboardicons.com](https://dashboardicons.com/) (opens in your browser) to
-  find and copy full PNG/SVG links. Hako downloads and validates/converts the
-  image (for a website it tries apple-touch-icon, `/apple-touch-icon.png`, icon
-  links and the Google favicon service), stores a private PNG override under
-  `~/.local/state/hako/icons/overrides/<id>-<hash>.png`, and refreshes the card
-  plus the badged launcher icon for agent/app boxes. **Reset to default** inside
-  the dialog removes the override and restores the original icon; there is no
-  separate `E` shortcut. Named Empty boxes have no launcher, so only their card
-  icon changes.
-- Custom app boxes without a shipped package icon try their package homepage
-  icon automatically with the same website discovery, then fall back to a
-  monogram tile.
-- **Rename & notes:** **Edit box info…** (`m`) edits display name, tagline,
-  multi-line description/notes and (for app boxes) the validated launch command.
-  Custom/Empty definitions are updated in `custom/<id>.json`; built-in overrides
-  live in `meta/<id>.json` and disappear when reset to built-in values.
-  Launchers/wrappers are rewritten with the new display name; the internal
-  container and workspace names never change.
-- **Profile resource limits:** **Settings** (`,` or header button) edits the
-  shared `hako-agent` profile: RAM MiB (512..host RAM, default 4096), CPU cores
-  (0 = unlimited), max processes (0 or 64..65536), swap allowed and start on
-  boot. The profile applies the same **per-box** limit to every box using it
-  (for example 3 GiB means each box gets a 3 GiB cap, not 3 GiB shared total);
-  Hako has no per-box override UI. The dialog states this, shows profile usage,
-  and can display the effective profile limits read-only. Changes are
-  validated, saved to `settings.json`, applied through
-  `_prepare_profile(force=True)` and inherited live by existing boxes where
-  Incus supports it. Security isolation settings are not editable.
+- **One Edit box dialog:** **Edit box…** (`e`) opens a single dialog with the
+  icon, title, tagline, multi-line description/notes, launch command (app
+  boxes), and a plain-language explanation of the box type. Choosing a local
+  PNG/SVG/JPG/WebP file, pasting a full image or website URL, or **Reset**
+  prepares the icon preview; **Save changes** validates and commits text,
+  command and icon together through `agent.update_box`, rewrites the launcher
+  once, and rolls back metadata/icons/launcher on failure. There is no
+  separate `m` action. The dialog links to
+  [dashboardicons.com](https://dashboardicons.com/) for finding icon links.
+  Website URLs try apple-touch-icon, `/apple-touch-icon.png`, icon links and
+  the Google favicon service. Validated overrides are converted to a private
+  PNG at `~/.local/state/hako/icons/overrides/<id>-<hash>.png`; cards use it
+  and agent/app launchers composite it with the Hako badge. Custom/Empty
+  definitions live in `custom/<id>.json`; built-in overrides live in
+  `meta/<id>.json` and disappear when reset to built-in values. The internal
+  container/workspace names never change.
+- **Profile resource settings:** **Settings** (`,` or header button) has
+  **This box** (per-box RAM 512..host MiB, CPU 1..host cores, processes
+  64..65536, swap, autostart with Inherit/override sources and Reset),
+  **All Hako boxes** (`hako-agent` defaults: RAM, CPU 0 = unlimited,
+  processes 0 = unlimited, swap, autostart; never clears box overrides) and
+  **Incus profiles** (all profiles, usage, config/devices and the selected
+  box's profile chain). Changes are validated, per-box overrides applied as
+  local Incus config with rollback, profile defaults rendered and rolled back
+  on Incus failure, and security/isolation keys remain fixed.
 - Terminal windows (box shell, agent TUI, setup and host setup) use
   `TUI.hako.*` app IDs so Hyprland tags them `terminal` and Omarchy's
   `SUPER+C/V` universal clipboard sends terminal copy/paste chords. The
@@ -328,7 +343,7 @@ gateway is ensured running.
 | `~/.local/state/hako/meta/<id>.json` | Display-name/tagline/description overrides for built-in boxes |
 | `~/.local/state/hako/settings.json` | Profile resource limits from Settings |
 | `~/.local/state/hako/icons/<id>.png` | Extracted app icons for custom box cards |
-| `~/.local/state/hako/icons/overrides/<id>-<hash>.png` | User-chosen box icon overrides (Change icon…) |
+| `~/.local/state/hako/icons/overrides/<id>-<hash>.png` | User-chosen box icon overrides (Edit box…) |
 | `~/.local/state/hako/icons.version` | Icon set version used to refresh launchers |
 | `~/.local/state/hako/profile.sha256` | Rendered profile hash |
 

@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """hako backend — stdlib-only JSON-RPC bridge over stdio.
 
-Hako gives every AI agent its own full Arch Linux machine inside an Incus
-system container:
+Hako gives every AI agent or app its own full Arch Linux machine inside an
+Incus system container:
 
     hako-hermes         Hermes Agent (Nous Research)
     hako-openclaw       OpenClaw gateway + Control UI
     hako-custom-<pkg>   any Arch / Omarchy package you add
     hako-empty-<name>   a named empty workbench box (git, Node, Python, ...)
 
-The agent is root *inside* its box and the host home is sealed; only an
+The app is root *inside* its box and the host home is sealed; only an
 explicit workspace folder (``~/Agents/<agent>`` -> ``/workspace``) is shared.
-Each box is created from the ``hako-agent`` profile (Arch + Omarchy repo,
-systemd, Wayland/X11/Pulse proxies) and can be checkpointed/restored with
-Incus snapshots.
+Each box is created from profiles ``default`` + ``hako-agent`` (Arch + Omarchy
+repo, systemd, Wayland/X11/Pulse proxies), may carry per-box local Incus
+resource overrides, and can be checkpointed/restored with Incus snapshots.
 
 Wire protocol: newline-delimited JSON on stdin/stdout.
 

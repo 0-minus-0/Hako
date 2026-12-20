@@ -20,8 +20,9 @@ Omarchy install to your first running box.
   - `acl` (`setfacl`) — shared workspace permissions; Hako falls back to `0777`
     if `setfacl` is missing
 - **Disk / memory**: each box starts around 1–2 GiB on disk and defaults to a
-  4 GiB per-box RAM cap (adjustable in **Settings**, `,`; the shared profile
-  applies the same per-box limit to every box). A box is built from
+  4 GiB per-box RAM cap (adjustable per box or for all boxes in **Settings**,
+  `,`; the shared profile default applies the same limit to boxes without an
+  override). A box is built from
   `images:archlinux/cloud` in about 30–90 seconds on a normal connection
   (Hermes adds a few minutes for its runtime).
 
@@ -102,9 +103,17 @@ and restarts the shell.
   and icon, and adds a badged launcher. GUI apps open through the box's
   Wayland/X11 proxy; terminal apps open in a box terminal. Cards and the detail
   drawer label the box kind (`Agent · TUI`, `Agent · Web UI`, `GUI app`,
-  `TUI app`, `Empty box`). Because boxes run apps as root, Hako automatically
-  adds documented root overrides for apps that need them (Zed uses
-  `ZED_ALLOW_ROOT=true`).
+  `TUI app`, `Empty box`), and the detail drawer, Help (`?`) and Edit box
+  dialog explain what each type means and how it opens. Because boxes run apps
+  as root, Hako automatically adds documented root overrides for apps that
+  need them (Zed uses `ZED_ALLOW_ROOT=true`).
+- **Edit & tune:** select any boxed card and press `e` to edit its icon, title,
+  tagline, description/notes and (for app boxes) launch command in one dialog.
+  Press `,` for **Settings**: **This box** sets per-box RAM/CPU/processes/swap/
+  autostart overrides (with explicit Inherit vs Box override sources and
+  Reset); **All Hako boxes** edits the `hako-agent` default profile without
+  erasing box overrides; **Incus profiles** shows every profile on the host,
+  its config/devices/usage and the selected box's profile chain.
 
 The install progress overlay shows every stage, a live detail line and log,
 and a progress bar that keeps moving — a solid fill for measured steps plus a
@@ -123,7 +132,8 @@ job). The newly created box is selected automatically when the job completes.
 | `~/.local/bin/hako-<agent>` | Wrapper that starts the box and opens the agent |
 | `~/.local/share/icons/hako/<agent>.png` | Launcher icon (app icon + Hako badge) |
 | `~/.local/state/hako/` | Private logs, runtime state, custom box defs (including `custom/empty-<slug>.json`), icons, profile hash |
-| Incus profile `hako-agent` | Rendered from `profile/hako-agent.yaml` for this host |
+| Incus profile `hako-agent` | Rendered from `profile/hako-agent.yaml` for this host; defaults for all Hako boxes |
+| Box local Incus config | Per-box overrides for `limits.memory`, `limits.cpu`, `limits.processes`, `limits.memory.swap`, `boot.autostart` from Settings → This box |
 
 Named Empty boxes deliberately get **no app-menu launcher** — open one from
 Hako with `t` or `Enter`.

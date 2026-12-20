@@ -1,12 +1,12 @@
 # Hako 箱
 
-### Your agents, in a box.
+### Your agents & apps, in a box.
 
-**Hako gives every AI agent its own full Arch Linux machine inside [Incus](https://linuxcontainers.org/incus/): root inside, your home sealed, snapshots undo mistakes.** One **New box** flow gives you three choices: box an **Agent** (Hermes or OpenClaw), name your own clean **Empty box** workbench (git, Node, Python, base-devel, yay), or search and box a **Single app** (GUI or terminal) from the Arch / Omarchy repositories — launch from your normal Omarchy menu like any other app.
+**Hako gives every AI agent its own full Arch Linux machine inside [Incus](https://linuxcontainers.org/incus/): root inside, your home sealed, snapshots undo mistakes.** One **New box** flow gives you three choices: box an **Agent** (Hermes is `Agent · TUI`, OpenClaw is `Agent · Web UI`), name your own clean **Empty box** workbench (git, Node, Python, base-devel, yay), or search and box a **Single app** (`GUI app` or `TUI app`) from the Arch / Omarchy repositories — launch from your normal Omarchy menu like any other app.
 
 [![Omarchy 4.6](https://img.shields.io/badge/Omarchy-4.6-A6B465?style=flat-square)](https://omarchy.org) [![License MIT](https://img.shields.io/badge/License-MIT-A6B465?style=flat-square)](LICENSE)
 
-![Hako — your agents, in a box](preview.gif)
+![Hako — agents & apps, each in its own Incus box](preview.gif)
 
 ## Why Hako
 
@@ -18,9 +18,9 @@ Hako puts each agent in a **separate Incus system container** — a real little 
 - **Only one folder is shared.** Every box gets `~/Agents/<agent>` mounted at `/workspace` (writable from both sides with ACLs), and **nothing else from your home**. Your real home is not mounted.
 - **Every agent gets its own machine.** Node 26 here, Python there, Electron, databases, daemons: nothing conflicts with your host or with another agent.
 - **Named Empty boxes when you just need a machine.** **New box → Empty box** asks for a name and builds `hako-empty-<name>` with workspace `~/Agents/empty-<name>` — a clean Arch workbench with `git`, Node.js, npm, Python, pip, `base-devel`, `yay`, OpenSSH and ripgrep. No agent, no wizard: press `t` and use root inside it. Create as many named boxes as you like; checkpoints undo mistakes.
-- **Search, don't guess package names.** **New box → Single app** (or press `a`) and type — Hako searches Arch and Omarchy package names *and* descriptions as you type, with repo/version/description in a keyboard-friendly picker, then installs **just that one package** and adds a badged launcher. GUI apps launch on your desktop through the box's Wayland/X11 proxy (and log to `/root/.hako/gui.log` inside the box). Every card carries a clear type badge — `Agent · TUI`, `Agent · Web UI`, `GUI app`, `TUI app` or `Empty box` — so you can see at a glance how each box opens. Hermes, OpenClaw and custom boxes each get their own real icon (with the Hako badge on their launcher), and any boxed agent, app or Empty box can use your own image or auto-fetch a website icon via **Change icon…** (`e`).
-- **Rename and annotate any box.** Press `m` (**Edit box info…**) to change the display name, tagline and description/notes (plus the launch command for app boxes). The launcher updates automatically; the internal container and workspace names stay stable.
-- **Tune box resources.** Press `,` or click **Settings** for the shared `hako-agent` profile: RAM limit, CPU cores, max processes, swap and start-on-boot. These are **per-box** limits applied to every Hako box (3 GiB means each box gets 3 GiB, not 3 GiB shared total); the dialog explains this and can show the effective profile limits. Security isolation settings stay fixed.
+- **Search, don't guess package names.** **New box → Single app** (or press `a`) and type — Hako searches Arch and Omarchy package names *and* descriptions as you type, with repo/version/description in a keyboard-friendly picker, then installs **just that one package** and adds a badged launcher. GUI apps launch on your desktop through the box's Wayland/X11 proxy (and log to `/root/.hako/gui.log` inside the box). Every card carries a clear type badge — `Agent · TUI`, `Agent · Web UI`, `GUI app`, `TUI app` or `Empty box` — and the detail drawer, Help overlay and Edit box dialog explain what each type is and how it opens. Hermes, OpenClaw and custom boxes each get their own real icon (with the Hako badge on their launcher).
+- **Edit any box in one place.** Press `e` (**Edit box…**) to change the icon, title, tagline, description/notes and (for app boxes) launch command in one save. Pick a local PNG/SVG/JPG/WebP, paste an icon/website URL, or reset to the default; the dialog also explains the box type (`Agent · TUI`, `GUI app`, etc.). The launcher updates automatically; the internal container and workspace names stay stable.
+- **Tune resources per box or for all boxes.** Press `,` or click **Settings**. **This box** sets individual Incus overrides (RAM, CPU cores, max processes, swap, start-on-boot) with clear inherited-vs-override sources and one-click reset to profile defaults. **All Hako boxes** edits the `hako-agent` default profile without erasing per-box overrides. **Incus profiles** shows every profile on the host, its config/devices, usage and the selected box's profile chain — so the Incus model is visible, not hidden. Security isolation settings stay fixed.
 - **Snapshots undo mistakes.** Press `c` for a checkpoint before letting an agent go wild; `R` restores it in one click. Workspace files are kept. (See it in the demo: wreck the box, restore, everything back.)
 - **One click to use.** Box it → the agent's official setup wizard opens in a terminal *inside the box* → Hako adds a badged launcher to `SUPER + SPACE` and the Omarchy menu. Keys and config never touch your host or Hako's UI.
 - **Works on any Omarchy PC.** Hako's setup card checks Incus and prepares it: installs/initializes it once, adds you to `incus-admin`, imports/updates the `hako-agent` profile automatically (uid/gid and Wayland/X11 sockets templated for that host), then you are done.
@@ -71,8 +71,10 @@ When a box is created, these launchers appear automatically (except for named Em
 | ![Boxes](assets/screenshots/panel.png) | ![New box chooser](assets/screenshots/newbox.png) |
 | **Live, moving progress** | **Boxed ✓** |
 | ![Progress](assets/screenshots/progress.png) | ![Done](assets/screenshots/result.png) |
-| **Settings — shared profile & resources** | |
-| ![Settings](assets/screenshots/settings.png) | |
+| **One Edit box: icon, title, notes & type info** | **Settings — per-box overrides & inherited sources** |
+| ![Edit box](assets/screenshots/editbox.png) | ![Settings](assets/screenshots/settings.png) |
+| **Incus profiles — every profile & how it layers** | |
+| ![Incus profiles](assets/screenshots/profiles.png) | |
 
 ## Keys
 
@@ -93,9 +95,8 @@ Hako is mouse-friendly — every card, action row, snapshot button and dialog is
 | `i` | Copy host agent settings & keys into the box |
 | `t` | Open a root terminal inside the box (the primary action for Empty box) |
 | `w` | Open the workspace folder on the host |
-| `e` | Change the selected box icon (reset to default in the dialog) |
-| `m` | Edit the selected box name, tagline, notes and app launch command |
-| `,` | Settings — shared profile resource limits (shown per box, with profile preview) |
+| `e` | Edit the selected box — icon, title, tagline, notes and app launch command |
+| `,` | Settings — this box overrides, `hako-agent` defaults, and all Incus profiles |
 | `g` | Start / stop the OpenClaw gateway |
 | `c` | Checkpoint now (Incus snapshot) |
 | `R` | Restore the last checkpoint |
@@ -126,7 +127,7 @@ Inside the job overlay: `d` toggles the log, `c` copies it, `q` backgrounds a ru
 - **Package search:** `packages.search` runs `pacman -Ss` on the host, ranks matches (exact/prefix/word matches, curated `omarchy` repo and installed packages win ties) and caches results for 60 s. AUR is not searched.
 - **Named Empty boxes:** `agent.install` with `{id:"empty", name}` validates the name (1–32 chars starting with a letter/number, then letters, numbers, spaces, `. _ -`; no `..`), derives slug/container/workspace, builds the box with the workbench tools and saves `~/.local/state/hako/custom/empty-<slug>.json`. The built-in agentless workbench is no longer a fixed card; create as many named boxes as you need.
 - **Jobs & moving progress:** installs reset the job synchronously so the overlay appears immediately. Progress only moves forward: step boundaries plus pacman `(n/total)` counters mapped inside the active step. The UI draws solid fill plus a continuously sweeping highlight on the progress track, with a live detail line (profile check, downloading/creating the container, cloud-init wait seconds, package output, wiring) and log — so unmeasured first-boot phases never look frozen.
-- **Icons:** the Hako mark is a mint open crate with a cream lid hinged ajar and a box spirit peeking over the rim. The colored teal badge (`assets/badge.svg`/`badge.png`) appears on the main page and launchers, while the bar uses a compact bold colored badge (`assets/bar-mark.svg`) sized with Omarchy's default bar icon tokens. Empty box cards keep the amber crate + `>_` icon. Launchers composite the app's own icon with the Hako badge; custom and launcher icons are extracted/refreshed via `ICON_VERSION = 4`, and packages with no shipped icon try their website icon before falling back to a monogram. Select a box and press `e` (**Change icon…**) to pick a PNG/SVG/JPG/WebP file **or** paste a full icon/website URL (Hako automatically tries `apple-touch-icon`, `/apple-touch-icon.png`, icon links then favicon); the dialog links to [dashboardicons.com](https://dashboardicons.com/) for finding and copying full PNG/SVG icon links, and **Reset to default** restores the original icon from there. Overrides live privately in `~/.local/state/hako/icons/overrides/`. Icon URLs such as Homarr dashboard-icons (`https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/<name>.png`) work directly.
+- **Icons:** the Hako mark is a mint open crate with a cream lid hinged ajar and a box spirit peeking over the rim. The colored teal badge (`assets/badge.svg`/`badge.png`) appears on the main page and launchers, while the bar uses a compact bold colored badge (`assets/bar-mark.svg`) sized with Omarchy's default bar icon tokens. Empty box cards keep the amber crate + `>_` icon. Launchers composite the app's own icon with the Hako badge; custom and launcher icons are extracted/refreshed via `ICON_VERSION = 4`, and packages with no shipped icon try their website icon before falling back to a monogram. Select a box and press `e` (**Edit box…**) to pick a PNG/SVG/JPG/WebP file, paste a full icon/website URL (Hako automatically tries `apple-touch-icon`, `/apple-touch-icon.png`, icon links then favicon), or reset to the default icon alongside title/notes edits; the dialog links to [dashboardicons.com](https://dashboardicons.com/) for finding and copying full PNG/SVG icon links. Overrides live privately in `~/.local/state/hako/icons/overrides/`. Icon URLs such as Homarr dashboard-icons (`https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/<name>.png`) work directly.
 - **Clipboard:** box terminals use Omarchy's `TUI.hako.*` app-id so Hyprland tags them as terminals and `SUPER+C` / `SUPER+V` (or `Ctrl+Shift+C/V`) copy and paste with the host. Boxes also include `wl-clipboard` (`wl-copy` / `wl-paste`) over the Wayland proxy.
 - **OpenClaw dashboard:** the gateway runs inside the box on loopback `127.0.0.1:18789`. Hako publishes it on a free host loopback port with an Incus `proxy` device (`127.0.0.1:<port>`) — never on LAN — reads `openclaw dashboard --json` and opens the tokenised `browserUrl` in your browser.
 - **Checkpoints:** plain `incus snapshot create/restore/delete`; restore stops the box if needed, restores, and starts it again.

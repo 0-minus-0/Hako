@@ -34,21 +34,14 @@ def rpc_ping(params):
 
 
 def _settings_payload():
-    host = _host_resources()
-    settings = _load_settings()
-    return {
-        "settings": settings,
-        "defaults": dict(config.DEFAULT_SETTINGS),
-        "host": host,
-        "profile": _profile_summary(settings),
-    }
+    return _resources_payload()
 
 
 def rpc_settings_get(params):
     return _settings_payload()
 
 
-def rpc_settings_update(params):
+def rpc_settings_update_profile(params):
     previous = _load_settings()
     updated = _validate_settings(params if isinstance(params, dict) else {}, base=previous)
     _write_private(config.SETTINGS_FILE, json.dumps(updated, indent=2))
@@ -61,10 +54,23 @@ def rpc_settings_update(params):
         except Exception:  # noqa: BLE001 — best-effort rollback
             pass
         raise
-    if updated.get("autostart") != previous.get("autostart"):
-        _clear_launch_autostart_overrides()
-    payload = _settings_payload()
+    payload = _resources_payload()
     payload["profile_result"] = prepared
+    return payload
+
+
+def rpc_settings_update_box(params):
+    params = params if isinstance(params, dict) else {}
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    if not _container_state(defn["container"])["exists"]:
+        raise SandboxError("box does not exist")
+    overrides = params.get("overrides")
+    if not isinstance(overrides, dict):
+        raise SandboxError("overrides must be an object")
+    _apply_box_overrides(defn["container"], overrides)
+    payload = _resources_payload()
+    payload["updated_box"] = agent_id
     return payload
 
 
@@ -118,10 +124,19 @@ def rpc_system_host_setup(params):
 
 def rpc_agents_list(params):
     containers = _containers_map()
+    try:
+        profiles = _profiles_list()
+    except SandboxError:
+        profiles = []
+    profiles_by_name = _profiles_by_name(profiles)
     rows = []
     for defn in _all_defs():
         try:
-            rows.append(_agent_row(defn, containers))
+            row = _agent_row(defn, containers)
+            if row.get("boxed"):
+                state = containers.get(defn.get("container", "")) or {}
+                row["resource"] = _box_resource_state(defn, state, profiles_by_name)
+            rows.append(row)
         except Exception:  # noqa: BLE001
             continue
     return rows
@@ -335,60 +350,26 @@ def rpc_agent_import_host(params):
     return {"imported": True, "from": src}
 
 
-def _icon_rpc_target(params):
+def rpc_agent_pick_icon_file(params):
     agent_id = str((params or {}).get("id", "")).strip()
     defn = _get_def(agent_id)
     if not _container_state(defn["container"])["exists"]:
         raise SandboxError("box does not exist")
-    return agent_id, defn
-
-
-def rpc_agent_pick_icon(params):
-    agent_id, defn = _icon_rpc_target(params)
     title = "Choose an icon for %s" % _clean_meta(defn.get("name", agent_id), 60)
     src = _pick_image_file(title)
     if not src:
-        return {"id": agent_id, "canceled": True}
-    _apply_custom_icon(agent_id, defn, src)
-    result = _refresh_box_icon(defn)
-    result.update({"id": agent_id, "canceled": False})
-    return result
+        return {"id": agent_id, "canceled": True, "path": ""}
+    _load_icon_source(src)
+    return {"id": agent_id, "canceled": False, "path": src}
 
 
-def rpc_agent_set_icon_url(params):
-    agent_id, defn = _icon_rpc_target(params)
-    value = str((params or {}).get("url", "")).strip()
-    if not value:
-        raise SandboxError("enter an icon URL or website URL")
-    ext, raw, source = _resolve_icon_from_url(value)
-    _apply_custom_icon_bytes(agent_id, defn, ext, raw)
-    result = _refresh_box_icon(defn)
-    result.update({"id": agent_id, "source": source})
-    return result
-
-
-def rpc_agent_update_info(params):
+def rpc_agent_update_box(params):
     params = params if isinstance(params, dict) else {}
     agent_id = str(params.get("id", "")).strip()
     defn = _get_def(agent_id)
     if not _container_state(defn["container"])["exists"]:
         raise SandboxError("box does not exist")
-    updated = _update_box_info(agent_id, params)
-    return {
-        "id": agent_id,
-        "name": updated.get("name", agent_id),
-        "tagline": updated.get("tagline", ""),
-        "description": updated.get("description", ""),
-        "command": updated.get("command", ""),
-    }
-
-
-def rpc_agent_reset_icon(params):
-    agent_id, defn = _icon_rpc_target(params)
-    _remove_override_icons(agent_id)
-    result = _refresh_box_icon(defn)
-    result.update({"id": agent_id})
-    return result
+    return _update_box(agent_id, params)
 
 
 def rpc_agent_remove(params):
@@ -440,7 +421,8 @@ _METHODS = {
     "system.status": rpc_system_status,
     "system.host_setup": rpc_system_host_setup,
     "settings.get": rpc_settings_get,
-    "settings.update": rpc_settings_update,
+    "settings.update_profile": rpc_settings_update_profile,
+    "settings.update_box": rpc_settings_update_box,
     "agents.list": rpc_agents_list,
     "agent.install": rpc_agent_install,
     "agent.setup": rpc_agent_setup,
@@ -450,10 +432,8 @@ _METHODS = {
     "agent.gateway": rpc_agent_gateway,
     "agent.snapshot": rpc_agent_snapshot,
     "agent.import_host": rpc_agent_import_host,
-    "agent.pick_icon": rpc_agent_pick_icon,
-    "agent.set_icon_url": rpc_agent_set_icon_url,
-    "agent.reset_icon": rpc_agent_reset_icon,
-    "agent.update_info": rpc_agent_update_info,
+    "agent.pick_icon_file": rpc_agent_pick_icon_file,
+    "agent.update_box": rpc_agent_update_box,
     "agent.remove": rpc_agent_remove,
     "packages.search": rpc_packages_search,
     "install.status": rpc_install_status,
@@ -461,4 +441,4 @@ _METHODS = {
 }
 
 
-__all__ = ['rpc_ping', '_settings_payload', 'rpc_settings_get', 'rpc_settings_update', 'rpc_system_status', 'rpc_system_host_setup', 'rpc_agents_list', '_begin_job', 'rpc_agent_install', 'rpc_agent_setup', 'rpc_agent_open', 'rpc_agent_open_cli', 'rpc_agent_shell', 'rpc_agent_workspace', 'rpc_packages_search', 'rpc_agent_gateway', 'rpc_agent_snapshot', 'rpc_agent_import_host', '_icon_rpc_target', 'rpc_agent_pick_icon', 'rpc_agent_set_icon_url', 'rpc_agent_update_info', 'rpc_agent_reset_icon', 'rpc_agent_remove', 'rpc_install_status', 'rpc_log_tail', '_METHODS']
+__all__ = ['rpc_ping', '_settings_payload', 'rpc_settings_get', 'rpc_settings_update_profile', 'rpc_settings_update_box', 'rpc_system_status', 'rpc_system_host_setup', 'rpc_agents_list', '_begin_job', 'rpc_agent_install', 'rpc_agent_setup', 'rpc_agent_open', 'rpc_agent_open_cli', 'rpc_agent_shell', 'rpc_agent_workspace', 'rpc_packages_search', 'rpc_agent_gateway', 'rpc_agent_snapshot', 'rpc_agent_import_host', 'rpc_agent_pick_icon_file', 'rpc_agent_update_box', 'rpc_agent_remove', 'rpc_install_status', 'rpc_log_tail', '_METHODS']

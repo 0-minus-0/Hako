@@ -5,7 +5,7 @@
   "version": "1.2.0",
   "author": "0-minus-0",
   "license": "MIT",
-  "description": "Every AI agent gets its own full Arch Linux machine inside Incus: root inside, host home sealed, snapshots undo mistakes. One New box flow: box Hermes or OpenClaw, name your own Empty workbench, or search & box any Arch/Omarchy package.",
+  "description": "Agents & apps, each in its own full Arch Linux machine inside Incus: root inside, host home sealed, snapshots undo mistakes. Per-box RAM/CPU/processes and shared hako-agent defaults in Settings, all Incus profiles visible; one New box flow for Agent (TUI/Web UI), named Empty workbench, or any Arch/Omarchy GUI/TUI package.",
   "kinds": [
     "bar-widget",
     "overlay"
@@ -17,7 +17,7 @@
   },
   "barWidget": {
     "displayName": "Hako",
-    "description": "Boxed agents & apps count; opens Hako — your agents, in a box.",
+    "description": "Boxed agents & apps count; opens Hako — agents & apps, each in its own Incus box.",
     "category": "AI",
     "aliases": [
       "hako",

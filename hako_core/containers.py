@@ -39,7 +39,14 @@ def _containers_map():
                     if addr.get("family") == "inet":
                         ipv4 = addr.get("address", "")
                         break
-                result[name] = {"exists": True, "status": (row.get("status") or "").lower(), "ipv4": ipv4}
+                result[name] = {
+                    "exists": True,
+                    "status": (row.get("status") or "").lower(),
+                    "ipv4": ipv4,
+                    "profiles": list(row.get("profiles") or []),
+                    "config": dict(row.get("config") or {}),
+                    "expanded_config": dict(row.get("expanded_config") or {}),
+                }
         except ValueError:
             pass
     return result

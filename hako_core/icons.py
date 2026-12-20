@@ -337,29 +337,6 @@ def _convert_icon_bytes_to_png(ext, raw, size=512, allow_magick_svg=False):
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
-def _apply_custom_icon_bytes(agent_id, defn, ext, raw):
-    png = _convert_icon_bytes_to_png(ext, raw, 512)
-    _ensure_state_dirs()
-    os.makedirs(config.ICON_OVERRIDE_DIR, exist_ok=True)
-    digest = hashlib.sha256(png).hexdigest()[:16]
-    dest = os.path.join(config.ICON_OVERRIDE_DIR, "%s-%s.png" % (agent_id, digest))
-    _remove_override_icons(agent_id, keep=dest)
-    tmpdest = dest + ".tmp.%d" % os.getpid()
-    with open(tmpdest, "wb") as fh:
-        fh.write(png)
-    try:
-        os.chmod(tmpdest, 0o600)
-    except OSError:
-        pass
-    os.replace(tmpdest, dest)
-    return dest
-
-
-def _apply_custom_icon(agent_id, defn, src_path):
-    ext, raw = _load_icon_source(src_path)
-    return _apply_custom_icon_bytes(agent_id, defn, ext, raw)
-
-
 def _pick_image_file(title):
     tool = config.OMARCHY_FILE_SELECT if os.path.exists(config.OMARCHY_FILE_SELECT) else shutil.which("omarchy-file-select")
     if not tool:
@@ -579,4 +556,4 @@ def _resolve_package_card_icon(container, package, meta, agent_id):
     return _monogram_icon(agent_id, package)
 
 
-__all__ = ['_valid_icon_payload', '_load_icon_source', '_validate_icon_url', '_SafeRedirectHandler', '_RETRY_HTTP_CODES', '_http_get', '_detect_image_ext', '_looks_like_html', '_html_attr', '_discover_site_icons', '_download_icon_candidate', '_resolve_icon_from_url', '_override_icon_files', '_remove_override_icons', '_box_icon_override', '_box_icon_effective', '_convert_icon_bytes_to_png', '_apply_custom_icon_bytes', '_apply_custom_icon', '_pick_image_file', '_badge_icon', '_find_icon_in_container', '_monogram_icon', '_store_state_icon', '_extract_package_icon', '_package_homepage_url', '_fetch_package_site_icon', '_resolve_package_card_icon']
+__all__ = ['_valid_icon_payload', '_load_icon_source', '_validate_icon_url', '_SafeRedirectHandler', '_RETRY_HTTP_CODES', '_http_get', '_detect_image_ext', '_looks_like_html', '_html_attr', '_discover_site_icons', '_download_icon_candidate', '_resolve_icon_from_url', '_override_icon_files', '_remove_override_icons', '_box_icon_override', '_box_icon_effective', '_convert_icon_bytes_to_png', '_pick_image_file', '_badge_icon', '_find_icon_in_container', '_monogram_icon', '_store_state_icon', '_extract_package_icon', '_package_homepage_url', '_fetch_package_site_icon', '_resolve_package_card_icon']

@@ -63,9 +63,9 @@ Rectangle {
       spacing: Style.space(8)
       Repeater {
         model: [
-          { mode: "agent", num: "1", title: "Agent box", sub: "Hermes or OpenClaw" },
-          { mode: "empty", num: "2", title: "Empty box", sub: "Named clean workbench" },
-          { mode: "app", num: "3", title: "Single app", sub: "One GUI or terminal package" }
+          { mode: "agent", num: "1", title: "Agent box", sub: "Hermes TUI · OpenClaw Web UI" },
+          { mode: "empty", num: "2", title: "Empty box", sub: "Named TUI workbench" },
+          { mode: "app", num: "3", title: "Single app", sub: "One GUI or TUI app" }
         ]
         delegate: Rectangle {
           required property var modelData
@@ -133,7 +133,7 @@ Rectangle {
 
       Text {
         width: parent.width
-        text: "Choose an agent to box. Each gets its own Arch machine, settings and memory — only ~/Agents/<agent> is shared as /workspace."
+        text: "Choose an agent to box. Hermes runs in a terminal (Agent · TUI); OpenClaw opens a local dashboard (Agent · Web UI). Each gets its own Arch machine, settings and memory — only ~/Agents/<agent> is shared as /workspace."
         color: app.dim
         font.family: app.fontFamily; font.pixelSize: Style.font.caption
         wrapMode: Text.WordWrap
@@ -300,7 +300,7 @@ Rectangle {
 
       Text {
         width: parent.width
-        text: "Search Arch and Omarchy packages by name or description. Hako builds a dedicated Arch machine, installs just that one package and adds a badged launcher — GUI apps open on your desktop through the box's Wayland/X11 proxy."
+        text: "Search Arch and Omarchy packages by name or description. Hako builds a dedicated Arch machine, installs just that one package and adds a badged launcher — GUI apps open on your desktop through the box's Wayland/X11 proxy; TUI apps open in a box terminal."
         color: app.dim
         font.family: app.fontFamily; font.pixelSize: Style.font.caption
         wrapMode: Text.WordWrap

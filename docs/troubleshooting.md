@@ -211,13 +211,17 @@ first line).
   to it through the Wayland proxy (for example
   `printf test | incus exec <box> -- wl-copy`).
 
-## Changing a box icon
+## Editing a box (icon, title and notes)
 
-- **Change icon…** (`e`) is available only on boxed cards (boxed Hermes,
-  OpenClaw, custom apps and named Empty boxes). The dialog accepts a local
-  PNG/SVG/JPG/WebP file (max 4 MB) or a full image URL / website URL. Use its
-  clickable [dashboardicons.com](https://dashboardicons.com/) link to open the
-  icon library in your browser and copy a PNG or SVG link.
+- **Edit box…** (`e`) is available only on boxed cards (boxed Hermes,
+  OpenClaw, custom apps and named Empty boxes). The unified dialog edits the
+  icon, title, tagline, description/notes and (for app boxes) launch command,
+  and shows what the box type means. The icon section accepts a local
+  PNG/SVG/JPG/WebP file (max 4 MB), a full image URL / website URL, or
+  **Reset** to the original icon. Use its clickable
+  [dashboardicons.com](https://dashboardicons.com/) link to open the icon
+  library and copy a PNG or SVG link. Choosing/resetting updates the preview;
+  **Save changes** commits everything together.
 - For a **website URL** Hako fetches the page and tries:
   1. `<link rel="apple-touch-icon">`
   2. `<origin>/apple-touch-icon.png`
@@ -274,28 +278,39 @@ first line).
   `incus exec <box> -- cloud-init status --long`; remember only one job runs
   at a time.
 
-## Renaming, profile limits and single GUI apps
+## Editing, profile limits and single GUI apps
 
-- **Rename or add notes** — select a boxed card and press `m` (**Edit box
-  info…**). Name, tagline, description/notes and (for app boxes) launch command
-  can be edited. Saving refreshes the card, detail drawer and badged launcher.
-  The internal container and workspace folder keep their names; edit the name
-  field back to the built-in value to remove a built-in override file.
-- **Profile resource limits** — press `,` or click **Settings**. RAM (MiB),
-  CPU cores (`0` = unlimited), max processes (`0` = unlimited), swap and start
-  on boot are saved in `~/.local/state/hako/settings.json` and applied to
-  `incus profile show hako-agent`. The settings are shared **per-box limits**:
-  each box using the profile gets the same cap (a 3 GiB setting means 3 GiB per
-  box, not a shared 3 GiB pool), and Hako has no per-box override UI. Expand
-  **Show profile** to inspect the current limit keys. Memory, CPU affinity and
-  process limits apply live to running boxes; **Reset defaults** restores
-  4 GiB RAM, unlimited CPU/processes, swap on and autostart off. Invalid values
-  show an inline error and leave the profile unchanged. Security isolation keys
-  are not editable.
+- **Edit a box** — select a boxed card and press `e` (**Edit box…**). Icon,
+  title, tagline, description/notes and (for app boxes) launch command are
+  saved together. Saving refreshes the card, detail drawer and badged launcher;
+  Cancel changes nothing. The internal container and workspace folder keep
+  their names; edit the title back to the built-in value to remove a built-in
+  override file.
+- **Per-box resource limits** — press `,` or click **Settings → This box**.
+  RAM (MiB), CPU cores (1..host cores), max processes (64..65536), swap and
+  start on boot can be overridden for the selected box. Every field shows
+  whether it is inherited from `hako-agent` (or Incus default) or a box
+  override; **Reset** removes that override and returns to the inherited value.
+  Overrides are stored as local Incus config on the instance and apply after
+  profiles; **Save box** applies with rollback on error. Check with
+  `incus config show <box> | grep -E 'limits\.|boot.autostart'` (local
+  overrides) or `incus config show --expanded <box> | grep limits`.
+- **Default profile limits** — **Settings → All Hako boxes** edits the shared
+  `hako-agent` profile defaults saved in `~/.local/state/hako/settings.json`:
+  RAM (MiB), CPU cores (`0` = unlimited), max processes (`0` = unlimited),
+  swap and start on boot. These defaults apply per box to every box without an
+  override; changing them never clears per-box overrides. **Reset defaults**
+  restores 4 GiB RAM, unlimited CPU/processes, swap on and autostart off.
+- **All Incus profiles** — **Settings → Incus profiles** lists every profile on
+  the host, with role (`Hako managed`, `Incus default`, `Other profile`),
+  instance usage, config keys and devices, plus the selected box's profile
+  chain. Only `hako-agent` defaults and per-box local overrides are editable
+  from Hako; other profiles are read-only. Invalid values show an inline error
+  and leave the profile or box unchanged. Security isolation keys are fixed.
 - **Single GUI app does not appear** — open its launcher again, then inspect
   output inside the box:
   `incus exec <box> -- cat /root/.hako/gui.log`. Edit its launch command via
-  `m` (for example extra flags a browser needs in a container). Apps that
+  `e` (for example extra flags a browser needs in a container). Apps that
   explicitly refuse to run as root (such as Zed:
   `Error: Running Zed as root or via sudo is unsupported`) need their
   documented override, for example `ZED_ALLOW_ROOT=true zeditor` (Hako adds

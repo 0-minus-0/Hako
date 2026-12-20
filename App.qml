@@ -28,6 +28,9 @@ Item {
   property var agents: []
   property var cards: []
   property var currentActions: []
+  property var resourceBoxes: []
+  property var resourceProfiles: []
+  property string resourceProfilesError: ""
   property int selectedIndex: 0
   property string focusSection: "grid"      // grid | detail
   property int detailIndex: 0
@@ -49,35 +52,51 @@ Item {
   property string addError: ""
   property string emptyName: ""
   property string emptyError: ""
-  property bool iconOpen: false
-  property string iconBoxId: ""
-  property string iconBoxName: ""
-  property string iconPreview: ""
-  property string iconUrl: ""
-  property string iconError: ""
-  property string iconBusy: ""
-  property bool iconHasCustom: false
-  property int iconSeq: 0
-  property bool infoOpen: false
-  property string infoBoxId: ""
-  property string infoName: ""
-  property string infoTagline: ""
-  property string infoDescription: ""
-  property string infoCommand: ""
-  property bool infoCanCommand: false
-  property string infoError: ""
-  property string infoBusy: ""
-  property int infoSeq: 0
+  property bool editOpen: false
+  property string editBoxId: ""
+  property string editBoxName: ""
+  property string editKindLabel: ""
+  property string editKindDescription: ""
+  property string editTagline: ""
+  property string editDescription: ""
+  property string editCommand: ""
+  property bool editCanCommand: false
+  property string editIconMode: "keep"      // keep | file | url | reset
+  property string editIconPreview: ""
+  property string editIconDefault: ""
+  property string editIconPath: ""
+  property string editIconUrl: ""
+  property bool editIconHasCustom: false
+  property string editError: ""
+  property string editBusy: ""
+  property int editSeq: 0
   property bool settingsOpen: false
+  property string settingsTab: "box"        // box | defaults | profiles
+  property string settingsBoxId: ""
+  property string settingsProfileSel: "hako-agent"
   property string settingsMemory: ""
   property string settingsCpu: ""
   property string settingsProcesses: ""
   property bool settingsSwap: true
   property bool settingsAutostart: false
+  property string settingsBoxMemory: ""
+  property string settingsBoxCpu: ""
+  property string settingsBoxProcesses: ""
+  property bool settingsBoxSwap: true
+  property bool settingsBoxAutostart: false
+  property bool settingsBoxOvMemory: false
+  property bool settingsBoxOvCpu: false
+  property bool settingsBoxOvProcesses: false
+  property bool settingsBoxOvSwap: false
+  property bool settingsBoxOvAutostart: false
   property string settingsError: ""
   property string settingsBusy: ""
   property int settingsSeq: 0
-  property bool settingsShowProfile: false
+  readonly property string editPreviewIcon: {
+    if (root.editIconMode === "reset") return root.editIconDefault
+    if (root.editIconMode === "file" && root.editIconPath !== "") return root.editIconPath
+    return root.editIconPreview
+  }
   property string pendingSelectId: ""
   property var pkgResults: []
   property bool pkgSearching: false
@@ -109,7 +128,7 @@ Item {
   readonly property bool jobRunning: job && job.running === true
   readonly property bool overlayOpen: jobRunning || showResult
   readonly property bool systemReady: system && system.ready === true
-  readonly property bool modalOpen: helpOpen || createOpen || iconOpen || infoOpen || settingsOpen || confirmOpen || overlayOpen || working !== ""
+  readonly property bool modalOpen: helpOpen || createOpen || editOpen || settingsOpen || confirmOpen || overlayOpen || working !== ""
   readonly property var jobSteps: (job && job.steps) ? job.steps : []
 
   // theme tokens (Omarchy 4.6: qualified qs.Commons palette)
@@ -127,6 +146,16 @@ Item {
   readonly property color stroke: Util.alpha(root.foreground, 0.10)
   readonly property var limitChips: {
     var out = ["host home sealed", "root inside", "network on"]
+    var a = root.currentAgent()
+    var r = (a && a.boxed && a.resource) ? a.resource : null
+    if (r && r.effective) {
+      var eff = r.effective
+      var disp = r.display || ({})
+      if (disp.memory_mib) out.push(disp.memory_mib + " cap")
+      if (Number(eff.cpu_cores || 0) > 0) out.push(Number(eff.cpu_cores) + (Number(eff.cpu_cores) === 1 ? " core" : " cores"))
+      if (Number(eff.max_processes || 0) > 0) out.push(Number(eff.max_processes) + " processes")
+      return out
+    }
     var s = root.settings || ({})
     var mem = Number(s.memory_mib || 0)
     out.push(root.formatMemory(mem > 0 ? mem : 4096) + " cap")
@@ -177,8 +206,7 @@ Item {
     root.addPackage = ""
     root.addCommand = ""
     root.confirmMessage = ""
-    root.resetIconDialogState()
-    root.resetInfoDialogState()
+    root.resetEditDialogState()
     root.resetSettingsDialogState()
     root.working = ""
     root.refreshAll()
@@ -197,8 +225,7 @@ Item {
     root.addCommand = ""
     root.confirmMessage = ""
     root.confirmAction = null
-    root.resetIconDialogState()
-    root.resetInfoDialogState()
+    root.resetEditDialogState()
     root.resetSettingsDialogState()
   }
 
@@ -214,14 +241,22 @@ Item {
 
   // ------------------------------------------------------------- data
 
+  function applyResourcePayload(res) {
+    if (!res) return
+    root.settings = res.settings ? res.settings : ({})
+    root.settingsDefaults = res.defaults ? res.defaults : ({})
+    root.hostResources = res.host ? res.host : ({})
+    root.profile = res.profile ? res.profile : ({})
+    root.resourceBoxes = res.boxes ? res.boxes : []
+    root.resourceProfiles = res.profiles ? res.profiles : []
+    root.resourceProfilesError = res.profiles_error ? String(res.profiles_error) : ""
+  }
+
   function refreshAll() {
     Rpc.call("system.status", {}, function(err, res) {
       if (err) { root.banner = String(err); return }
       root.system = res || ({})
-      root.settings = (res && res.settings) ? res.settings : ({})
-      root.settingsDefaults = (res && res.defaults) ? res.defaults : ({})
-      root.hostResources = (res && res.host) ? res.host : ({})
-      root.profile = (res && res.profile) ? res.profile : ({})
+      root.applyResourcePayload(res)
       var j = (root.system && root.system.job) || ({})
       if (j.running) {
         root.job = j
@@ -344,8 +379,7 @@ Item {
       out.push({ id: "shell", label: "Open box terminal (root)", key: "t" })
       out.push({ id: "workspace", label: "Open workspace folder", key: "w" })
     }
-    out.push({ id: "icon", label: "Change icon…", key: "e" })
-    out.push({ id: "info", label: "Edit box info…", key: "m" })
+    out.push({ id: "edit", label: "Edit box — icon, title & notes…", key: "e" })
     if (a.type !== "empty" && a.id === "openclaw" && a.status === "running")
       out.push({ id: "gateway", label: a.gateway ? "Gateway running — stop" : "Gateway stopped — start", key: "g" })
     out.push({ id: "checkpoint", label: "Checkpoint now", key: "c" })
@@ -501,172 +535,277 @@ Item {
     })
   }
 
-  function resetIconDialogState() {
-    root.iconSeq += 1
-    root.iconOpen = false
-    root.iconBoxId = ""
-    root.iconBoxName = ""
-    root.iconPreview = ""
-    root.iconUrl = ""
-    root.iconError = ""
-    root.iconBusy = ""
-    root.iconHasCustom = false
+  function resetEditDialogState() {
+    root.editSeq += 1
+    root.editOpen = false
+    root.editBoxId = ""
+    root.editBoxName = ""
+    root.editKindLabel = ""
+    root.editKindDescription = ""
+    root.editTagline = ""
+    root.editDescription = ""
+    root.editCommand = ""
+    root.editCanCommand = false
+    root.editIconMode = "keep"
+    root.editIconPreview = ""
+    root.editIconDefault = ""
+    root.editIconPath = ""
+    root.editIconUrl = ""
+    root.editIconHasCustom = false
+    root.editError = ""
+    root.editBusy = ""
   }
 
-  function openIconDialog(a) {
+  function openEditDialog(a) {
     if (!a || a.newBox === true || !a.boxed) return
-    root.resetIconDialogState()
-    root.iconBoxId = a.id
-    root.iconBoxName = String(a.name || a.id)
-    root.iconPreview = String(a.icon || "")
-    root.iconHasCustom = a.custom_icon === true
-    root.iconOpen = true
+    root.resetEditDialogState()
+    root.editBoxId = a.id
+    root.editBoxName = String(a.name || a.id)
+    root.editKindLabel = String(a.badge_label || a.kind_label || "")
+    root.editKindDescription = String(a.kind_description || "")
+    root.editTagline = String(a.tagline || "")
+    root.editDescription = String(a.description || "")
+    root.editCommand = String(a.command || "")
+    root.editCanCommand = !a.builtin && a.type !== "empty" && String(a.package || "") !== ""
+    root.editIconPreview = String(a.icon || "")
+    root.editIconDefault = String(a.icon_default || a.icon || "")
+    root.editIconHasCustom = a.custom_icon === true
+    root.editOpen = true
     root.banner = ""
-    Qt.callLater(function() { if (root.iconOpen) iconDialog.focusFirstField() })
+    Qt.callLater(function() { if (root.editOpen) editDialog.focusFirstField() })
   }
 
-  function closeIconDialog() {
-    root.resetIconDialogState()
+  function closeEditDialog() {
+    root.resetEditDialogState()
     Qt.callLater(function() { if (root.opened && !root.modalOpen) keyCatcher.forceActiveFocus() })
   }
 
-  function finishedIconUpdate(id) {
-    root.resetIconDialogState()
-    root.pendingSelectId = id
-    root.refreshAgents()
-    Qt.callLater(function() { if (root.opened && !root.modalOpen) keyCatcher.forceActiveFocus() })
+  function setEditIconMode(mode) {
+    if (root.editBusy !== "") return
+    if (mode !== "keep" && mode !== "file" && mode !== "url" && mode !== "reset") return
+    root.editIconMode = mode
+    root.editError = ""
+    if (mode === "reset" || mode === "keep") {
+      root.editIconPath = ""
+      root.editIconUrl = ""
+    }
   }
 
-  function submitIconUrl() {
-    if (root.iconBusy !== "") return
-    var value = root.iconUrl.trim()
-    if (value === "") { root.iconError = "Paste an icon URL or a website URL"; return }
-    var id = root.iconBoxId
-    if (id === "") return
-    var seq = root.iconSeq + 1
-    root.iconSeq = seq
-    root.iconError = ""
-    root.iconBusy = "Fetching icon…"
-    Rpc.call("agent.set_icon_url", { id: id, url: value }, function(err, res) {
-      if (seq !== root.iconSeq) return
-      root.iconBusy = ""
-      if (err) { root.iconError = String(err); return }
-      root.finishedIconUpdate(id)
-    })
-  }
-
-  function pickIconFile() {
-    if (root.iconBusy !== "" || root.iconBoxId === "") return
-    var id = root.iconBoxId
-    root.resetIconDialogState()
+  function pickEditIconFile() {
+    if (root.editBusy !== "" || root.editBoxId === "") return
+    var id = root.editBoxId
+    root.editError = ""
     root.banner = ""
     root.backgroundWindow()
-    Rpc.call("agent.pick_icon", { id: id }, function(err, res) {
-      root.open("{}")
-      root.pendingSelectId = id
-      if (err) root.banner = String(err)
+    Rpc.call("agent.pick_icon_file", { id: id }, function(err, res) {
+      root.opened = true
+      root.refreshAll()
+      if (err) {
+        root.editError = String(err)
+      } else if (res && !res.canceled && res.path) {
+        root.editIconMode = "file"
+        root.editIconPath = String(res.path)
+        root.editIconUrl = ""
+        root.editError = ""
+      }
+      Qt.callLater(function() { if (root.opened && root.editOpen) editDialog.focusFirstField() })
     })
   }
 
-  function resetIconFromDialog() {
-    if (root.iconBusy !== "" || root.iconBoxId === "") return
-    var id = root.iconBoxId
-    var seq = root.iconSeq + 1
-    root.iconSeq = seq
-    root.iconError = ""
-    root.iconBusy = "Resetting icon…"
-    Rpc.call("agent.reset_icon", { id: id }, function(err, res) {
-      if (seq !== root.iconSeq) return
-      root.iconBusy = ""
-      if (err) { root.iconError = String(err); return }
-      root.finishedIconUpdate(id)
-    })
-  }
-
-  function resetInfoDialogState() {
-    root.infoSeq += 1
-    root.infoOpen = false
-    root.infoBoxId = ""
-    root.infoName = ""
-    root.infoTagline = ""
-    root.infoDescription = ""
-    root.infoCommand = ""
-    root.infoCanCommand = false
-    root.infoError = ""
-    root.infoBusy = ""
-  }
-
-  function openInfoDialog(a) {
-    if (!a || a.newBox === true || !a.boxed) return
-    root.resetInfoDialogState()
-    root.infoBoxId = a.id
-    root.infoName = String(a.name || a.id)
-    root.infoTagline = String(a.tagline || "")
-    root.infoDescription = String(a.description || "")
-    root.infoCommand = String(a.command || "")
-    root.infoCanCommand = !a.builtin && a.type !== "empty" && String(a.package || "") !== ""
-    root.infoOpen = true
-    root.banner = ""
-    Qt.callLater(function() { if (root.infoOpen) infoDialog.focusFirstField() })
-  }
-
-  function closeInfoDialog() {
-    root.resetInfoDialogState()
-    Qt.callLater(function() { if (root.opened && !root.modalOpen) keyCatcher.forceActiveFocus() })
-  }
-
-  function submitInfo() {
-    if (root.infoBusy !== "") return
-    var id = root.infoBoxId
+  function submitEdit() {
+    if (root.editBusy !== "") return
+    var id = root.editBoxId
     if (id === "") return
-    var name = root.infoName.trim()
-    if (name === "") { root.infoError = "Name cannot be empty"; return }
-    var seq = root.infoSeq + 1
-    root.infoSeq = seq
-    root.infoError = ""
-    root.infoBusy = "Saving…"
+    var name = root.editNameClean()
+    if (name === "") { root.editError = "Name cannot be empty"; return }
     var params = {
       id: id,
       name: name,
-      tagline: root.infoTagline.trim(),
-      description: root.infoDescription.trim()
+      tagline: root.editTagline.trim(),
+      description: root.editDescription.trim()
     }
-    if (root.infoCanCommand) params.command = root.infoCommand.trim()
-    Rpc.call("agent.update_info", params, function(err, res) {
-      if (seq !== root.infoSeq) return
-      root.infoBusy = ""
-      if (err) { root.infoError = String(err); return }
-      root.resetInfoDialogState()
+    if (root.editCanCommand) {
+      var cmd = root.editCommand.trim()
+      if (cmd === "") { root.editError = "Launch command cannot be empty"; return }
+      params.command = cmd
+    }
+    if (root.editIconMode === "file") {
+      if (root.editIconPath === "") { root.editError = "Choose an image file"; return }
+      params.icon_action = "file"
+      params.icon_path = root.editIconPath
+    } else if (root.editIconMode === "url") {
+      var url = root.editIconUrl.trim()
+      if (url === "") { root.editError = "Paste an icon URL or a website URL"; return }
+      params.icon_action = "url"
+      params.icon_url = url
+    } else if (root.editIconMode === "reset") {
+      params.icon_action = "reset"
+    }
+    var seq = root.editSeq + 1
+    root.editSeq = seq
+    root.editError = ""
+    root.editBusy = root.editIconMode === "url" ? "Fetching icon & saving…" : "Saving…"
+    Rpc.call("agent.update_box", params, function(err, res) {
+      if (seq !== root.editSeq) return
+      root.editBusy = ""
+      if (err) { root.editError = String(err); return }
+      root.resetEditDialogState()
       root.pendingSelectId = id
       root.refreshAgents()
       Qt.callLater(function() { if (root.opened && !root.modalOpen) keyCatcher.forceActiveFocus() })
     })
   }
 
+  function editNameClean() {
+    return String(root.editBoxName || "").trim()
+  }
+
   function resetSettingsDialogState() {
     root.settingsSeq += 1
     root.settingsOpen = false
+    root.settingsTab = "box"
+    root.settingsBoxId = ""
+    root.settingsProfileSel = "hako-agent"
     root.settingsMemory = ""
     root.settingsCpu = ""
     root.settingsProcesses = ""
     root.settingsSwap = true
     root.settingsAutostart = false
+    root.settingsBoxMemory = ""
+    root.settingsBoxCpu = ""
+    root.settingsBoxProcesses = ""
+    root.settingsBoxSwap = true
+    root.settingsBoxAutostart = false
+    root.settingsBoxOvMemory = false
+    root.settingsBoxOvCpu = false
+    root.settingsBoxOvProcesses = false
+    root.settingsBoxOvSwap = false
+    root.settingsBoxOvAutostart = false
     root.settingsError = ""
     root.settingsBusy = ""
-    root.settingsShowProfile = false
+  }
+
+  function settingString(value, fallback) {
+    if (value === undefined || value === null) return String(fallback === undefined ? "" : fallback)
+    return String(value)
+  }
+
+  function settingsBoxById(id) {
+    for (var i = 0; i < root.resourceBoxes.length; i++) {
+      if (root.resourceBoxes[i] && root.resourceBoxes[i].id === id) return root.resourceBoxes[i]
+    }
+    return null
+  }
+
+  function settingsBox() {
+    return root.settingsBoxById(root.settingsBoxId)
+  }
+
+  function settingsProfile() {
+    for (var i = 0; i < root.resourceProfiles.length; i++) {
+      if (root.resourceProfiles[i] && root.resourceProfiles[i].name === root.settingsProfileSel)
+        return root.resourceProfiles[i]
+    }
+    return root.resourceProfiles.length > 0 ? root.resourceProfiles[0] : null
+  }
+
+  function settingsBoxInheritSource(field) {
+    var b = root.settingsBox()
+    if (!b || !b.inherit_sources) return "profile default"
+    var src = b.inherit_sources[field] || ({})
+    return String(src.label || "profile default")
+  }
+
+  function settingsBoxChain() {
+    var b = root.settingsBox()
+    if (!b || !b.profiles || b.profiles.length === 0) return ""
+    return b.profiles.join("  →  ")
+  }
+
+  function settingsBoxUsesProfile(name) {
+    var b = root.settingsBox()
+    if (!b || !b.profiles) return false
+    return b.profiles.indexOf(String(name || "")) >= 0
+  }
+
+  function populateSettingsProfileForm() {
+    var s = root.settings || ({})
+    root.settingsMemory = settingString(s.memory_mib, 4096)
+    root.settingsCpu = settingString(s.cpu_cores, 0)
+    root.settingsProcesses = settingString(s.max_processes, 0)
+    root.settingsSwap = s.swap !== false
+    root.settingsAutostart = s.autostart === true
+  }
+
+  function populateSettingsBoxForm(box) {
+    if (!box) {
+      root.settingsBoxMemory = ""
+      root.settingsBoxCpu = ""
+      root.settingsBoxProcesses = ""
+      root.settingsBoxSwap = true
+      root.settingsBoxAutostart = false
+      root.settingsBoxOvMemory = false
+      root.settingsBoxOvCpu = false
+      root.settingsBoxOvProcesses = false
+      root.settingsBoxOvSwap = false
+      root.settingsBoxOvAutostart = false
+      return
+    }
+    var inh = box.inherited || ({})
+    var ov = box.overrides || ({})
+    var has = box.has_override || ({})
+    root.settingsBoxOvMemory = has.memory_mib === true
+    root.settingsBoxMemory = settingString(root.settingsBoxOvMemory ? ov.memory_mib : inh.memory_mib, "")
+    root.settingsBoxOvCpu = has.cpu_cores === true
+    root.settingsBoxCpu = settingString(root.settingsBoxOvCpu ? ov.cpu_cores : inh.cpu_cores, "")
+    root.settingsBoxOvProcesses = has.max_processes === true
+    root.settingsBoxProcesses = settingString(root.settingsBoxOvProcesses ? ov.max_processes : inh.max_processes, "")
+    root.settingsBoxOvSwap = has.swap === true
+    root.settingsBoxSwap = root.settingsBoxOvSwap ? (ov.swap === true) : (inh.swap !== false)
+    root.settingsBoxOvAutostart = has.autostart === true
+    root.settingsBoxAutostart = root.settingsBoxOvAutostart ? (ov.autostart === true) : (inh.autostart === true)
+  }
+
+  function initSettingsForms() {
+    var box = root.settingsBox()
+    if (!box && root.resourceBoxes.length > 0) {
+      root.settingsBoxId = root.resourceBoxes[0].id
+      box = root.settingsBox()
+    }
+    populateSettingsProfileForm()
+    populateSettingsBoxForm(box)
+    var found = false
+    for (var i = 0; i < root.resourceProfiles.length; i++) {
+      if (root.resourceProfiles[i].name === root.settingsProfileSel) { found = true; break }
+    }
+    if (!found) {
+      if (box && box.profiles && box.profiles.length > 0)
+        root.settingsProfileSel = box.profiles[box.profiles.length - 1]
+      else if (root.profile && root.profile.name)
+        root.settingsProfileSel = String(root.profile.name)
+      else if (root.resourceProfiles.length > 0)
+        root.settingsProfileSel = String(root.resourceProfiles[0].name)
+    }
   }
 
   function openSettingsDialog() {
-    root.resetSettingsDialogState()
-    var s = root.settings || ({})
-    root.settingsMemory = String(s.memory_mib !== undefined ? s.memory_mib : 4096)
-    root.settingsCpu = String(s.cpu_cores !== undefined ? s.cpu_cores : 0)
-    root.settingsProcesses = String(s.max_processes !== undefined ? s.max_processes : 0)
-    root.settingsSwap = s.swap !== false
-    root.settingsAutostart = s.autostart === true
-    root.settingsOpen = true
-    root.banner = ""
-    Qt.callLater(function() { if (root.settingsOpen) settingsDialog.focusFirstField() })
+    root.settingsError = ""
+    Rpc.call("settings.get", {}, function(err, res) {
+      if (err) { root.banner = String(err); return }
+      root.applyResourcePayload(res)
+      root.resetSettingsDialogState()
+      var a = root.currentAgent()
+      var pick = ""
+      if (a && a.boxed === true && root.settingsBoxById(a.id)) pick = a.id
+      else if (root.resourceBoxes.length > 0) pick = root.resourceBoxes[0].id
+      root.settingsBoxId = pick
+      root.settingsTab = "box"
+      root.settingsProfileSel = (root.profile && root.profile.name) ? String(root.profile.name) : "hako-agent"
+      root.initSettingsForms()
+      root.settingsOpen = true
+      root.banner = ""
+      Qt.callLater(function() { if (root.settingsOpen) settingsDialog.focusFirstField() })
+    })
   }
 
   function closeSettingsDialog() {
@@ -674,17 +813,69 @@ Item {
     Qt.callLater(function() { if (root.opened && !root.modalOpen) keyCatcher.forceActiveFocus() })
   }
 
+  function selectSettingsTab(tab) {
+    if (tab !== "box" && tab !== "defaults" && tab !== "profiles") return
+    root.settingsTab = tab
+    root.settingsError = ""
+    Qt.callLater(function() { if (root.settingsOpen) settingsDialog.focusFirstField() })
+  }
+
+  function selectSettingsProfile(name) {
+    root.settingsProfileSel = String(name || "")
+    root.settingsError = ""
+  }
+
   function resetSettingsDefaults() {
     var d = root.settingsDefaults || ({})
-    root.settingsMemory = String(d.memory_mib !== undefined ? d.memory_mib : 4096)
-    root.settingsCpu = String(d.cpu_cores !== undefined ? d.cpu_cores : 0)
-    root.settingsProcesses = String(d.max_processes !== undefined ? d.max_processes : 0)
+    root.settingsMemory = settingString(d.memory_mib, 4096)
+    root.settingsCpu = settingString(d.cpu_cores, 0)
+    root.settingsProcesses = settingString(d.max_processes, 0)
     root.settingsSwap = d.swap !== false
     root.settingsAutostart = d.autostart === true
     root.settingsError = ""
   }
 
-  function submitSettings() {
+  function resetSettingsBoxAll() {
+    var b = root.settingsBox()
+    if (!b) return
+    var inh = b.inherited || ({})
+    root.settingsBoxOvMemory = false
+    root.settingsBoxOvCpu = false
+    root.settingsBoxOvProcesses = false
+    root.settingsBoxOvSwap = false
+    root.settingsBoxOvAutostart = false
+    root.settingsBoxMemory = settingString(inh.memory_mib, "")
+    root.settingsBoxCpu = settingString(inh.cpu_cores, "")
+    root.settingsBoxProcesses = settingString(inh.max_processes, "")
+    root.settingsBoxSwap = inh.swap !== false
+    root.settingsBoxAutostart = inh.autostart === true
+    root.settingsError = ""
+  }
+
+  function resetSettingsBoxField(field) {
+    var b = root.settingsBox()
+    if (!b) return
+    var inh = b.inherited || ({})
+    if (field === "memory_mib") {
+      root.settingsBoxOvMemory = false
+      root.settingsBoxMemory = settingString(inh.memory_mib, "")
+    } else if (field === "cpu_cores") {
+      root.settingsBoxOvCpu = false
+      root.settingsBoxCpu = settingString(inh.cpu_cores, "")
+    } else if (field === "max_processes") {
+      root.settingsBoxOvProcesses = false
+      root.settingsBoxProcesses = settingString(inh.max_processes, "")
+    } else if (field === "swap") {
+      root.settingsBoxOvSwap = false
+      root.settingsBoxSwap = inh.swap !== false
+    } else if (field === "autostart") {
+      root.settingsBoxOvAutostart = false
+      root.settingsBoxAutostart = inh.autostart === true
+    }
+    root.settingsError = ""
+  }
+
+  function submitSettingsProfile() {
     if (root.settingsBusy !== "") return
     function parseField(value, fallback, label) {
       var t = String(value || "").trim()
@@ -705,7 +896,7 @@ Item {
     var seq = root.settingsSeq + 1
     root.settingsSeq = seq
     root.settingsBusy = "Applying to " + (root.profile.name || "hako-agent") + " profile…"
-    Rpc.call("settings.update", {
+    Rpc.call("settings.update_profile", {
       memory_mib: mem,
       cpu_cores: cpu,
       max_processes: procs,
@@ -715,13 +906,59 @@ Item {
       if (seq !== root.settingsSeq) return
       root.settingsBusy = ""
       if (err) { root.settingsError = String(err); return }
-      if (res && res.settings) root.settings = res.settings
-      if (res && res.defaults) root.settingsDefaults = res.defaults
-      if (res && res.host) root.hostResources = res.host
-      if (res && res.profile) root.profile = res.profile
+      root.applyResourcePayload(res)
+      root.refreshAgents()
       root.resetSettingsDialogState()
       Qt.callLater(function() { if (root.opened && !root.modalOpen) keyCatcher.forceActiveFocus() })
     })
+  }
+
+  function submitSettingsBox() {
+    if (root.settingsBusy !== "") return
+    var b = root.settingsBox()
+    if (!b) { root.settingsError = "Select a boxed card first"; return }
+    function parseOverride(enabled, value, label) {
+      if (!enabled) return null
+      var t = String(value || "").trim()
+      if (!/^[0-9]+$/.test(t)) {
+        root.settingsError = label + " must be a whole number (or Reset to inherit)"
+        return undefined
+      }
+      return parseInt(t, 10)
+    }
+    root.settingsError = ""
+    var mem = parseOverride(root.settingsBoxOvMemory, root.settingsBoxMemory, "RAM limit per box")
+    if (mem === undefined) return
+    var cpu = parseOverride(root.settingsBoxOvCpu, root.settingsBoxCpu, "CPU cores per box")
+    if (cpu === undefined) return
+    var procs = parseOverride(root.settingsBoxOvProcesses, root.settingsBoxProcesses, "Max processes per box")
+    if (procs === undefined) return
+    var seq = root.settingsSeq + 1
+    root.settingsSeq = seq
+    root.settingsBusy = "Saving box overrides…"
+    Rpc.call("settings.update_box", {
+      id: b.id,
+      overrides: {
+        memory_mib: mem,
+        cpu_cores: cpu,
+        max_processes: procs,
+        swap: root.settingsBoxOvSwap ? root.settingsBoxSwap : null,
+        autostart: root.settingsBoxOvAutostart ? root.settingsBoxAutostart : null
+      }
+    }, function(err, res) {
+      if (seq !== root.settingsSeq) return
+      root.settingsBusy = ""
+      if (err) { root.settingsError = String(err); return }
+      root.applyResourcePayload(res)
+      root.refreshAgents()
+      root.resetSettingsDialogState()
+      Qt.callLater(function() { if (root.opened && !root.modalOpen) keyCatcher.forceActiveFocus() })
+    })
+  }
+
+  function submitSettingsActive() {
+    if (root.settingsTab === "box") root.submitSettingsBox()
+    else if (root.settingsTab === "defaults") root.submitSettingsProfile()
   }
 
   function toggleGateway(a) {
@@ -1066,8 +1303,7 @@ Item {
     if (id === "import") { root.importHost(a); return }
     if (id === "shell") { root.openShell(a); return }
     if (id === "workspace") { root.openWorkspace(a); return }
-    if (id === "icon") { root.openIconDialog(a); return }
-    if (id === "info") { root.openInfoDialog(a); return }
+    if (id === "edit") { root.openEditDialog(a); return }
     if (id === "gateway") { root.toggleGateway(a); return }
     if (id === "checkpoint") { root.createCheckpoint(a); return }
     if (id === "restore") { root.restoreCheckpoint(a); return }
@@ -1205,19 +1441,16 @@ Item {
       }
       return true
     }
-    if (root.iconOpen) {
-      if (k === Qt.Key_Escape) { root.closeIconDialog(); return true }
-      if (k === Qt.Key_Return || k === Qt.Key_Enter) { root.submitIconUrl(); return true }
-      return true
-    }
-    if (root.infoOpen) {
-      if (k === Qt.Key_Escape) { root.closeInfoDialog(); return true }
-      if (k === Qt.Key_Return || k === Qt.Key_Enter) { root.submitInfo(); return true }
+    if (root.editOpen) {
+      if (k === Qt.Key_Escape) { root.closeEditDialog(); return true }
+      if (k === Qt.Key_Return || k === Qt.Key_Enter) { root.submitEdit(); return true }
       return true
     }
     if (root.settingsOpen) {
       if (k === Qt.Key_Escape) { root.closeSettingsDialog(); return true }
-      if (k === Qt.Key_Return || k === Qt.Key_Enter) { root.submitSettings(); return true }
+      if ((k === Qt.Key_Return || k === Qt.Key_Enter) && root.settingsTab !== "profiles") {
+        root.submitSettingsActive(); return true
+      }
       return true
     }
     if (root.createOpen) {
@@ -1362,8 +1595,8 @@ Item {
         anchors.fill: parent
         focus: true
         Keys.priority: Keys.BeforeItem
-        Keys.enabled: !newBoxDialog.editingText && !iconDialog.editingText
-          && !infoDialog.editingText && !settingsDialog.editingText
+        Keys.enabled: !newBoxDialog.editingText && !editDialog.editingText
+          && !settingsDialog.editingText
         Keys.onPressed: function(event) { if (root.handleKey(event)) event.accepted = true }
       }
 
@@ -1407,7 +1640,7 @@ Item {
                 font.bold: true
               }
               Text {
-                text: "Your agents, in a box"
+                text: "Agents & apps, each in its own Incus box · TUI, Web UI or GUI"
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
@@ -1639,19 +1872,13 @@ Item {
         app: root
       }
 
-      // -------- change icon dialog
-      HakoUi.IconDialog {
-        id: iconDialog
+      // -------- edit box dialog: icon, title, notes & launch command
+      HakoUi.EditBoxDialog {
+        id: editDialog
         app: root
       }
 
-      // -------- edit box info dialog
-      HakoUi.InfoDialog {
-        id: infoDialog
-        app: root
-      }
-
-      // -------- settings dialog: shared profile & resources
+      // -------- settings dialog: this box / defaults / Incus profiles
       HakoUi.SettingsDialog {
         id: settingsDialog
         app: root

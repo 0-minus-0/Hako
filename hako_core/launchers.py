@@ -32,16 +32,6 @@ def _refresh_desktop_db():
             pass
 
 
-def _refresh_box_icon(defn):
-    agent_id = defn["id"]
-    if defn.get("type") != "empty":
-        _wire_agent(defn)
-    return {
-        "icon": _box_icon_effective(defn, agent_id),
-        "custom_icon": bool(_box_icon_override(agent_id)),
-    }
-
-
 def _icons_version():
     try:
         with open(config.ICON_VERSION_FILE, "r", encoding="utf-8") as fh:
@@ -261,4 +251,4 @@ def _remove_launcher(agent_id):
     return removed
 
 
-__all__ = ['_refresh_desktop_db', '_refresh_box_icon', '_icons_version', '_refresh_icons_if_needed', '_write_wrapper', '_write_desktop', '_wire_agent', '_migrate_terminal_launchers', '_migrate_root_gui_commands', '_file_is_ours', '_remove_launcher']
+__all__ = ['_refresh_desktop_db', '_icons_version', '_refresh_icons_if_needed', '_write_wrapper', '_write_desktop', '_wire_agent', '_migrate_terminal_launchers', '_migrate_root_gui_commands', '_file_is_ours', '_remove_launcher']

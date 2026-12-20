@@ -11,12 +11,12 @@ hako.py                 thin stdlib-only CLI / JSON-RPC entrypoint
 hako_core/              backend modules (stdlib only, no third-party packages)
   config.py             paths, tool discovery, catalog, defaults, constants
   common.py             subprocess/Incus helpers, validation, private JSON, logs/jobs
-  profiles.py           host resources, settings validation, profile render/import
+  profiles.py           host resources, settings validation, Incus profiles/inventory, per-box overrides & effective resolution, profile render/import
   containers.py         Incus containers, snapshots, workspace ACL sharing
   icons.py              icon validation/fetch/cache/badge/monogram/overrides
   apps.py               package search, .desktop parsing, command detection/env
   launchers.py          wrapper/desktop writers, migrations, icon refresh
-  agents.py             catalog/custom/meta definitions, rows, box-info edits
+  agents.py             catalog/custom/meta definitions, rows, kind metadata, transactional box editor
   installs.py           Hermes/OpenClaw/app/Empty box install pipeline
   runtime.py            open/setup/terminal/browser/gateway/GUI launch
   rpc.py                RPC handlers + _METHODS catalogue
@@ -48,7 +48,7 @@ boxes grid shell, footer and confirm dialog. Components live in `ui/`:
 
 - `ActionRow.qml`, `FactRow.qml`, `BoxCard.qml`, `DetailDrawer.qml`
 - `SetupScreen.qml`, `ProgressOverlay.qml`, `WorkingOverlay.qml`, `HelpOverlay.qml`
-- `NewBoxDialog.qml`, `SettingsDialog.qml`, `InfoDialog.qml`, `IconDialog.qml`
+- `NewBoxDialog.qml`, `EditBoxDialog.qml`, `SettingsDialog.qml`
 
 Each component declares `property var app` and is instantiated with `app: root`
 (inside `DetailDrawer`, children receive `app: detailCard.app`). Components keep
@@ -116,10 +116,11 @@ All requests: `{"id": "<str>", "method": "<name>", "params": {...}}`.
 | Method | Params | Returns |
 |---|---|---|
 | `ping` | — | `{ok: true}` |
-| `system.status` | — | Incus/tool/profile readiness, `ready`, current `job`, current `settings`, `defaults`, `host` resources and `profile` summary; auto-renders/imports profile, refreshes icons and migrates terminal/root-GUI commands |
+| `system.status` | — | Incus/tool/profile readiness, `ready`, current `job`, `settings`, `defaults`, `host`, `profile` summary, `profiles` and per-box `boxes` resources; auto-renders/imports profile, refreshes icons and migrates terminal/root-GUI commands |
 | `system.host_setup` | — | starts `scripts/host-prepare.sh` in a floating terminal |
-| `settings.get` | — | `{settings, defaults, host, profile}` for shared profile resource limits |
-| `settings.update` | `{memory_mib?, cpu_cores?, max_processes?, swap?, autostart?}` | validates against host, writes settings, re-renders/updates `hako-agent` profile (rolls back on error); returns `{settings, defaults, host, profile, profile_result}` |
+| `settings.get` | — | `{settings, defaults, host, profile, profiles, profiles_error, boxes}` — all Incus profiles plus each box's effective/inherited values, sources and overrides |
+| `settings.update_profile` | `{memory_mib?, cpu_cores?, max_processes?, swap?, autostart?}` | validates against host, writes settings, re-renders/updates `hako-agent` profile (rolls back on error, never clears per-box overrides); returns resource payload + `profile_result` |
+| `settings.update_box` | `{id, overrides: {memory_mib?, cpu_cores?, max_processes?, swap?, autostart?}}` | validates per-box bounds, applies Incus local config with `null` = inherit (rolls back on error); returns resource payload + `updated_box` |
 | `packages.search` | `{query, limit?}` | `{query, results: [{name, repo, version, description, installed}]}` |
 | `agents.list` | — | built-in + custom agent rows |
 | `agent.install` | `{id:"hermes"\|"openclaw"}`, `{id:"empty", name}` or `{id:"custom", package, command?}` | starts background box job |
@@ -130,22 +131,24 @@ All requests: `{"id": "<str>", "method": "<name>", "params": {...}}`.
 | `agent.gateway` | `{id, action: start\|stop\|status}` | `{gateway: bool}` |
 | `agent.snapshot` | `{id, action: list\|create\|restore\|delete, name?}` | `{snapshots: [...]}` |
 | `agent.import_host` | `{id}` | copies host Hermes/OpenClaw config into the box |
-| `agent.pick_icon` | `{id}` | Omarchy portal file chooser → validates/converts PNG/SVG/JPG/WebP into a private override PNG; refreshes card/launcher |
-| `agent.set_icon_url` | `{id, url}` | downloads a direct image or auto-discovers a website icon (apple-touch-icon → `/apple-touch-icon.png` → icon links → Google favicon) → validates/converts → private override PNG; refreshes card/launcher |
-| `agent.reset_icon` | `{id}` | removes the icon override and restores the original card/launcher icon |
-| `agent.update_info` | `{id, name, tagline, description, command?}` | validates display metadata (and app launch command inside the box), updates custom JSON or built-in `meta/<id>.json`, refreshes launcher |
+| `agent.pick_icon_file` | `{id}` | Omarchy portal file chooser → validates image source and returns `{path}` (or canceled) without mutating the box |
+| `agent.update_box` | `{id, name, tagline, description, command?, icon_action?: keep\|file\|url\|reset, icon_path?, icon_url?}` | single transactional editor: validates text/command/image, writes custom JSON or built-in `meta/<id>.json` + optional override PNG, rewires launcher once, rolls back on failure |
 | `agent.remove` | `{id}` | removes launcher + container + custom def/meta/runtime/icon/overrides; workspace kept |
 | `install.status` | — | job snapshot |
 | `log.tail` | `{lines}` | `{text}` (clamped 1..1500, redacted) |
 
 Agent row fields: `id, name, vendor, tagline, description, builtin, container,
-type, kind, kind_label, mode, mode_label, badge_label, icon, boxed, exists,
-status, ipv4, configured, gateway, mem_anon, mem_file, mem_current, workspace,
-workspace_exists, snapshots, has_host_config, package, command`. `type` is
-`tui`, `gui` or `empty`. `_box_kind(defn)` derives `kind` (`agent`, `gui_app`,
+type, kind, kind_label, kind_description, mode, mode_label, badge_label,
+open_label, icon, icon_default, boxed, exists, status, ipv4, configured,
+gateway, mem_anon, mem_file, mem_current, workspace, workspace_exists,
+snapshots, has_host_config, package, command`, plus `resource` for boxed rows
+(`{profiles, effective, display, inherited, inherit_display, sources,
+inherit_sources, overrides, has_override, any_override}`). `type` is `tui`,
+`gui` or `empty`. `_box_kind(defn)` derives `kind` (`agent`, `gui_app`,
 `tui_app`, `empty`), `kind_label` (`Agent`, `GUI app`, `TUI app`, `Empty box`),
-`mode` (`tui`, `gui`, `web`, `shell`), `mode_label` and `badge_label` (`Agent ·
-TUI`, `Agent · Web UI`, `GUI app`, `TUI app`, `Empty box`).
+`mode` (`tui`, `gui`, `web`, `shell`), `mode_label`, `badge_label` (`Agent ·
+TUI`, `Agent · Web UI`, `GUI app`, `TUI app`, `Empty box`), and the plain-
+language `kind_description`/`open_label`.
 
 ## Adding a built-in agent
 
@@ -284,40 +287,7 @@ container/cloud-init phases.
   `~/.local/state/hako/icons/<id>.png` (PNG/SVG/JPG/WebP, size/format
   validated), converting with `rsvg-convert`/ImageMagick and falling back to a
   monogram tile.
-- User-chosen box icons: `agent.pick_icon` uses `_pick_image_file()`
-  (`omarchy-file-select --extensions "png svg jpg jpeg webp"`), validates the
-  source with `_load_icon_source()` / `_valid_icon_payload()` (regular non-symlink
-  file, format magic, max 4 MB, SVG script/external-href rejection), converts to
-  a 512×512 PNG and stores it at
-  `~/.local/state/hako/icons/overrides/<id>-<sha256[:16]>.png` (mode 0600).
-  `_box_icon_effective()` prefers the override for cards and `_wire_agent()`
-  composites it with the Hako badge for launchers. `agent.reset_icon` removes
-  override files and rewires the launcher; removing a box also deletes them.
-  The row carries `custom_icon: true`; the only QML action is `icon` (`e`,
-  label “Change icon…”); reset is available inside the dialog through
-  `resetIconFromDialog()` (`agent.reset_icon`). In `App.qml` the change-icon
-  dialog state is `iconOpen`, `iconBoxId`, `iconBoxName`, `iconPreview`,
-  `iconUrl`, `iconError`, `iconBusy`, `iconHasCustom`, `iconSeq`; helpers are
-  `openIconDialog()` / `closeIconDialog()` / `resetIconDialogState()` /
-  `submitIconUrl()` / `pickIconFile()` / `resetIconFromDialog()` /
-  `finishedIconUpdate()`. The dialog's `dashboardicons.com` text link opens
-  `https://dashboardicons.com/` via `Qt.openUrlExternally`.
-  `pickIconFile()` hides the overlay for the portal chooser and
-  reopens/reselects afterward; `submitIconUrl()` keeps the dialog open with
-  `iconBusy` and inline errors. Empty boxes update only their card icon.
-- **Box info / rename:** `agent.update_info` edits display `name`, `tagline`
-  and multi-line `description` (limits 60/140/800 after control-character
-  stripping); app boxes may also update `command` (validated with
-  `_command_valid` inside the box). Custom/Empty definitions update their
-  `CUSTOM_DIR/<id>.json`; built-in Hermes/OpenClaw values are overridden via
-  `META_DIR/<id>.json` (`_apply_meta_override` in `_builtin_def`) and the file is
-  removed when values match `CATALOG` again. The internal id/container/workspace
-  never change; `_wire_agent()` rewrites the launcher and wrapper display name.
-  QML state: `infoOpen`, `infoBoxId`, `infoName`, `infoTagline`,
-  `infoDescription`, `infoCommand`, `infoCanCommand`, `infoError`, `infoBusy`,
-  `infoSeq`; helpers `openInfoDialog()`, `closeInfoDialog()`, `submitInfo()`,
-  `resetInfoDialogState()` (action `info`, key `m`; commit with Enter or
-  Ctrl+Enter in notes).
+- **Unified Edit box editor:** one action `edit` (key `e`, label “Edit box — icon, title & notes…”) and one dialog `ui/EditBoxDialog.qml` handle icon, title, tagline, description and app launch command together. `agent.pick_icon_file` opens `_pick_image_file()` and only validates/returns the chosen path (no mutation). `agent.update_box` calls `_update_box()` in `hako_core/agents.py`: it validates metadata (limits 60/140/800), app `command` via `_command_valid()` (root-GUI env applied), and optional icon action (`keep`/`file`/`url`/`reset`) by loading/converting the image (`_load_icon_source()`, `_resolve_icon_from_url()`, `_convert_icon_bytes_to_png()`, 512×512 PNG, 4 MB cap, SVG script/external-ref rejection). Before writing it captures old metadata/icon files, stages new override PNG at `ICON_OVERRIDE_DIR/<id>-<sha256[:16]>.png` (mode 0600), quarantines replaced override files, writes custom JSON or built-in `META_DIR/<id>.json`, calls `_wire_agent()` once, and rolls back metadata/icons/launcher on any failure. Built-in override files disappear when values match `CATALOG`; custom/Empty definitions update in `CUSTOM_DIR`; internal id/container/workspace never change. QML state: `editOpen`, `editBoxId`, `editBoxName`, `editKindLabel`, `editKindDescription`, `editTagline`, `editDescription`, `editCommand`, `editCanCommand`, `editIconMode` (`keep`|`file`|`url`|`reset`), `editIconPreview`, `editIconDefault`, `editIconPath`, `editIconUrl`, `editIconHasCustom`, `editError`, `editBusy`, `editSeq`; helpers `resetEditDialogState()`, `openEditDialog()`, `closeEditDialog()`, `setEditIconMode()`, `pickEditIconFile()` (hides overlay, calls `agent.pick_icon_file`, preserves editor state), `submitEdit()` (one `agent.update_box`), and `editPreviewIcon`. `_box_kind()` supplies `kind_description` and `open_label` for cards/detail/Help.
 - **GUI single-app polish:** `_resolve_package_command()` reads up to 12
   `.desktop` candidates, scores them with `_desktop_entry_score()` (penalises
   NoDisplay/Hidden/helper/config entries and prefers matching stem/Exec/Name),
@@ -331,27 +301,7 @@ container/cloud-init phases.
   checks the executable after `env` prefixes/assignments using
   `_command_executable()`, and `_open_gui()` normalizes leading `VAR=value`
   commands with `_normalize_gui_command()` so they work after `nohup`.
-- **Profile settings:** `DEFAULT_SETTINGS` = 4096 MiB RAM, unlimited CPU (0),
-  unlimited processes (0), swap on, autostart off. Settings persist privately at
-  `SETTINGS_FILE` (`settings.json`); `_validate_settings()` enforces integer
-  bounds (RAM 512..host MemTotal MiB, CPU 0..host cores, processes 0 or
-  64..65536, booleans), `_render_profile()` emits `limits.memory`,
-  `limits.memory.swap`, optional `limits.cpu`/`limits.processes`, and
-  `boot.autostart`. `_profile_limit_lines()` builds the read-only Settings
-  preview and `_profile_summary()` returns profile name, usage counts, preview
-  lines and the `incus profile show` hint. `settings.update` writes, calls
-  `_prepare_profile(force=True)`, rolls the file back if Incus errors, and clears
-  legacy per-container `boot.autostart` overrides when autostart changes; its
-  result keeps `profile` as the summary and adds `profile_result` for the
-  prepare result. `App.qml` state: `settingsOpen`, `settingsMemory`,
-  `settingsCpu`, `settingsProcesses`, `settingsSwap`, `settingsAutostart`,
-  `settingsError`, `settingsBusy`, `settingsSeq`, `settingsShowProfile`, plus
-  `settings`, `settingsDefaults`, `hostResources` and `profile`; helpers
-  `openSettingsDialog()`, `closeSettingsDialog()`, `resetSettingsDefaults()`,
-  `submitSettings()`, `resetSettingsDialogState()` (key `,` / header Settings
-  button). `ui/SettingsDialog.qml` explains that limits are shared per-box
-  limits on profile `hako-agent`, labels fields as per box, and shows the
-  expandable profile limits. Detail chips use `root.limitChips`.
+- **Profiles and resources:** `DEFAULT_SETTINGS` = 4096 MiB RAM, unlimited CPU (0), unlimited processes (0), swap on, autostart off, persisted in `SETTINGS_FILE`; `_validate_settings()` enforces host bounds and `_render_profile()` renders `hako-agent`. `settings.update_profile` writes, calls `_prepare_profile(force=True)`, rolls back the file/profile on Incus failure, and intentionally does not touch per-box overrides. `_profiles_list()` reads all profiles via `incus profile list --format json`; `_profile_rows()` summarizes role (`Hako managed`/`Incus default`/`Other profile`), usage, config items (bounded cloud-init summaries) and devices. `_box_resource_state()` resolves each box's profile chain (`default` → `hako-agent`) and local Incus config from `incus list --format json`, returning `effective`, `display`, `inherited`, `inherit_display`, `sources`, `inherit_sources`, `overrides`, `has_override` and `any_override`; `_profile_summary()` reports counts (boxes/running/overridden/inherited). `_validate_box_override(s)()` validates per-box values (RAM 512..host, CPU 1..host — 0 is invalid local config, processes 64..65536 — 0 would freeze pids, booleans); `_apply_box_overrides()` applies `incus config set <box> key=value` / `unset` and rolls back applied keys on failure. `_resources_payload()` bundles settings/defaults/host/profile/profiles/boxes for `settings.get` and `system.status`. QML state: `settingsOpen`, `settingsTab` (`box`|`defaults`|`profiles`), `settingsBoxId`, `settingsProfileSel`, `settingsMemory/Cpu/Processes/Swap/Autostart`, `settingsBoxMemory/Cpu/Processes/Swap/Autostart`, `settingsBoxOv*`, `settingsError`, `settingsBusy`, `settingsSeq`, plus `resourceBoxes`, `resourceProfiles`, `resourceProfilesError`; helpers `applyResourcePayload()`, `openSettingsDialog()`, `closeSettingsDialog()`, `selectSettingsTab()`, `selectSettingsProfile()`, `initSettingsForms()`, `populateSettingsProfileForm()`, `populateSettingsBoxForm()`, `settingsBox()`, `settingsProfile()`, `settingsBoxInheritSource()`, `settingsBoxChain()`, `resetSettingsDefaults()`, `resetSettingsBoxField()`, `resetSettingsBoxAll()`, `submitSettingsProfile()`, `submitSettingsBox()`, `submitSettingsActive()`. `ui/SettingsDialog.qml` has three tabs (This box / All Hako boxes / Incus profiles), shows inherited vs override sources, uses inherited values on Reset, and switches tabs with Ctrl+1/2/3.
 - **URL icon fetching:** `_validate_icon_url()` accepts only http/https
   (bare domains become https), rejects credentials/whitespace/backslashes and
   non-http schemes; redirects are revalidated by `_SafeRedirectHandler`.
@@ -361,9 +311,10 @@ container/cloud-init phases.
   apple-touch-icon links → `/apple-touch-icon.png` → icon links → Google favicon
   `sz=256`; every candidate is re-fetched and validated with
   `_detect_image_ext()` / `_valid_icon_payload()`. Downloaded bytes go through
-  `_convert_icon_bytes_to_png()` → `_apply_custom_icon_bytes()`.
-  The three icon RPCs share `_icon_rpc_target()` for id/container validation and
-  `_remove_override_icons()` for override cleanup.
+  `_convert_icon_bytes_to_png()`; `_update_box()` in `hako_core/agents.py`
+  stages the resulting override PNG and swaps override files transactionally.
+  `agent.pick_icon_file` and `agent.update_box` validate the id/container
+  through `_get_def()` and `_container_state()`.
 - **Default custom-box icon fallback:** `_resolve_package_card_icon()` tries
   `_extract_package_icon()` (real package icon), then
   `_fetch_package_site_icon()` (desktop `URL=` or `pacman -Si` homepage fetched
