@@ -1636,6 +1636,7 @@ Item {
               anchors.verticalCenter: parent.verticalCenter
               spacing: 1
               Text {
+                textFormat: Text.PlainText
                 text: "Hako"
                 color: root.foreground
                 font.family: root.fontFamily
@@ -1643,6 +1644,7 @@ Item {
                 font.bold: true
               }
               Text {
+                textFormat: Text.PlainText
                 text: "Agents & apps, each in its own Incus box · TUI, Web UI or GUI"
                 color: root.dim
                 font.family: root.fontFamily
@@ -1671,17 +1673,18 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 color: root.systemReady ? root.accent : root.warningColor
                 SequentialAnimation on opacity {
-                  running: root.systemReady && root.anyRunning
+                  running: root.systemReady && root.anyRunning && !Style.reduceMotion
                   loops: Animation.Infinite
-                  NumberAnimation { to: 0.3; duration: 900; easing.type: Easing.InOutSine }
-                  NumberAnimation { to: 1.0; duration: 900; easing.type: Easing.InOutSine }
+                  NumberAnimation { to: 0.3; duration: Style.duration(900); easing.type: Easing.InOutSine }
+                  NumberAnimation { to: 1.0; duration: Style.duration(900); easing.type: Easing.InOutSine }
                 }
               }
               Text {
+                textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.systemReady
                   ? ("incus ready  ·  " + root.boxedCount + (root.boxedCount === 1 ? " box" : " boxes"))
-                  : "incus needs setup"
+                  : "setup needed"
                 color: root.systemReady ? root.foreground : root.warningColor
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
@@ -1708,6 +1711,7 @@ Item {
         PanelSeparator { foreground: root.foreground; strength: 0.12 }
 
         Text {
+          textFormat: Text.PlainText
           visible: root.banner !== ""
           width: parent.width
           text: root.banner
@@ -1752,6 +1756,7 @@ Item {
                   anchors.verticalCenter: parent.verticalCenter
                   spacing: Style.space(8)
                   Text {
+                    textFormat: Text.PlainText
                     text: "YOUR BOXES"
                     color: root.dim
                     font.family: root.fontFamily
@@ -1768,6 +1773,7 @@ Item {
                     color: Util.alpha(root.selectedText, 0.14)
                     anchors.verticalCenter: parent.verticalCenter
                     Text {
+                      textFormat: Text.PlainText
                       id: boxCountLabel
                       anchors.centerIn: parent
                       text: String(root.boxedCount)
@@ -1821,6 +1827,7 @@ Item {
               }
 
               Text {
+                textFormat: Text.PlainText
                 visible: root.cards.length === 0
                 width: parent.width
                 topPadding: Style.space(30)
@@ -1841,6 +1848,7 @@ Item {
 
         // -------- footer hint
         Text {
+          textFormat: Text.PlainText
           width: parent.width
           text: root.systemReady
             ? (root.focusSection === "detail"

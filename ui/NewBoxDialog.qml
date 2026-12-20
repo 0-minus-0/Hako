@@ -45,11 +45,13 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         spacing: 1
         Text {
+          textFormat: Text.PlainText
           text: "Create a new box"
           color: app.foreground
           font.family: app.fontFamily; font.pixelSize: Style.font.title; font.bold: true
         }
         Text {
+          textFormat: Text.PlainText
           text: "Pick what goes inside — Hako builds a dedicated Arch machine, sealed from your home."
           color: app.dim
           font.family: app.fontFamily; font.pixelSize: Style.font.caption
@@ -77,7 +79,7 @@ Rectangle {
             : (tabHover.hovered ? Util.alpha(app.foreground, 0.06) : Util.alpha(app.foreground, 0.028))
           border.width: active ? Math.max(2, Style.space(1)) : 1
           border.color: active ? app.selectedText : app.stroke
-          Behavior on color { ColorAnimation { duration: 100 } }
+          Behavior on color { ColorAnimation { duration: Style.duration(100); easing.type: Easing.OutCubic } }
 
           HoverHandler { id: tabHover }
           MouseArea {
@@ -97,6 +99,7 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 color: active ? app.selectedText : Util.alpha(app.foreground, 0.09)
                 Text {
+                  textFormat: Text.PlainText
                   anchors.centerIn: parent
                   text: modelData.num
                   color: active ? app.background : app.dim
@@ -104,6 +107,7 @@ Rectangle {
                 }
               }
               Text {
+                textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
                 text: modelData.title
                 color: active ? app.selectedText : app.foreground
@@ -112,6 +116,7 @@ Rectangle {
               }
             }
             Text {
+              textFormat: Text.PlainText
               width: parent.width
               text: modelData.sub
               color: app.dim
@@ -132,6 +137,7 @@ Rectangle {
       spacing: Style.space(8)
 
       Text {
+        textFormat: Text.PlainText
         width: parent.width
         text: "Choose an agent to box. Hermes runs in a terminal (Agent · TUI); OpenClaw opens a local dashboard (Agent · Web UI). Each gets its own Arch machine, settings and memory — only ~/Agents/<agent> is shared as /workspace."
         color: app.dim
@@ -228,6 +234,7 @@ Rectangle {
       }
 
       Text {
+        textFormat: Text.PlainText
         visible: !app.hasBoxableAgent
         width: parent.width
         text: "Hermes and OpenClaw already have boxes — choose Empty box or Single app for something new."
@@ -236,6 +243,7 @@ Rectangle {
         wrapMode: Text.WordWrap
       }
       Text {
+        textFormat: Text.PlainText
         visible: app.createAgentError !== ""
         width: parent.width
         text: app.createAgentError
@@ -252,6 +260,7 @@ Rectangle {
       spacing: Style.space(9)
 
       Text {
+        textFormat: Text.PlainText
         width: parent.width
         text: "A clean Arch workbench with no agent — name it, and Hako builds a machine with git, Node.js, npm, Python, pip, base-devel, yay, OpenSSH and ripgrep. It opens straight into a root terminal at /workspace; checkpoints undo mistakes."
         color: app.dim
@@ -278,6 +287,7 @@ Rectangle {
         Keys.onBacktabPressed: function(event) { app.cycleCreateMode(-1); event.accepted = true }
       }
       Text {
+        textFormat: Text.PlainText
         width: parent.width
         text: app.emptyPreview()
         color: app.dim
@@ -286,6 +296,7 @@ Rectangle {
         elide: Text.ElideRight
       }
       Text {
+        textFormat: Text.PlainText
         visible: app.emptyError !== ""
         width: parent.width
         text: app.emptyError
@@ -302,6 +313,7 @@ Rectangle {
       spacing: Style.space(9)
 
       Text {
+        textFormat: Text.PlainText
         width: parent.width
         text: "Search Arch and Omarchy packages by name or description. Hako builds a dedicated Arch machine, installs just that one package and adds a badged launcher — GUI apps open on your desktop through the box's Wayland/X11 proxy; TUI apps open in a box terminal."
         color: app.dim
@@ -359,6 +371,7 @@ Rectangle {
           spacing: 2
 
           Text {
+            textFormat: Text.PlainText
             visible: app.pkgSearching && app.pkgResults.length === 0
             width: parent.width
             leftPadding: Style.space(6)
@@ -369,6 +382,7 @@ Rectangle {
             font.family: app.fontFamily; font.pixelSize: Style.font.caption
           }
           Text {
+            textFormat: Text.PlainText
             visible: !app.pkgSearching && app.pkgSearchError !== "" && app.pkgResults.length === 0
             width: parent.width
             leftPadding: Style.space(6)
@@ -380,6 +394,7 @@ Rectangle {
             wrapMode: Text.WordWrap
           }
           Text {
+            textFormat: Text.PlainText
             visible: !app.pkgSearching && app.pkgSearchError === "" && app.pkgResults.length === 0
             width: parent.width
             leftPadding: Style.space(6)
@@ -415,6 +430,7 @@ Rectangle {
                   width: parent.width
                   spacing: Style.space(7)
                   Text {
+                    textFormat: Text.PlainText
                     text: String(sugRow.modelData.name || "")
                     color: sugRow.picked ? app.selectedText : app.foreground
                     font.family: "monospace"
@@ -424,6 +440,7 @@ Rectangle {
                     width: Math.min(implicitWidth, parent.width - sugMeta.implicitWidth - Style.space(8))
                   }
                   Text {
+                    textFormat: Text.PlainText
                     id: sugMeta
                     text: String(sugRow.modelData.repo || "") + "  " + String(sugRow.modelData.version || "")
                       + (sugRow.modelData.installed ? "  · installed" : "")
@@ -435,6 +452,7 @@ Rectangle {
                   }
                 }
                 Text {
+                  textFormat: Text.PlainText
                   width: parent.width
                   text: String(sugRow.modelData.description || "")
                   color: app.dim
@@ -474,6 +492,7 @@ Rectangle {
         Keys.onReturnPressed: function(event) { app.submitAdd(); event.accepted = true }
       }
       Text {
+        textFormat: Text.PlainText
         visible: app.addError !== ""
         width: parent.width
         text: app.addError
@@ -489,6 +508,7 @@ Rectangle {
       height: Math.max(createButtons.height, Style.space(26))
 
       Text {
+        textFormat: Text.PlainText
         anchors.left: parent.left
         anchors.right: createButtons.left
         anchors.rightMargin: Style.space(10)

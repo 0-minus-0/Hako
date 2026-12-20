@@ -23,7 +23,7 @@ hako_core/              backend modules (stdlib only, no third-party packages)
 lib/rpc.js              QML JSON-RPC client
 profile/hako-agent.yaml Incus profile template
 assets/                 Hako mark/badge, agent icons (Hermes, OpenClaw, Empty box), screenshots
-scripts/host-prepare.sh guided Incus host setup (terminal)
+scripts/host-prepare.sh guided Incus + host-tool setup (terminal)
 scripts/install-local.sh copy plugin into Omarchy plugins dir + restart shell
 scripts/make-icons.sh   regenerate PNG icons from SVG sources
 tests/test_hako.py      portable unit tests (no Incus needed)
@@ -70,6 +70,26 @@ Dialog keyboard models:
   selection and caret-aware field navigation; `HelpOverlay.qml` exposes
   `scrollBy()`, `scrollPage()`, `scrollTo()` and `maxScroll()` for arrow/Page/
   Home/End scrolling through `App.handleKey()`.
+
+**Plugin UI safety:** every QML `Text` block must set `textFormat` explicitly to
+`Text.PlainText` before binding agent/package/profile/log/error text (the only
+intentional rich-text block is the static dashboardicons link in
+`EditBoxDialog.qml`, which uses `Text.StyledText` with a fixed `onLinkActivated`
+handler). The notes `TextEdit` sets `TextEdit.PlainText`. Do not rely on
+`Text.AutoText` for downloaded or container-sourced strings; tests enforce this.
+
+**Motion:** use `Style.duration(ms)` for all animation durations so
+`omarchy toggle animations` / `Style.reduceMotion` is honored, and use
+`Style.easeOut` (via `Easing.Bezier`) or `Easing.OutCubic` for movement and
+entrances. Continuous decorative/infinite loops run only when
+`!Style.reduceMotion`. Tests reject raw numeric `duration:` literals.
+
+**Host readiness:** `system.status.ready` requires Incus reachable, the
+`hako-agent` profile ready and `tools_missing` empty. `scripts/host-prepare.sh`
+installs missing signed host packages (`incus`, `imagemagick`, `librsvg`,
+`xdg-terminal-exec`, `desktop-file-utils`, `acl`), enables `incus.socket`, adds
+the user to `incus-admin` and runs `incus admin init --minimal` when no storage
+pool exists.
 
 ## Quick checks
 
@@ -385,15 +405,17 @@ container/cloud-init phases.
 3. `omarchy plugin validate .`
 4. `scripts/install-local.sh` (restarts the shell; long-lived bridge processes
    reload the new code)
-5. Live UI: open overlay, check the card grid/detail and **New box** button;
+5. `omarchy agent look plugin . --out /tmp/hako-bar.png` (renders the bar
+   widget and reports QML errors/warnings)
+6. Live UI: open overlay, check the card grid/detail and **New box** button;
    press `n`/`a`, switch all three tabs (agent rows, empty name validation /
    duplicate error / preview, package search suggestions), then create a real
    box and watch the progress line move during container creation/cloud-init
    with live detail. Check `journalctl --user` for no Hako QML warnings.
-6. For install/open changes: build a box (Empty box ~35 s, OpenClaw ~70 s,
+7. For install/open changes: build a box (Empty box ~35 s, OpenClaw ~70 s,
    Hermes ~3–4 min), open its terminal, check workspace ACLs, checkpoint,
    restore, remove.
-7. Regenerate screenshots/preview if UI visuals changed (including the New
+8. Regenerate screenshots/preview if UI visuals changed (including the New
    box dialog, moving progress and new icon); update docs and `CHANGELOG.md`;
    run the marketplace baseline scan (no download-and-pipe installers, no
    passwordless rules, no symlinks in the plugin dir).

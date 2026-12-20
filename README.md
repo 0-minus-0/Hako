@@ -23,8 +23,15 @@ Hako puts each agent in a **separate Incus system container** — a real little 
 - **Tune resources per box or for all boxes.** Press `,` or click **Settings**. **This box** sets individual Incus overrides (RAM, CPU cores, max processes, swap, start-on-boot) with clear inherited-vs-override sources and one-click reset to profile defaults. **All Hako boxes** edits the `hako-agent` default profile without erasing per-box overrides. **Incus profiles** shows every profile on the host, its config/devices, usage and the selected box's profile chain — so the Incus model is visible, not hidden. Security isolation settings stay fixed.
 - **Snapshots undo mistakes.** Press `c` for a checkpoint before letting an agent go wild; `R` restores it in one click. Workspace files are kept. (See it in the demo: wreck the box, restore, everything back.)
 - **One click to use.** Box it → the agent's official setup wizard opens in a terminal *inside the box* → Hako adds a badged launcher to `SUPER + SPACE` and the Omarchy menu. Keys and config never touch your host or Hako's UI.
-- **Works on any Omarchy PC.** Hako's setup card checks Incus and prepares it: installs/initializes it once, adds you to `incus-admin`, imports/updates the `hako-agent` profile automatically (uid/gid and Wayland/X11 sockets templated for that host), then you are done.
+- **Works on any Omarchy PC.** Hako's setup card checks Incus, the host tools and the profile; **Set up Hako** installs missing host packages from signed Arch/Omarchy repos, initializes Incus, adds you to `incus-admin`, and imports/updates the `hako-agent` profile automatically (uid/gid and Wayland/X11 sockets templated for that host), then you are done.
 - **Signed packages, not download scripts.** Hermes (`hermes-desktop`), OpenClaw (`openclaw`) and `yay` install from the **Omarchy repository** inside the box with pacman. Hako's backend is Python standard library only and drives Incus through its CLI.
+
+## Requirements
+
+- **Omarchy 4.6+ on Arch Linux** (Hyprland + Quickshell).
+- **Incus** — the container engine. If it is missing, Hako's setup script installs it and initializes it with `incus admin init --minimal`. It also installs any missing host tools (`imagemagick`, `librsvg`, `xdg-terminal-exec`, `desktop-file-utils`, `acl`) from signed Arch/Omarchy `pacman` repositories.
+- **Host setup needs `sudo`** only for missing host packages, enabling `incus.socket`, adding you to `incus-admin`, and initializing Incus. Hako adds no passwordless sudo rules and no sudoers entries. After a fresh group add, log out of Omarchy and back in once.
+- **Network and resources** for `pacman`, the Incus image download (`images:archlinux/cloud`) and the agents/apps inside boxes. Each box starts around 1–2 GiB on disk; default RAM cap is 4 GiB per box (adjustable per box or for all boxes in **Settings**).
 
 ## Install
 
@@ -43,7 +50,7 @@ o.bind("SUPER + SHIFT + K", "Hako", "omarchy-shell shell toggle io.github.0-minu
 ## First run
 
 1. Open Hako. If Incus is already working on your PC, you land straight in the box grid.
-2. If not, the setup card shows exactly what is missing and offers **Set up Hako**. It opens a floating terminal that installs/initializes Incus and adds you to `incus-admin` (log out and back in once if the group was just added). The `hako-agent` profile imports itself when Incus is reachable.
+2. If not, the setup card shows exactly what is missing and offers **Set up Hako**. It opens a floating terminal that installs missing host packages and Incus from signed repos, enables the Incus socket, initializes Incus if needed and adds you to `incus-admin` (log out and back in once if the group was just added). The `hako-agent` profile imports itself when Incus is reachable and host tools are present.
 3. Pick a box or press **New box** (`n`): choose **Agent box** (Hermes / OpenClaw), **Empty box** (choose a name), or **Single app** (search packages). Hako builds each box from Arch + Omarchy (around 35–90 s; Hermes adds a few minutes for its runtime). The progress overlay has a moving bar, live stage detail and log, and stays visible when finished.
 
 **Full setup, requirements and concepts:** [docs/getting-started.md](docs/getting-started.md) · [docs/how-it-works.md](docs/how-it-works.md) · [docs/agents.md](docs/agents.md) · [docs/security.md](docs/security.md) · [docs/troubleshooting.md](docs/troubleshooting.md) · [docs/development.md](docs/development.md)
@@ -143,7 +150,7 @@ Inside the job overlay: `d` toggles the log, `c` copies it, `q` backgrounds a ru
 - The box has **network access** (agents need model APIs and chat channels) and **GUI passthrough** (Wayland/X11/Pulse proxies) so apps and dashboards work.
 - Containers share the host kernel; this is strong blast-radius reduction, **not a virtual machine**. Treat it as "my agent gets its own computer next door", not as a hostile-code prison.
 - Snapshots capture the box filesystem/config, **not** the shared workspace folder. Checkpoint before risky work; copy out anything valuable.
-- Hako's host setup script asks for administrator rights only to install/initialize Incus and add you to `incus-admin`. No passwordless rules are added by Hako; agent package installs happen inside the box as root and need no host privileges.
+- Hako's host setup script asks for administrator rights only to install missing host packages (Incus, `imagemagick`, `librsvg`, `xdg-terminal-exec`, `desktop-file-utils`, `acl`) from signed Arch/Omarchy repos, enable/start `incus.socket`, add you to `incus-admin` and initialize Incus if it has no storage pool yet. No passwordless rules are added by Hako; agent package installs happen inside the box as root and need no host privileges.
 - Hako never deletes a file it did not create: host launchers carry `X-Hako-Managed=true` / a `Managed by hako` header and are checked before overwrite/removal.
 
 Read the full threat model and hardening details in [docs/security.md](docs/security.md).
@@ -180,15 +187,17 @@ omarchy restart shell
 omarchy plugin remove io.github.0-minus-0.hako
 ```
 
-Removing the plugin does not delete your boxes. To remove those too:
+Removing the plugin does not delete your boxes or their launchers. To remove those and Hako's host files too:
 
 ```bash
 for c in $(incus list --format csv -c n | grep '^hako-'); do incus delete --force "$c"; done
 incus profile delete hako-agent
-grep -rl X-Hako-Managed ~/.local/share/applications | xargs -r rm
+grep -rlZ X-Hako-Managed ~/.local/share/applications | xargs -r0 rm
+grep -rlZ "Managed by hako" ~/.local/bin | xargs -r0 rm
+rm -rf ~/.local/state/hako ~/.local/share/icons/hako
 ```
 
-Your workspace folders in `~/Agents/` are never removed automatically.
+That removes Hako's managed desktop launchers, wrapper scripts, icons, logs, runtime state, custom box definitions and the `hako-agent` profile. Your workspace folders in `~/Agents/` are never removed automatically.
 
 ## License
 

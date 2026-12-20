@@ -21,7 +21,7 @@ Item {
     color: hasCursor ? Util.alpha(app.foreground, 0.085) : Util.alpha(app.foreground, 0.035)
     border.width: hasCursor ? Math.max(2, Style.space(2)) : 1
     border.color: hasCursor ? app.selectedText : app.stroke
-    Behavior on color { ColorAnimation { duration: 120 } }
+    Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
     // soft accent wash in the top-left when selected
     Rectangle {
@@ -114,13 +114,14 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 color: app.statusColor(box)
                 SequentialAnimation on opacity {
-                  running: box.status === "running"
+                  running: box.status === "running" && !Style.reduceMotion
                   loops: Animation.Infinite
-                  NumberAnimation { to: 0.3; duration: 900; easing.type: Easing.InOutSine }
-                  NumberAnimation { to: 1.0; duration: 900; easing.type: Easing.InOutSine }
+                  NumberAnimation { to: 0.3; duration: Style.duration(900); easing.type: Easing.InOutSine }
+                  NumberAnimation { to: 1.0; duration: Style.duration(900); easing.type: Easing.InOutSine }
                 }
               }
               Text {
+                textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
                 text: app.statusLabel(box)
                 color: box.status === "running" && box.configured ? app.foreground : app.dim
@@ -149,6 +150,7 @@ Item {
           border.width: 1
           border.color: Util.alpha(app.kindColor(box), 0.30)
           Text {
+            textFormat: Text.PlainText
             id: cardKindText
             anchors.centerIn: parent
             text: app.badgeLabel(box)
@@ -165,23 +167,28 @@ Item {
         Row {
           spacing: Style.space(10)
           Text {
+            textFormat: Text.PlainText
             text: "root inside"
             color: app.dim
             font.family: "monospace"; font.pixelSize: Math.max(9, Style.font.caption - 1)
           }
           Text {
+            textFormat: Text.PlainText
             text: "·"; color: app.dim; font.family: app.fontFamily; font.pixelSize: Style.font.caption
           }
           Text {
+            textFormat: Text.PlainText
             text: box.boxed ? (box.snapshots ? box.snapshots.length + (box.snapshots.length === 1 ? " checkpoint" : " checkpoints") : "0 checkpoints") : "sealed from host"
             color: app.dim
             font.family: "monospace"; font.pixelSize: Math.max(9, Style.font.caption - 1)
           }
           Text {
+            textFormat: Text.PlainText
             visible: !!(box.boxed && box.id === "openclaw" && box.gateway)
             text: "·"; color: app.dim; font.family: app.fontFamily; font.pixelSize: Style.font.caption
           }
           Text {
+            textFormat: Text.PlainText
             visible: !!(box.boxed && box.id === "openclaw" && box.gateway)
             text: "gateway live"
             color: app.accent

@@ -360,6 +360,7 @@ Rectangle {
         border.width: 1
         border.color: Util.alpha(app.selectedText, 0.35)
         Text {
+          textFormat: Text.PlainText
           anchors.centerIn: parent
           text: "⚙"
           color: app.selectedText
@@ -370,11 +371,13 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         spacing: 1
         Text {
+          textFormat: Text.PlainText
           text: "Settings"
           color: app.foreground
           font.family: app.fontFamily; font.pixelSize: Style.font.title; font.bold: true
         }
         Text {
+          textFormat: Text.PlainText
           text: app.settingsTab === "box" ? "This box · per-box overrides & Incus precedence"
             : (app.settingsTab === "defaults" ? "All Hako boxes · hako-agent default profile"
               : "Incus profiles · every profile and how they layer")
@@ -405,6 +408,7 @@ Rectangle {
           onClicked: app.selectSettingsTab("box")
         }
         Text {
+          textFormat: Text.PlainText
           anchors.horizontalCenter: parent.horizontalCenter
           text: "Individual overrides"
           color: app.dim
@@ -427,6 +431,7 @@ Rectangle {
           onClicked: app.selectSettingsTab("defaults")
         }
         Text {
+          textFormat: Text.PlainText
           anchors.horizontalCenter: parent.horizontalCenter
           text: "hako-agent defaults"
           color: app.dim
@@ -449,6 +454,7 @@ Rectangle {
           onClicked: app.selectSettingsTab("profiles")
         }
         Text {
+          textFormat: Text.PlainText
           anchors.horizontalCenter: parent.horizontalCenter
           text: "All profiles & context"
           color: app.dim
@@ -479,6 +485,7 @@ Rectangle {
           spacing: Style.space(7)
 
           Text {
+            textFormat: Text.PlainText
             visible: boxInfo === null
             width: parent.width
             text: "No boxed card is available. Select or create a box first; then open Settings to set per-box resource overrides."
@@ -505,11 +512,13 @@ Rectangle {
                 anchors.leftMargin: Style.space(11); anchors.rightMargin: Style.space(11)
                 spacing: 3
                 Text {
+                  textFormat: Text.PlainText
                   text: boxInfo ? (String(boxInfo.name) + "  ·  " + String(boxInfo.container)) : ""
                   color: app.foreground
                   font.family: app.fontFamily; font.pixelSize: Style.font.body; font.bold: true
                 }
                 Text {
+                  textFormat: Text.PlainText
                   width: parent.width
                   text: "Incus applies a box's profiles in order, then its own local config overrides them. Edit a field below to create a box override; Reset returns that field to the profile value. Applies live where Incus supports it."
                   color: app.dim
@@ -517,6 +526,7 @@ Rectangle {
                   wrapMode: Text.WordWrap
                 }
                 Text {
+                  textFormat: Text.PlainText
                   width: parent.width
                   text: "Profiles: " + app.settingsBoxChain()
                     + (boxInfo && boxInfo.any_override ? "   ·   this box has local overrides" : "   ·   inherits all defaults")
@@ -542,6 +552,7 @@ Rectangle {
                 Item {
                   width: parent.width; height: Style.space(21)
                   Text {
+                    textFormat: Text.PlainText
                     id: ramTitle
                     anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
                     text: "RAM limit per box (MiB)"
@@ -549,6 +560,7 @@ Rectangle {
                     font.family: app.fontFamily; font.pixelSize: Style.font.caption; font.bold: true
                   }
                   Text {
+                    textFormat: Text.PlainText
                     anchors.left: ramTitle.right; anchors.leftMargin: Style.space(8)
                     anchors.right: ramReset.left; anchors.rightMargin: Style.space(8)
                     anchors.verticalCenter: parent.verticalCenter
@@ -600,6 +612,7 @@ Rectangle {
                     Keys.onReturnPressed: function(event) { app.submitSettingsBox(); event.accepted = true }
                   }
                   Text {
+                    textFormat: Text.PlainText
                     width: parent.width - Style.space(198)
                     anchors.verticalCenter: parent.verticalCenter
                     text: "512–" + String(app.hostResources.memory_mib || 4096) + " MiB. Profile default: "
@@ -627,6 +640,7 @@ Rectangle {
                 Item {
                   width: parent.width; height: Style.space(21)
                   Text {
+                    textFormat: Text.PlainText
                     id: cpuTitle
                     anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
                     text: "CPU cores per box"
@@ -634,6 +648,7 @@ Rectangle {
                     font.family: app.fontFamily; font.pixelSize: Style.font.caption; font.bold: true
                   }
                   Text {
+                    textFormat: Text.PlainText
                     anchors.left: cpuTitle.right; anchors.leftMargin: Style.space(8)
                     anchors.right: cpuReset.left; anchors.rightMargin: Style.space(8)
                     anchors.verticalCenter: parent.verticalCenter
@@ -685,6 +700,7 @@ Rectangle {
                     Keys.onReturnPressed: function(event) { app.submitSettingsBox(); event.accepted = true }
                   }
                   Text {
+                    textFormat: Text.PlainText
                     width: parent.width - Style.space(198)
                     anchors.verticalCenter: parent.verticalCenter
                     text: "1–" + String(app.hostResources.cpus || 1) + " cores. Reset to inherit the profile default ("
@@ -712,6 +728,7 @@ Rectangle {
                 Item {
                   width: parent.width; height: Style.space(21)
                   Text {
+                    textFormat: Text.PlainText
                     id: procTitle
                     anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
                     text: "Max processes per box"
@@ -719,6 +736,7 @@ Rectangle {
                     font.family: app.fontFamily; font.pixelSize: Style.font.caption; font.bold: true
                   }
                   Text {
+                    textFormat: Text.PlainText
                     anchors.left: procTitle.right; anchors.leftMargin: Style.space(8)
                     anchors.right: procReset.left; anchors.rightMargin: Style.space(8)
                     anchors.verticalCenter: parent.verticalCenter
@@ -770,6 +788,7 @@ Rectangle {
                     Keys.onReturnPressed: function(event) { app.submitSettingsBox(); event.accepted = true }
                   }
                   Text {
+                    textFormat: Text.PlainText
                     width: parent.width - Style.space(198)
                     anchors.verticalCenter: parent.verticalCenter
                     text: "64–65536 processes. Reset to inherit the profile default ("
@@ -798,6 +817,7 @@ Rectangle {
                   width: (parent.width - Style.space(12)) / 2
                   spacing: 5
                   Text {
+                    textFormat: Text.PlainText
                     text: "Allow swap"
                     color: app.foreground
                     font.family: app.fontFamily; font.pixelSize: Style.font.caption; font.bold: true
@@ -819,6 +839,7 @@ Rectangle {
                       }
                     }
                     Text {
+                      textFormat: Text.PlainText
                       anchors.verticalCenter: parent.verticalCenter
                       width: Math.max(0, parent.width - Style.space(110))
                       text: app.settingsBoxOvSwap ? "Box override" : "Inherited from " + app.settingsBoxInheritSource("swap")
@@ -845,6 +866,7 @@ Rectangle {
                   width: (parent.width - Style.space(12)) / 2
                   spacing: 5
                   Text {
+                    textFormat: Text.PlainText
                     text: "Start on boot"
                     color: app.foreground
                     font.family: app.fontFamily; font.pixelSize: Style.font.caption; font.bold: true
@@ -866,6 +888,7 @@ Rectangle {
                       }
                     }
                     Text {
+                      textFormat: Text.PlainText
                       anchors.verticalCenter: parent.verticalCenter
                       width: Math.max(0, parent.width - Style.space(110))
                       text: app.settingsBoxOvAutostart ? "Box override" : "Inherited from " + app.settingsBoxInheritSource("autostart")
@@ -907,6 +930,7 @@ Rectangle {
                 }
               }
               Text {
+                textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width - Style.space(210)
                 text: "Saved effective: " + (boxInfo ? String(boxInfo.display.memory_mib) + " RAM · " + String(boxInfo.display.cpu_cores)
@@ -939,11 +963,13 @@ Rectangle {
               anchors.leftMargin: Style.space(11); anchors.rightMargin: Style.space(11)
               spacing: 3
               Text {
+                textFormat: Text.PlainText
                 text: "hako-agent  ·  Hako's default Incus profile"
                 color: app.foreground
                 font.family: app.fontFamily; font.pixelSize: Style.font.body; font.bold: true
               }
               Text {
+                textFormat: Text.PlainText
                 width: parent.width
                 text: "An Incus profile is a reusable bundle of config and devices assigned to instances. These are the default limits for all Hako boxes; a box's local override always wins and is never erased here."
                 color: app.dim
@@ -951,6 +977,7 @@ Rectangle {
                 wrapMode: Text.WordWrap
               }
               Text {
+                textFormat: Text.PlainText
                 width: parent.width
                 text: String(app.profile.boxes || 0) + " Hako boxes · " + String(app.profile.inherited || 0)
                   + " inherit all defaults · " + String(app.profile.overridden || 0) + " have box overrides"
@@ -962,6 +989,7 @@ Rectangle {
           }
 
           Text {
+            textFormat: Text.PlainText
             width: parent.width
             text: "RAM limit per box (MiB) · 512–" + String(app.hostResources.memory_mib || 4096)
             color: app.dim
@@ -994,6 +1022,7 @@ Rectangle {
               width: (parent.width - Style.space(10)) / 2
               spacing: 4
               Text {
+                textFormat: Text.PlainText
                 text: "CPU cores per box (0 = unlimited) · up to " + String(app.hostResources.cpus || 1)
                 color: app.dim
                 font.family: app.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
@@ -1022,6 +1051,7 @@ Rectangle {
               width: (parent.width - Style.space(10)) / 2
               spacing: 4
               Text {
+                textFormat: Text.PlainText
                 text: "Max processes per box (0 = unlimited) · 64–65536"
                 color: app.dim
                 font.family: app.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
@@ -1088,6 +1118,7 @@ Rectangle {
               onClicked: app.resetSettingsDefaults()
             }
             Text {
+              textFormat: Text.PlainText
               anchors.verticalCenter: parent.verticalCenter
               width: parent.width - Style.space(130)
               text: "Defaults: 4 GiB RAM · unlimited CPU/processes · swap on · boot off. Host capacity: "
@@ -1099,6 +1130,7 @@ Rectangle {
             }
           }
           Text {
+            textFormat: Text.PlainText
             width: parent.width
             text: "Command: " + String((app.profile && app.profile.command) || "incus profile show hako-agent")
               + "  ·  security and isolation keys remain fixed."
@@ -1127,11 +1159,13 @@ Rectangle {
               anchors.leftMargin: Style.space(11); anchors.rightMargin: Style.space(11)
               spacing: 3
               Text {
+                textFormat: Text.PlainText
                 text: "How Incus profiles work"
                 color: app.foreground
                 font.family: app.fontFamily; font.pixelSize: Style.font.body; font.bold: true
               }
               Text {
+                textFormat: Text.PlainText
                 width: parent.width
                 text: "A profile is a named, reusable bundle of settings and devices. An instance applies its profiles in order, then its own local config overrides them. 'default' is Incus' system profile; 'hako-agent' is Hako's managed profile. Every profile on this Incus host is listed below."
                 color: app.dim
@@ -1139,6 +1173,7 @@ Rectangle {
                 wrapMode: Text.WordWrap
               }
               Text {
+                textFormat: Text.PlainText
                 width: parent.width
                 text: boxInfo
                   ? "This box: " + String(boxInfo.name) + "  ·  " + app.settingsBoxChain()
@@ -1149,6 +1184,7 @@ Rectangle {
                 wrapMode: Text.WordWrap
               }
               Text {
+                textFormat: Text.PlainText
                 visible: String(app.resourceProfilesError || "") !== ""
                 width: parent.width
                 text: "Profile list error: " + String(app.resourceProfilesError || "")
@@ -1169,6 +1205,7 @@ Rectangle {
               width: Style.space(292)
               spacing: Style.space(5)
               Text {
+                textFormat: Text.PlainText
                 text: "ALL INCUS PROFILES  ·  " + String(app.resourceProfiles.length) + " found"
                 color: app.dim
                 font.family: app.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
@@ -1207,6 +1244,7 @@ Rectangle {
                     Row {
                       width: parent.width; spacing: Style.space(5)
                       Text {
+                        textFormat: Text.PlainText
                         width: Math.max(0, parent.width - rolePill.width - Style.space(5))
                         text: String(profileRow.modelData.name)
                         color: profileRow.picked ? app.selectedText : app.foreground
@@ -1223,6 +1261,7 @@ Rectangle {
                         border.width: 1
                         border.color: Util.alpha(profileRow.modelData.is_hako ? app.selectedText : app.foreground, 0.25)
                         Text {
+                          textFormat: Text.PlainText
                           id: roleText
                           anchors.centerIn: parent
                           text: String(profileRow.modelData.role)
@@ -1232,6 +1271,7 @@ Rectangle {
                       }
                     }
                     Text {
+                      textFormat: Text.PlainText
                       width: parent.width
                       text: String(profileRow.modelData.description || "No description")
                       color: app.dim
@@ -1241,11 +1281,13 @@ Rectangle {
                     Row {
                       width: parent.width; spacing: Style.space(6)
                       Text {
+                        textFormat: Text.PlainText
                         text: String(profileRow.modelData.used_by_count) + " instance" + (Number(profileRow.modelData.used_by_count) === 1 ? "" : "s")
                         color: app.dim
                         font.family: app.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 2)
                       }
                       Text {
+                        textFormat: Text.PlainText
                         visible: profileRow.usedByBox
                         text: "· used by this box"
                         color: app.selectedText
@@ -1274,6 +1316,7 @@ Rectangle {
                 Row {
                   width: parent.width; spacing: Style.space(8)
                   Text {
+                    textFormat: Text.PlainText
                     width: parent.width - detailRole.width - Style.space(8)
                     text: selectedProfile ? String(selectedProfile.name) : ""
                     color: app.foreground
@@ -1281,6 +1324,7 @@ Rectangle {
                     elide: Text.ElideRight
                   }
                   Text {
+                    textFormat: Text.PlainText
                     id: detailRole
                     anchors.verticalCenter: parent.verticalCenter
                     text: selectedProfile ? String(selectedProfile.role) : ""
@@ -1289,6 +1333,7 @@ Rectangle {
                   }
                 }
                 Text {
+                  textFormat: Text.PlainText
                   width: parent.width
                   text: selectedProfile ? String(selectedProfile.description || "No description") : ""
                   color: app.dim
@@ -1296,6 +1341,7 @@ Rectangle {
                   wrapMode: Text.WordWrap
                 }
                 Text {
+                  textFormat: Text.PlainText
                   width: parent.width
                   text: selectedProfile ? ("Used by: " + (selectedProfile.used_by && selectedProfile.used_by.length > 0
                     ? selectedProfile.used_by.join(", ") : "no instances")) : ""
@@ -1304,6 +1350,7 @@ Rectangle {
                   wrapMode: Text.WordWrap
                 }
                 Text {
+                  textFormat: Text.PlainText
                   text: "CONFIG"
                   color: app.dim
                   font.family: app.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 2)
@@ -1311,6 +1358,7 @@ Rectangle {
                   topPadding: 2
                 }
                 Text {
+                  textFormat: Text.PlainText
                   visible: !selectedProfile || !selectedProfile.config_items || selectedProfile.config_items.length === 0
                   text: "No config keys set."
                   color: app.dim
@@ -1319,6 +1367,7 @@ Rectangle {
                 Repeater {
                   model: selectedProfile && selectedProfile.config_items ? selectedProfile.config_items : []
                   delegate: Text {
+                    textFormat: Text.PlainText
                     required property var modelData
                     width: parent.width
                     text: String(modelData.key) + ": " + String(modelData.value)
@@ -1329,6 +1378,7 @@ Rectangle {
                   }
                 }
                 Text {
+                  textFormat: Text.PlainText
                   visible: !!selectedProfile && selectedProfile.devices && selectedProfile.devices.length > 0
                   text: "DEVICES"
                   color: app.dim
@@ -1339,6 +1389,7 @@ Rectangle {
                 Repeater {
                   model: selectedProfile && selectedProfile.devices ? selectedProfile.devices : []
                   delegate: Text {
+                    textFormat: Text.PlainText
                     required property var modelData
                     width: parent.width
                     text: String(modelData.name) + "  ·  " + String(modelData.type)
@@ -1350,6 +1401,7 @@ Rectangle {
                   }
                 }
                 Text {
+                  textFormat: Text.PlainText
                   width: parent.width
                   topPadding: 3
                   text: selectedProfile ? "Inspect: " + String(selectedProfile.command) : ""
@@ -1377,6 +1429,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         spacing: 2
         Text {
+          textFormat: Text.PlainText
           visible: app.settingsBusy !== ""
           width: parent.width
           text: app.settingsBusy
@@ -1385,6 +1438,7 @@ Rectangle {
           wrapMode: Text.WordWrap
         }
         Text {
+          textFormat: Text.PlainText
           visible: app.settingsError !== ""
           width: parent.width
           text: app.settingsError
@@ -1393,6 +1447,7 @@ Rectangle {
           wrapMode: Text.WordWrap
         }
         Text {
+          textFormat: Text.PlainText
           visible: app.settingsBusy === "" && app.settingsError === ""
           width: parent.width
           text: app.settingsTab === "profiles"

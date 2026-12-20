@@ -11,10 +11,27 @@ pause() { read -r -p "Press Enter to close this window…" _ || true; }
 
 say "Getting this PC ready for boxed AI agents…"
 
-if ! command -v incus >/dev/null 2>&1; then
-  say "Incus is not installed yet — installing it now (it is the engine that runs the boxes)."
-  run sudo pacman -Sy --needed --noconfirm incus || { say "Installing Incus failed. Close this window and check the error above."; pause; exit 1; }
-  ok "Incus installed"
+packages=()
+for entry in \
+  "incus|incus" \
+  "magick|imagemagick" \
+  "rsvg-convert|librsvg" \
+  "xdg-terminal-exec|xdg-terminal-exec" \
+  "update-desktop-database|desktop-file-utils" \
+  "setfacl|acl"; do
+  cmd="${entry%%|*}"
+  pkg="${entry##*|}"
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    packages+=("$pkg")
+  fi
+done
+
+if [ "${#packages[@]}" -gt 0 ]; then
+  say "Installing missing host packages (${packages[*]}) — Incus and the tools Hako uses on this PC…"
+  run sudo pacman -Sy --needed --noconfirm "${packages[@]}" || { say "Installing host packages failed. Close this window and check the error above."; pause; exit 1; }
+  ok "Host packages installed"
+else
+  ok "Incus and host tools already installed"
 fi
 
 if ! systemctl is-enabled --quiet incus.socket 2>/dev/null || ! systemctl is-active --quiet incus.socket 2>/dev/null; then

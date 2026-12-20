@@ -8,9 +8,9 @@ Omarchy install to your first running box.
 ## Requirements
 
 - **Omarchy 4.6+** (Arch Linux, Hyprland, Quickshell shell).
-- **Incus** — the container engine. Hako's setup card installs and initializes
-  it for you if it is missing.
-- **Host tools** (checked by the setup card):
+- **Incus** — the container engine. Hako's setup script installs and
+  initializes it for you if it is missing.
+- **Host tools** (checked and installed by the setup script when missing):
   - `incus` — container engine
   - `pacman` — package search on the host
   - `imagemagick` (`magick`) and `librsvg` (`rsvg-convert`) — launcher icon
@@ -53,7 +53,8 @@ and restarts the shell.
 ## First run
 
 1. **Open Hako.** Click the Hako mark on the bar (or use your keybinding).
-2. **Setup card** — if Incus is missing or not reachable, Hako shows a checklist:
+2. **Setup card** — if Incus or a host tool is missing or not reachable, Hako
+   shows a checklist:
    - Incus installed
    - Incus reachable
    - Machine profile ready
@@ -61,7 +62,9 @@ and restarts the shell.
    
    Press **Set up Hako** (`Enter` or `s`). A floating terminal runs
    `scripts/host-prepare.sh`, which:
-   - installs `incus` with `pacman` if needed,
+   - installs missing host packages with signed `pacman` packages: `incus`,
+     `imagemagick`, `librsvg`, `xdg-terminal-exec`, `desktop-file-utils` and
+     `acl`,
    - enables `incus.socket`,
    - adds you to the `incus-admin` group,
    - initializes Incus with `incus admin init --minimal` if it has no storage
@@ -173,12 +176,14 @@ delete the containers too:
 ```bash
 for c in $(incus list --format csv -c n | grep '^hako-'); do incus delete --force "$c"; done
 incus profile delete hako-agent
-grep -rl X-Hako-Managed ~/.local/share/applications | xargs -r rm
+grep -rlZ X-Hako-Managed ~/.local/share/applications | xargs -r0 rm
+grep -rlZ "Managed by hako" ~/.local/bin | xargs -r0 rm
+rm -rf ~/.local/state/hako ~/.local/share/icons/hako
 ```
 
-`~/Agents/*` is never deleted automatically. Remove host state you no longer
-want with `rm -rf ~/.local/state/hako ~/.local/share/icons/hako` and remove the
-wrappers in `~/.local/bin/hako-*`.
+That removes Hako's managed desktop launchers, wrapper scripts, icons, logs,
+runtime state, custom box definitions and the `hako-agent` profile.
+`~/Agents/*` is never deleted automatically.
 
 Next: [How Hako works](how-it-works.md) · [Agents and boxes](agents.md) ·
 [Security model](security.md) · [Troubleshooting](troubleshooting.md)

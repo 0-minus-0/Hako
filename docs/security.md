@@ -87,7 +87,9 @@ Inside the box, the agent **can still**:
 ## Host privileges and setup
 
 - `scripts/host-prepare.sh` uses `sudo` only to:
-  - install `incus` via `pacman` if missing;
+  - install missing host packages via signed Arch/Omarchy `pacman` repos:
+    `incus`, `imagemagick`, `librsvg`, `xdg-terminal-exec`,
+    `desktop-file-utils`, `acl`;
   - enable/start `incus.socket`;
   - add you to `incus-admin`;
   - run `incus admin init --minimal` if Incus has no storage pool yet.

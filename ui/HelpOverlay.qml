@@ -34,11 +34,13 @@ Rectangle {
     spacing: Style.space(8)
 
     Text {
+      textFormat: Text.PlainText
       text: "Hako — box types, keys & idea"
       color: app.foreground
       font.family: app.fontFamily; font.pixelSize: Style.font.title; font.bold: true
     }
     Text {
+      textFormat: Text.PlainText
       width: parent.width
       text: "Hako runs AI agents and apps in separate Arch Linux machines inside Incus. Each box has root inside its own machine; only ~/Agents/<agent> is shared as /workspace (also linked at /root/workspace), the host home stays sealed, and Incus snapshots make mistakes reversible."
       color: app.dim
@@ -61,6 +63,7 @@ Rectangle {
         spacing: Style.space(8)
 
         Text {
+          textFormat: Text.PlainText
           text: "BOX TYPES"
           color: app.dim
           font.family: app.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
@@ -84,6 +87,7 @@ Rectangle {
               color: Util.alpha(app.selectedText, 0.10)
               border.width: 1; border.color: Util.alpha(app.selectedText, 0.30)
               Text {
+                textFormat: Text.PlainText
                 anchors.centerIn: parent
                 text: modelData.badge
                 color: app.selectedText
@@ -91,6 +95,7 @@ Rectangle {
               }
             }
             Text {
+              textFormat: Text.PlainText
               width: helpFlick.width - Style.space(137)
               text: modelData.desc
               color: app.foreground
@@ -104,6 +109,7 @@ Rectangle {
         PanelSeparator { foreground: app.foreground; strength: 0.10 }
 
         Text {
+          textFormat: Text.PlainText
           text: "KEYS"
           color: app.dim
           font.family: app.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
@@ -150,6 +156,7 @@ Rectangle {
                 radius: Style.space(5)
                 color: Util.alpha(app.foreground, 0.07)
                 Text {
+                  textFormat: Text.PlainText
                   id: hk
                   anchors.centerIn: parent
                   text: modelData.key
@@ -158,6 +165,7 @@ Rectangle {
                 }
               }
               Text {
+                textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
                 text: modelData.name
                 color: app.foreground
@@ -169,6 +177,7 @@ Rectangle {
       }
     }
     Text {
+      textFormat: Text.PlainText
       text: "↑↓ PgUp PgDn scroll · Esc or ? to close"
       color: app.selectedText
       font.family: app.fontFamily; font.pixelSize: Style.font.caption

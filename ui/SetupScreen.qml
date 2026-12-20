@@ -24,6 +24,7 @@ Item {
     }
 
     Text {
+      textFormat: Text.PlainText
       width: parent.width
       horizontalAlignment: Text.AlignHCenter
       text: "Give your agents their own computer."
@@ -35,6 +36,7 @@ Item {
     }
 
     Text {
+      textFormat: Text.PlainText
       width: parent.width
       horizontalAlignment: Text.AlignHCenter
       text: "Hako builds each agent its own full Arch Linux machine with Incus — root inside, your home sealed. Incus is the engine; Hako sets it up once."
@@ -70,6 +72,7 @@ Item {
             border.width: 1
             border.color: modelData.ok ? Util.alpha(app.selectedText, 0.5) : app.stroke
             Text {
+              textFormat: Text.PlainText
               anchors.centerIn: parent
               text: modelData.ok ? "󰄬" : "󰄱"
               color: modelData.ok ? app.selectedText : app.dim
@@ -80,12 +83,14 @@ Item {
             width: parent.width - Style.space(32)
             spacing: 1
             Text {
+              textFormat: Text.PlainText
               text: modelData.label
               color: modelData.ok ? app.foreground : app.foreground
               font.family: app.fontFamily; font.pixelSize: Style.font.body
               font.bold: !modelData.ok
             }
             Text {
+              textFormat: Text.PlainText
               visible: String(modelData.detail || "") !== ""
               width: parent.width
               text: String(modelData.detail || "")
@@ -123,9 +128,10 @@ Item {
     }
 
     Text {
+      textFormat: Text.PlainText
       width: parent.width
       horizontalAlignment: Text.AlignHCenter
-      text: "The setup script installs or initializes Incus, adds you to incus-admin, then Hako imports its profile automatically. After a fresh group add, log out and back in once."
+      text: "The setup script installs Incus and any missing host tools, enables the Incus socket, adds you to incus-admin and initializes Incus if needed, then Hako imports its profile automatically. After a fresh group add, log out and back in once."
       color: app.dim
       opacity: 0.8
       font.family: app.fontFamily; font.pixelSize: Style.font.caption

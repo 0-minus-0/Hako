@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -1411,6 +1412,103 @@ class IconOverrideTests(unittest.TestCase):
         hako._remove_override_icons("hermes")
         self.assertEqual(hako._override_icon_files("hermes"), [])
         self.assertEqual(hako._override_icon_files("hermes-extra"), [])
+
+
+
+class QmlSafetyTests(unittest.TestCase):
+    def _qml_files(self):
+        root = os.path.join(REPO, "ui")
+        files = [os.path.join(REPO, "App.qml"), os.path.join(REPO, "BarWidget.qml")]
+        files += [os.path.join(root, name) for name in sorted(os.listdir(root)) if name.endswith(".qml")]
+        return files
+
+    def test_qml_text_has_explicit_format(self):
+        blocks = 0
+        styled = 0
+        for path in self._qml_files():
+            with open(path, "r", encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+            text = "\n".join(lines)
+            self.assertNotIn("Text.AutoText", text, path)
+            for i, line in enumerate(lines):
+                m = re.match(r"^(\s*)(?:(?:delegate|[A-Za-z_][A-Za-z0-9_.]*)\s*:\s*)?Text \{\s*$", line)
+                if not m:
+                    continue
+                blocks += 1
+                indent = m.group(1)
+                closing = re.compile(r"^" + re.escape(indent) + r"\}\s*$")
+                fmt = None
+                body = []
+                j = i + 1
+                while j < len(lines) and not closing.match(lines[j]):
+                    body.append(lines[j])
+                    fm = re.match(r"^" + re.escape(indent) + r"\s+textFormat:\s*(\S+)\s*$", lines[j])
+                    if fm and fmt is None:
+                        fmt = fm.group(1)
+                    j += 1
+                if fmt == "Text.StyledText":
+                    styled += 1
+                    self.assertTrue(os.path.basename(path) == "EditBoxDialog.qml")
+                    self.assertIn("dashboardicons.com", "\n".join(body))
+                    self.assertIn("onLinkActivated", "\n".join(body))
+                else:
+                    self.assertEqual(fmt, "Text.PlainText", "%s:%d needs PlainText" % (path, i + 1))
+        self.assertGreaterEqual(blocks, 151)
+        self.assertEqual(styled, 1)
+
+    def test_qml_notes_editor_is_plain_text(self):
+        path = os.path.join(REPO, "ui", "EditBoxDialog.qml")
+        with open(path, "r", encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn("TextEdit {", text)
+        self.assertIn("textFormat: TextEdit.PlainText", text)
+
+    def test_qml_animations_use_style_duration(self):
+        for path in self._qml_files():
+            with open(path, "r", encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertNotRegex(text, r"duration:\s*\d", path)
+            if "Animation" in text:
+                self.assertIn("Style.duration(", text, path)
+
+    def test_host_prepare_covers_host_tool_packages(self):
+        path = os.path.join(REPO, "scripts", "host-prepare.sh")
+        with open(path, "r", encoding="utf-8") as fh:
+            script = fh.read()
+        for package in ("incus", "imagemagick", "librsvg", "xdg-terminal-exec", "desktop-file-utils", "acl"):
+            self.assertIn(package, script)
+
+    def test_system_status_requires_host_tools(self):
+        patches = [
+            mock.patch.object(hako_rpc.shutil, "which", return_value="/usr/bin/incus"),
+            mock.patch.object(hako_rpc, "_incus_available", return_value=(True, "")),
+            mock.patch.object(hako_rpc, "_prepare_profile", return_value={"ok": True}),
+            mock.patch.object(hako_rpc, "_settings_payload", return_value={}),
+            mock.patch.object(hako_rpc, "_refresh_icons_if_needed", return_value=False),
+            mock.patch.object(hako_rpc, "_migrate_terminal_launchers", return_value=False),
+            mock.patch.object(hako_rpc, "_migrate_wrapper_paths", return_value=False),
+            mock.patch.object(hako_rpc, "_migrate_root_gui_commands", return_value=False),
+            mock.patch.object(hako_rpc, "_migrate_runtime_metadata", return_value=False),
+        ]
+        with mock.patch.object(hako_rpc, "_missing_tools", return_value=["magick"]):
+            for patcher in patches:
+                patcher.start()
+            try:
+                info = hako_rpc.rpc_system_status({})
+            finally:
+                for patcher in reversed(patches):
+                    patcher.stop()
+        self.assertFalse(info["ready"])
+        self.assertEqual(info["tools_missing"], ["magick"])
+        with mock.patch.object(hako_rpc, "_missing_tools", return_value=[]):
+            for patcher in patches:
+                patcher.start()
+            try:
+                info = hako_rpc.rpc_system_status({})
+            finally:
+                for patcher in reversed(patches):
+                    patcher.stop()
+        self.assertTrue(info["ready"])
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ Rectangle {
       source: String(Qt.resolvedUrl("../assets/badge.png"))
     }
     Text {
+      textFormat: Text.PlainText
       anchors.horizontalCenter: parent.horizontalCenter
       text: app.working
       color: app.foreground

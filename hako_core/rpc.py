@@ -118,7 +118,7 @@ def rpc_system_status(params):
             info["runtime_metadata_synced"] = _migrate_runtime_metadata()
         except Exception:  # noqa: BLE001 — runtime metadata sync is best-effort
             info["runtime_metadata_synced"] = False
-    info["ready"] = bool(info["incus_ok"] and info["profile_ok"])
+    info["ready"] = bool(info["incus_ok"] and info["profile_ok"] and not info["tools_missing"])
     return info
 
 

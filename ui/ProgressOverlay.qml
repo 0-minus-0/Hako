@@ -23,6 +23,7 @@ Rectangle {
       width: parent.width
       spacing: Style.space(10)
       Text {
+        textFormat: Text.PlainText
         text: app.jobRunning
           ? ("Boxing " + (app.job.name || "agent") + "…")
           : (app.job.success === true ? "Boxed ✓" : "Could not finish")
@@ -33,6 +34,7 @@ Rectangle {
       }
       Item { width: parent.width - stateRight.width - Style.space(10); height: 1 }
       Text {
+        textFormat: Text.PlainText
         id: stateRight
         text: app.jobRunning
           ? Math.floor((app.job.progress || 0) * 100) + "%  ·  " + app.elapsed + "s"
@@ -58,7 +60,7 @@ Rectangle {
         width: Math.max(0, Math.min(parent.width, parent.width * (app.job.progress || 0)))
         height: parent.height; radius: height / 2
         color: Util.alpha(app.selectedText, 0.46)
-        Behavior on width { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
+        Behavior on width { NumberAnimation { duration: Style.duration(180); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
       }
       Rectangle {
         id: progressRunner
@@ -72,19 +74,20 @@ Rectangle {
           GradientStop { position: 1.0; color: "transparent" }
         }
         SequentialAnimation on x {
-          running: app.jobRunning
+          running: app.jobRunning && !Style.reduceMotion
           loops: Animation.Infinite
           NumberAnimation {
             from: -progressRunner.width
             to: progressTrack.width
-            duration: 1250
-            easing.type: Easing.InOutSine
+            duration: Style.duration(1250)
+            easing.type: Easing.Linear
           }
         }
       }
     }
 
     Text {
+      textFormat: Text.PlainText
       visible: !app.jobRunning && String(app.job.message || "") !== ""
       width: parent.width
       text: String(app.job.message || "")
@@ -105,6 +108,7 @@ Rectangle {
           width: parent.width
           spacing: Style.space(9)
           Text {
+            textFormat: Text.PlainText
             text: modelData.state === "done" ? "󰄬" : (modelData.state === "active" ? "󰔟" : (modelData.state === "failed" ? "󰅚" : "󰄱"))
             color: modelData.state === "done" ? app.selectedText
               : (modelData.state === "failed" ? app.urgentColor : (modelData.state === "active" ? app.selectedText : app.dim))
@@ -112,6 +116,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
           }
           Text {
+            textFormat: Text.PlainText
             width: parent.width - Style.space(28)
             text: modelData.name
             color: modelData.state === "active" ? app.selectedText : app.foreground
@@ -126,6 +131,7 @@ Rectangle {
     }
 
     Text {
+      textFormat: Text.PlainText
       visible: app.jobRunning && String(app.job.detail || "") !== ""
       width: parent.width
       text: String(app.job.detail || "")
@@ -148,6 +154,7 @@ Rectangle {
         boundsBehavior: Flickable.StopAtBounds
         onContentHeightChanged: contentY = Math.max(0, contentHeight - height)
         Text {
+          textFormat: Text.PlainText
           id: logLabel
           width: logFlick.width
           text: app.logText === "" ? "Waiting for output…" : app.logText
@@ -159,6 +166,7 @@ Rectangle {
     }
 
     Text {
+      textFormat: Text.PlainText
       text: app.jobRunning
         ? (app.showLog ? "Working…   [d] hide log   [q] background" : "Working…   [d] show log   [q] background")
         : "[" + (app.job.success === true ? "Enter" : "Enter") + "] close   [" + (app.showLog ? "d" : "d") + "] " + (app.showLog ? "hide" : "show") + " log   [c] copy log"

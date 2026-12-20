@@ -112,11 +112,13 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         spacing: 1
         Text {
+          textFormat: Text.PlainText
           text: "Edit box"
           color: app.foreground
           font.family: app.fontFamily; font.pixelSize: Style.font.title; font.bold: true
         }
         Text {
+          textFormat: Text.PlainText
           text: app.editBoxName + "  ·  " + app.editKindLabel
           color: app.dim
           font.family: app.fontFamily; font.pixelSize: Style.font.caption
@@ -125,6 +127,7 @@ Rectangle {
     }
 
     Text {
+      textFormat: Text.PlainText
       width: parent.width
       text: "Change the icon, title, tagline, notes and launch command in one save. The container, internal ID and workspace folder keep their names."
       color: app.dim
@@ -146,6 +149,7 @@ Rectangle {
         anchors.leftMargin: Style.space(10); anchors.rightMargin: Style.space(10)
         spacing: 2
         Text {
+          textFormat: Text.PlainText
           text: "WHAT THIS BOX IS"
           color: app.dim
           font.family: app.fontFamily
@@ -153,6 +157,7 @@ Rectangle {
           font.bold: true; font.letterSpacing: 1.1
         }
         Text {
+          textFormat: Text.PlainText
           width: parent.width
           text: app.editKindLabel + " — " + app.editKindDescription
           color: app.foreground
@@ -170,6 +175,7 @@ Rectangle {
         width: (parent.width - Style.space(8)) * 0.44
         spacing: 3
         Text {
+          textFormat: Text.PlainText
           text: "Title"
           color: app.dim
           font.family: app.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
@@ -194,6 +200,7 @@ Rectangle {
         width: parent.width - ((parent.width - Style.space(8)) * 0.44) - Style.space(8)
         spacing: 3
         Text {
+          textFormat: Text.PlainText
           text: "Tagline (optional)"
           color: app.dim
           font.family: app.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
@@ -217,6 +224,7 @@ Rectangle {
     }
 
     Text {
+      textFormat: Text.PlainText
       width: parent.width
       text: "Description / notes (optional)"
       color: app.dim
@@ -235,6 +243,7 @@ Rectangle {
         anchors.margins: Style.space(8)
         clip: true
         activeFocusOnTab: true
+        textFormat: TextEdit.PlainText
         color: app.foreground
         selectByMouse: true
         selectionColor: Util.alpha(app.selectedText, 0.35)
@@ -255,6 +264,7 @@ Rectangle {
         }
       }
       Text {
+        textFormat: Text.PlainText
         anchors.left: parent.left; anchors.leftMargin: Style.space(10)
         anchors.top: parent.top; anchors.topMargin: Style.space(8)
         visible: app.editDescription === ""
@@ -270,6 +280,7 @@ Rectangle {
       width: parent.width
       spacing: 3
       Text {
+        textFormat: Text.PlainText
         text: "Launch command inside the box"
         color: app.dim
         font.family: app.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
@@ -318,12 +329,14 @@ Rectangle {
           width: parent.width
           spacing: Style.space(6)
           Text {
+            textFormat: Text.PlainText
             anchors.verticalCenter: parent.verticalCenter
             text: "Icon"
             color: app.foreground
             font.family: app.fontFamily; font.pixelSize: Style.font.caption; font.bold: true
           }
           Text {
+            textFormat: Text.PlainText
             anchors.verticalCenter: parent.verticalCenter
             width: Math.max(0, parent.width - iconButtons.width - Style.space(8) - Style.space(60))
             text: app.editIconMode === "reset" ? "Will reset on save"
@@ -404,6 +417,7 @@ Rectangle {
     }
 
     Text {
+      textFormat: Text.PlainText
       visible: app.editBusy !== ""
       width: parent.width
       text: app.editBusy
@@ -411,6 +425,7 @@ Rectangle {
       font.family: app.fontFamily; font.pixelSize: Style.font.caption
     }
     Text {
+      textFormat: Text.PlainText
       visible: app.editError !== ""
       width: parent.width
       text: app.editError
@@ -423,6 +438,7 @@ Rectangle {
       width: parent.width
       height: Style.space(32)
       Text {
+        textFormat: Text.PlainText
         anchors.left: parent.left
         anchors.right: buttonsRow.left
         anchors.rightMargin: Style.space(10)

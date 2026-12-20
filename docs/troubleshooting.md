@@ -9,12 +9,14 @@ Start with the logs and state folder:
 - `incus list`, `incus info`, `incus profile show hako-agent`
 
 The setup card (`system.status`) reports Incus presence, Incus reachability,
-profile readiness and missing host tools.
+profile readiness and missing host tools; `ready` requires Incus to answer,
+the `hako-agent` profile to be ready and no required host tools to be missing.
 
-## Setup card says "incus needs setup"
+## Setup card says "setup needed"
 
 1. Click **Set up Hako** (or press `Enter`/`s`). The terminal script will:
-   - install `incus` if missing,
+   - install missing host packages: `incus`, `imagemagick`, `librsvg`,
+     `xdg-terminal-exec`, `desktop-file-utils` and `acl`,
    - enable `incus.socket`,
    - add you to `incus-admin`,
    - initialize Incus (`incus admin init --minimal`) if no storage pool exists.
@@ -37,7 +39,8 @@ profile readiness and missing host tools.
 
 ### "Host tools" shows missing tools
 
-Install them on the host with `pacman`:
+Click **Set up Hako** (`s`) and let the setup script install them. To repair
+them manually on the host instead:
 
 ```bash
 sudo pacman -S --needed imagemagick librsvg xdg-terminal-exec desktop-file-utils acl
