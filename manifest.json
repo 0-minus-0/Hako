@@ -2,11 +2,14 @@
   "schemaVersion": 1,
   "id": "io.github.0-minus-0.hako",
   "name": "Hako",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "0-minus-0",
   "license": "MIT",
-  "description": "Every AI agent gets its own full Arch Linux machine inside Incus: root inside, host home sealed, snapshots undo mistakes. Box Hermes, OpenClaw or any package and launch it from your menu.",
-  "kinds": ["bar-widget", "overlay"],
+  "description": "Every AI agent gets its own full Arch Linux machine inside Incus: root inside, host home sealed, snapshots undo mistakes. Box Hermes, OpenClaw, an Empty workbench box, or any package from a type-to-search picker.",
+  "kinds": [
+    "bar-widget",
+    "overlay"
+  ],
   "keepLoaded": true,
   "entryPoints": {
     "barWidget": "BarWidget.qml",
@@ -16,7 +19,18 @@
     "displayName": "Hako",
     "description": "Boxed AI agents count with a live dot; opens Hako — your agents, in a box.",
     "category": "AI",
-    "aliases": ["hako", "agent", "box", "sandbox", "hermes", "openclaw", "incus", "ai"],
+    "aliases": [
+      "hako",
+      "agent",
+      "box",
+      "sandbox",
+      "hermes",
+      "openclaw",
+      "incus",
+      "ai",
+      "empty",
+      "workbench"
+    ],
     "allowMultiple": false,
     "defaultSection": "right",
     "defaults": {

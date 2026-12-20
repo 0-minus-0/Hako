@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Empty box icon: amber crate with a terminal prompt. -->
+  <defs>
+    <linearGradient id="empty-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2B2014"/>
+      <stop offset="1" stop-color="#120E0A"/>
+    </linearGradient>
+    <linearGradient id="empty-amber" gradientUnits="userSpaceOnUse" x1="0" y1="54" x2="0" y2="214">
+      <stop offset="0" stop-color="#FFE0AD"/>
+      <stop offset="1" stop-color="#F0A94B"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="248" height="248" rx="60" fill="url(#empty-tile)"/>
+  <rect x="10" y="10" width="236" height="236" rx="54" fill="none" stroke="#7A5226" stroke-width="6"/>
+  <g fill="none" stroke="url(#empty-amber)" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="52" y="58" width="152" height="144" rx="30" stroke-width="16"/>
+    <path d="M52 100 H204" stroke-width="13"/>
+    <path d="M92 126 L124 152 L92 178" stroke-width="15"/>
+    <path d="M140 178 H170" stroke-width="15"/>
+  </g>
+</svg>

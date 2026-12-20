@@ -20,7 +20,7 @@ for f in manifest.json App.qml BarWidget.qml hako.py; do
 done
 cp -f "$repo/lib/rpc.js" "$dest/lib/"
 cp -f "$repo"/assets/*.png "$repo"/assets/*.svg "$dest/assets/"
-cp -f "$repo"/assets/agents/*.png "$dest/assets/agents/"
+cp -f "$repo"/assets/agents/*.png "$repo"/assets/agents/*.svg "$dest/assets/agents/"
 cp -f "$repo"/profile/hako-agent.yaml "$dest/profile/"
 cp -f "$repo"/scripts/host-prepare.sh "$dest/scripts/"
 

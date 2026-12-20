@@ -1,0 +1,109 @@
+# Security model (honest version)
+
+Hako is designed to reduce the blast radius of AI agents that can run arbitrary
+commands. It is not a claim of perfect isolation. This page explains exactly
+what is shared and what is not.
+
+## What a box is
+
+Each box is an **unprivileged Incus system container** built from
+`images:archlinux/cloud`. The agent/app runs as **root inside the container**.
+Container root maps to a subordinate host UID (for example `1000000`, read
+from `/proc/self/uid_map`) through the user namespace; the process has no host
+root and cannot read your host home.
+
+Inside the box, the agent can:
+
+- install/remove system packages (`pacman`, `yay`) and rewrite `/etc`;
+- run systemd services and background daemons;
+- install language toolchains, Electron apps, databases, browsers;
+- break or delete its own filesystem — restore a checkpoint or rebuild the box.
+
+Inside the box, the agent **can still**:
+
+- reach the network (needed for model APIs and chat integrations);
+- use the Wayland, X11 and PulseAudio proxy sockets that Hako exposes for GUI
+  and audio apps;
+- read and write everything in `/workspace`, which is your `~/Agents/<agent>`
+  folder on the host.
+
+## What is shared with the host
+
+| Surface | Scope |
+|---|---|
+| Workspace folder | Only `~/Agents/<agent>` is bind-mounted at `/workspace`. Host home, SSH keys, browser profiles, credentials and other folders are **not** mounted. |
+| GUI / audio proxy devices | Wayland socket, X11 socket, PulseAudio socket, bound to your user. GUI apps inside the box can interact with the display/audio server as your user, exactly like a host GUI app would. |
+| GPU device | GPU device node access is passed through for rendering. |
+| Network | The box has its own network stack and outbound network access through Incus. OpenClaw's dashboard proxy listens only on `127.0.0.1` on the host. |
+| Kernel | All containers share the host kernel. |
+
+## Limitations to know
+
+- **Not a virtual machine.** System containers share the Linux kernel with the
+  host. A kernel exploit or a container escape could cross the boundary; Hako
+  is strong protection against normal agent mistakes and data snooping, not a
+  hostile-code prison. Use a VM or separate machine for truly untrusted code.
+- **Snapshots do not include `/workspace`.** Restoring a checkpoint does not
+  revert workspace files; copy valuable output out before you wreck the box.
+- **The box is root inside by design.** Agents can and will modify their own
+  system; that is the point. Keep secrets you do not want the agent to have out
+  of `/workspace` and out of the box. Setup wizards and keys stay inside the
+  box; Hako does not show keys in QML or write them to logs.
+- **Desktop metadata from packages is untrusted input.** Hako sanitizes
+  container-sourced names/comments to single lines and validates launch
+  commands before writing `.desktop` files. Launchers are only overwritten or
+  deleted when they carry Hako's ownership markers (`X-Hako-Managed=true`,
+  `Managed by hako`). Hako refuses to delete files it did not create.
+- **Container-sourced icons are copied out.** Icons are validated by format
+  magic and size before conversion with `rsvg-convert` / ImageMagick into
+  `~/.local/state/hako/icons/`.
+
+## Host privileges and setup
+
+- `scripts/host-prepare.sh` uses `sudo` only to:
+  - install `incus` via `pacman` if missing;
+  - enable/start `incus.socket`;
+  - add you to `incus-admin`;
+  - run `incus admin init --minimal` if Incus has no storage pool yet.
+- Hako adds **no passwordless rules** and no `sudoers` entries.
+- Agent/app package installation happens **inside the box** as container root
+  and requires no host privileges.
+- Hako does not use download-and-pipe-shell installers. Built-in agents install
+  from signed Omarchy repository packages with `pacman`; custom boxes use
+  `pacman` inside the box.
+
+## Backend hardening
+
+- **Stdlib-only Python** (`hako.py`); no third-party packages.
+- **Strict validation** on everything crossing the RPC bridge:
+  - agent ids `^[a-z0-9][a-z0-9._-]{0,48}$`
+  - package names `^[a-z0-9@_+][a-z0-9@_+.-]{0,79}$` (no leading `-`)
+  - snapshots `^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$`
+  - containers `^hako-[a-z0-9][a-z0-9._-]{0,48}$`
+  - search queries 2–40 chars of `a-z0-9@_+.-`
+- **Subprocess hygiene**: `stdin=DEVNULL` unless piping tar data; timeouts on
+  all calls.
+- **Ownership markers**: generated `.desktop` and wrapper files carry markers
+  and are never deleted without them. Built-in agent files are checked before
+  removal; icons are only written into Hako's icon dirs.
+- **Search validation**: queries are escaped as literal regexes for
+  `pacman -Ss`, run with `LC_ALL=C`, timeout 20 s, cached for 60 s with a
+  bounded cache.
+- **Log redaction**: API keys / tokens matching known patterns are replaced
+  with `[redacted]` in both the UI log and full log.
+- **Log noise filtering**: known harmless cloud-init/pacman noise lines are
+  hidden from the UI log; errors remain visible.
+- **Private state**: `~/.local/state/hako` is `0700`; logs and state files are
+  created with `0600`.
+
+## Safe operating advice
+
+1. Keep only files the agent should see in `~/Agents/<agent>`.
+2. Give agents their own keys inside the box (via their setup wizard), not your
+   host-wide credentials.
+3. Checkpoint before risky work (`c`).
+4. Treat `/workspace` files and agent outputs as normal untrusted files.
+5. For hostile or untrusted code, use a VM or separate user account instead of
+   a shared-kernel container.
+
+Next: [Troubleshooting](troubleshooting.md) · [How Hako works](how-it-works.md)

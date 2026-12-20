@@ -1,15 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <!-- Hako app/badge tile: dark rounded square, teal isometric box, spark. -->
-  <rect x="0" y="0" width="256" height="256" rx="56" fill="#1C2228"/>
-  <rect x="10" y="10" width="236" height="236" rx="48" fill="none" stroke="#3FB8AF" stroke-width="9"/>
-  <g transform="translate(128 128) scale(0.62) translate(-128 -128)">
-    <!-- top face -->
-    <path d="M128 20 L224 76 L128 128 L32 76 Z" fill="#7FE3D8"/>
-    <!-- left face -->
-    <path d="M32 76 L128 128 L128 236 L32 180 Z" fill="#2E9C93"/>
-    <!-- right face -->
-    <path d="M224 76 L224 180 L128 236 L128 128 Z" fill="#3FB8AF"/>
-    <!-- spark -->
-    <path d="M128 64 C132 99 139 106 174 110 C139 114 132 121 128 156 C124 121 117 114 82 110 C117 106 124 99 128 64 Z" fill="#1C2228"/>
+  <!-- Hako badge tile: teal open box with terminal prompt. -->
+  <defs>
+    <linearGradient id="hako-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#17343C"/>
+      <stop offset="1" stop-color="#0B1418"/>
+    </linearGradient>
+    <linearGradient id="hako-mint" gradientUnits="userSpaceOnUse" x1="0" y1="40" x2="0" y2="224">
+      <stop offset="0" stop-color="#A4F5EC"/>
+      <stop offset="1" stop-color="#45C2B6"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="248" height="248" rx="60" fill="url(#hako-tile)"/>
+  <rect x="10" y="10" width="236" height="236" rx="54" fill="none" stroke="#2C6F6A" stroke-width="6"/>
+  <g transform="translate(128 128) scale(0.72) translate(-128 -128)" fill="none" stroke="url(#hako-mint)" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M105 44 L64 136" stroke-width="27"/>
+    <path d="M151 44 L192 136" stroke-width="27"/>
+    <rect x="58" y="158" width="140" height="62" rx="20" stroke-width="27"/>
+    <path d="M104 180 L124 194 L104 208" stroke-width="15" stroke="#E9FFFC"/>
+    <path d="M138 207 H158" stroke-width="15" stroke="#FFD08A"/>
   </g>
 </svg>

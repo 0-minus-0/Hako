@@ -1,0 +1,218 @@
+# Troubleshooting
+
+Start with the logs and state folder:
+
+- `~/.local/state/hako/install.log` — what the UI shows (noise filtered,
+  secrets redacted)
+- `~/.local/state/hako/install.full.log` — full job output (secrets redacted)
+- `~/.local/state/hako/` — runtime, custom definitions, icons, profile hash
+- `incus list`, `incus info`, `incus profile show hako-agent`
+
+The setup card (`system.status`) reports Incus presence, Incus reachability,
+profile readiness and missing host tools.
+
+## Setup card says "incus needs setup"
+
+1. Click **Set up Hako** (or press `Enter`/`s`). The terminal script will:
+   - install `incus` if missing,
+   - enable `incus.socket`,
+   - add you to `incus-admin`,
+   - initialize Incus (`incus admin init --minimal`) if no storage pool exists.
+2. If the script says you were added to `incus-admin`, **log out of Omarchy and
+   log back in**, then reopen Hako. Group changes only apply to new sessions.
+3. Verify from a fresh terminal:
+   ```bash
+   id -nG | tr ' ' '\n' | grep incus-admin
+   incus info
+   incus storage list
+   ```
+4. If Incus is reachable but the profile failed, check the error in the setup
+   card or run `incus profile show hako-agent`. Hako recreates/updates the
+   profile automatically on the next open; you can force it by deleting the
+   hash file and reopening:
+   ```bash
+   rm -f ~/.local/state/hako/profile.sha256
+   omarchy-shell shell toggle io.github.0-minus-0.hako
+   ```
+
+### "Host tools" shows missing tools
+
+Install them on the host with `pacman`:
+
+```bash
+sudo pacman -S --needed imagemagick librsvg xdg-terminal-exec desktop-file-utils acl
+```
+
+`setfacl` is optional; without it workspaces fall back to `0777`. Search
+(`packages.search`) needs `pacman` (always present on Arch/Omarchy).
+
+## A box install failed
+
+Open the result overlay and press `d` if the log is hidden, or read
+`~/.local/state/hako/install.log`. Common causes:
+
+- **`cloud-init failed in hako-...`** — the container's first boot failed.
+  Check what happened inside:
+  ```bash
+  incus exec hako-<id> -- cloud-init status --long
+  incus exec hako-<id> -- tail -60 /var/log/cloud-init-output.log
+  ```
+  Then delete the failed container and retry from Hako:
+  ```bash
+  incus delete --force hako-<id>
+  ```
+  Also check that your host clock/network can reach `stable-mirror.omarchy.org`
+  and `pkgs.omarchy.org`; cloud-init needs them to bootstrap.
+- **Installing a package fails** — confirm the package exists on the host
+  (`pacman -Ss <name>`). Hako searches the same repos. AUR-only packages are
+  not in the search; use `yay` inside a box if needed.
+- **`could not find a launch command for <pkg>`** — the package installed but
+  Hako could not validate a `.desktop` `Exec=` or a binary. Delete the box,
+  re-add the package, and fill in **Launch command override** (for example
+  `fastfetch`). The override is validated inside the box before use.
+- **Another box job is already running** — only one install runs at a time.
+  Wait for the progress overlay to finish or background it (`q`).
+
+If a container is left behind after a failed install, the card may show it as
+boxed. Remove it with `d` (this deletes the container and keeps the workspace),
+then box it again.
+
+## OpenClaw dashboard or gateway problems
+
+- **Dashboard shows a first-run/setup page** — run the setup wizard (`s`)
+  first, or use **Copy host settings & keys** (`i`) if you already have
+  OpenClaw configured on the host.
+- **Gateway does not become ready** — inspect inside the box:
+  ```bash
+  incus exec hako-openclaw -- bash -lc 'pgrep -af openclaw-gateway; tail -50 /var/log/hako-gateway.log'
+  ```
+  Start/stop it from Hako with `g` (only shown while OpenClaw is running).
+- **Port 18789 is busy on the host** — Hako asks Incus for a proxy device on
+  `127.0.0.1:18789`; if that port is taken on the host, it picks a free
+  loopback port and rewrites the dashboard URL. If the proxy device is stale:
+  ```bash
+  incus config device list hako-openclaw
+  incus config device remove hako-openclaw hako-ui
+  ```
+  Then open the dashboard again (`o`). The proxy listens on loopback only.
+- **Browser opens a blank/connection error page** — the gateway may still be
+  starting; wait a few seconds and retry `o`, or check the gateway log above.
+
+## Setup wizard does not finish / setup marker issues
+
+- Hermes: the wizard runs `hermes setup`; the setup-done marker
+  `/root/.hako/setup-done` is written when the command exits. If you close the
+  terminal early, run **Re-run setup wizard** (`s`) again.
+- OpenClaw: the watcher marks setup done when
+  `/root/.openclaw/openclaw.json` is newer than its start marker
+  (`/tmp/hako-setup-start`) and then stops the wizard. If the terminal was
+  closed before finishing, run `s` again. You can also mark it done manually
+  after configuring:
+  ```bash
+  incus exec hako-openclaw -- bash -lc 'mkdir -p /root/.hako && touch /root/.hako/setup-done'
+  ```
+- **Copy host settings & keys** requires `~/.hermes` or `~/.openclaw` on the
+  host. For Hermes it copies `config.yaml`, `.env`, `SOUL.md`, `USER.md`,
+  `MEMORY.md`, `memories`, `skills`, `cron`, `plugins`, `sessions`, `state.db`
+  and `projects.db`; for OpenClaw it copies `openclaw.json`, credentials,
+  `agents`, `memory`, `workspace`, `devices`, `identity` and `skills`. Large
+  code/runtime folders are excluded. If nothing matches, Hako reports “nothing
+  to import”.
+
+## Workspace permissions
+
+`~/Agents/<agent>` should be writable both by your host user and by container
+root. Hako applies ACLs using the host uid that container root maps to. If
+files created inside the box show as UID `1000000` on the host, that is
+expected; ACL entries should still let you edit/delete them.
+
+To re-apply permissions for a box (replace `hako-empty` / `empty`):
+
+```bash
+# inspect
+getfacl ~/Agents/empty
+incus config device show hako-empty
+# re-add ACLs by recreating the workspace device from Hako or manually:
+setfacl -m u:$USER:rwx,u:1000000:rwx,g::rwx,m::rwx,o::--- ~/Agents/empty
+setfacl -d -m u:$USER:rw-,u:1000000:rw-,g::rw-,m::rw-,o::--- ~/Agents/empty
+```
+
+The exact subordinate UID comes from
+`incus exec hako-empty -- cat /proc/self/uid_map` (second column of the first
+line).
+
+## Launchers, icons, or new logo look stale
+
+- Hako refreshes launcher icons and custom card icons once per icon version.
+  If your app menu still shows an old icon, refresh the desktop database and
+  restart the shell:
+  ```bash
+  update-desktop-database ~/.local/share/applications
+  touch ~/.local/share/applications/hako-*.desktop
+  omarchy restart shell
+  ```
+- Check that launchers exist and carry Hako markers:
+  ```bash
+  ls ~/.local/share/applications/hako-*.desktop
+  ls ~/.local/share/icons/hako/
+  ls ~/.local/state/hako/icons/
+  ```
+- If a custom box card shows a generic letter tile, Hako could not find an
+  icon for that package inside the container; the monogram is the fallback.
+  For a custom box built before icon extraction was added, icon refresh runs
+  automatically when the box is running and Hako opens; otherwise remove and
+  recreate the box.
+- **Custom card shows the Hako badge instead of the app icon**: the box was
+  probably built with an older Hako version while stopped. Start it, reopen
+  Hako, and the icon refresh should extract the app icon.
+
+## Plugin / UI issues
+
+- **Overlay does not open** — verify the shell sees the plugin:
+  ```bash
+  omarchy plugin validate ~/.config/omarchy/plugins/io.github.0-minus-0.hako
+  omarchy restart shell
+  omarchy-shell shell toggle io.github.0-minus-0.hako
+  ```
+  For local development run `scripts/install-local.sh`.
+- **Add dialog does not show suggestions** — type at least two characters and
+  wait ~200 ms. If the error says “package search failed”, check that
+  `pacman -Ss btop` works in a terminal (sync/repair repos). The dialog still
+  lets you press `Enter` to try the exact typed name.
+- **Keys do nothing in the add dialog** — the text field owns the keyboard:
+  `↑`/`↓` choose suggestions, `Tab` fills, `Enter` installs, `Esc` closes.
+  After closing a dialog, focus returns to the grid.
+
+## Resetting Hako state
+
+This does **not** delete your boxes or workspaces unless you remove containers
+explicitly.
+
+```bash
+# refresh runtime state/icons/profile hash/logs
+rm -rf ~/.local/state/hako
+omarchy restart shell
+
+# delete all Hako containers (workspaces in ~/Agents stay)
+for c in $(incus list --format csv -c n | grep '^hako-'); do incus delete --force "$c"; done
+
+# delete the Incus profile
+incus profile delete hako-agent
+```
+
+## Getting diagnostic info
+
+For bug reports, include:
+
+```bash
+omarchy --version
+incus version
+incus list --format csv -c n,s | grep '^hako-'
+python3 -m unittest discover -s tests -v   # from the repo
+tail -80 ~/.local/state/hako/install.full.log  # check for secrets first
+omarchy plugin validate ~/.config/omarchy/plugins/io.github.0-minus-0.hako
+```
+
+Logs already redact common token patterns, but review before posting.
+
+Next: [Development](development.md) · [Security model](security.md)

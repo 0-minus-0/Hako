@@ -1,0 +1,223 @@
+# Development
+
+## Repository layout
+
+```
+App.qml                 overlay UI (main panel, dialogs, overlays)
+BarWidget.qml           bar widget (logo, count, running dot, tooltip)
+manifest.json           Omarchy plugin manifest
+hako.py                 stdlib-only JSON-RPC backend
+lib/rpc.js              QML JSON-RPC client
+profile/hako-agent.yaml Incus profile template
+assets/                 logos/badges, agent icons, screenshots
+scripts/host-prepare.sh guided Incus host setup (terminal)
+scripts/install-local.sh copy plugin into Omarchy plugins dir + restart shell
+scripts/make-icons.sh   regenerate PNG icons from SVG sources
+tests/test_hako.py      portable unit tests (no Incus needed)
+docs/                   documentation
+preview.png / preview.gif marketplace preview assets
+```
+
+## Quick checks
+
+```bash
+python3 -m py_compile hako.py
+python3 -m unittest discover -s tests -v
+omarchy plugin validate .
+bash -n scripts/host-prepare.sh
+scripts/install-local.sh
+omarchy plugin validate ~/.config/omarchy/plugins/io.github.0-minus-0.hako
+```
+
+Run the shell after edits and inspect live:
+
+```bash
+omarchy restart shell
+omarchy-shell shell summon io.github.0-minus-0.hako '{}'
+omarchy-shell shell hide io.github.0-minus-0.hako
+```
+
+QML lint (if available):
+
+```bash
+qmllint -I "$OMARCHY_PATH/shell" App.qml BarWidget.qml
+```
+
+## Backend pipe test
+
+The backend speaks newline-delimited JSON on stdin/stdout. Keep stdin open
+long enough to read responses (the initial `sleep`):
+
+```bash
+(printf '%s\n' \
+  '{"id":"1","method":"system.status","params":{}}' \
+  '{"id":"2","method":"agents.list","params":{}}' \
+  '{"id":"3","method":"packages.search","params":{"query":"btop","limit":5}}' \
+  '{"id":"4","method":"install.status","params":{}}'; sleep 10) \
+  | python3 -u hako.py
+```
+
+Real install through the backend (watch `~/.local/state/hako/install.log`):
+
+```bash
+(printf '%s\n' '{"id":"1","method":"agent.install","params":{"id":"empty"}}'; sleep 60) | python3 -u hako.py
+omarchy-shell shell summon io.github.0-minus-0.hako '{}'
+```
+
+For a custom package:
+
+```bash
+(printf '%s\n' '{"id":"1","method":"agent.install","params":{"id":"custom","package":"fastfetch"}}'; sleep 60) | python3 -u hako.py
+```
+
+## RPC methods
+
+All requests: `{"id": "<str>", "method": "<name>", "params": {...}}`.
+
+| Method | Params | Returns |
+|---|---|---|
+| `ping` | — | `{ok: true}` |
+| `system.status` | — | Incus/tool/profile readiness, `ready`, current `job`; auto-renders/imports profile and refreshes icons |
+| `system.host_setup` | — | starts `scripts/host-prepare.sh` in a floating terminal |
+| `packages.search` | `{query, limit?}` | `{query, results: [{name, repo, version, description, installed}]}` |
+| `agents.list` | — | built-in + custom agent rows |
+| `agent.install` | `{id}` or `{id:"custom", package, command?}` | starts background box job |
+| `agent.setup` | `{id}` | starts setup wizard terminal inside the box (errors if no wizard) |
+| `agent.open` | `{id}` | TUI/prompt terminal, OpenClaw dashboard, or GUI app; Empty box opens its shell |
+| `agent.shell` | `{id}` | root terminal in the box at `/workspace` |
+| `agent.workspace` | `{id}` | opens `~/Agents/<id>` with `xdg-open` |
+| `agent.gateway` | `{id, action: start\|stop\|status}` | `{gateway: bool}` |
+| `agent.snapshot` | `{id, action: list\|create\|restore\|delete, name?}` | `{snapshots: [...]}` |
+| `agent.import_host` | `{id}` | copies host Hermes/OpenClaw config into the box |
+| `agent.remove` | `{id}` | removes launcher + container; workspace kept |
+| `install.status` | — | job snapshot |
+| `log.tail` | `{lines}` | `{text}` (clamped 1..1500, redacted) |
+
+Agent row fields: `id, name, vendor, tagline, description, builtin, container,
+type, icon, boxed, exists, status, ipv4, configured, gateway, mem_anon,
+mem_file, mem_current, workspace, workspace_exists, snapshots, has_host_config,
+package`. `type` is `tui`, `gui` or `empty`.
+
+## Adding a built-in agent
+
+Add an entry to `CATALOG` in `hako.py`:
+
+```python
+"myagent": {
+    "name": "My Agent",
+    "vendor": "Vendor",
+    "tagline": "One-line card tagline",
+    "description": "Longer drawer description.",
+    "type": "tui",                 # or "gui" / "empty"
+    "icon": os.path.join(ASSETS_DIR, "agents", "myagent.png"),
+    "setup_cmd": "cd /workspace && myagent setup",
+    "open_cmd": "cd /workspace && exec myagent",
+    "packages": ["myagent-pkg"],
+    "host_config": "",             # optional ".myagent"
+    "host_config_check": "",
+    "gateway_port": 0,
+},
+```
+
+Then:
+
+1. Add install logic in `_do_install` (or a helper like `_install_openclaw`) that
+   installs the package from the Omarchy/Arch repos inside the box and does any
+   runtime setup.
+2. Add actions/copy in `App.qml` `actionsFor()` if the agent needs special
+   buttons (OpenClaw gateway/setup handling and Empty box terminal actions are
+   examples).
+3. Add an icon under `assets/agents/<id>.png` (or add its SVG source and render
+   in `scripts/make-icons.sh`).
+4. Add the agent to the tables in `docs/agents.md` and add tests for any pure
+   helper logic.
+
+If the agent has no setup wizard, make sure actions don't offer one and
+`configured` resolves to true in `_agent_row`.
+
+## Job model and install pipeline
+
+- `_job` is protected by `_job_lock`; `_do_install` builds steps, calls
+  `_mark(step=…)` / `_mark(done=…)` as phases complete, and streams host
+  commands through `_stream()` (ANSI stripping, noise filtering, secret
+  redaction, progress parsing from pacman `(n/m)`).
+- `install.log` is the UI log; `install.full.log` keeps all command output for
+  debugging.
+- Empty box uses the step names `Installing base tools` and `Wiring workspace`
+  instead of `Installing <name>` / `Wiring launcher`.
+
+## Icons and QML assets
+
+- Icon sources are `assets/logo.svg` (monochrome Hako mark: open box flaps +
+  crate with terminal prompt), `assets/badge.svg` (rounded teal tile badge for
+  launchers), and `assets/agents/empty.svg` (amber empty-box tile). Run
+  `scripts/make-icons.sh` after changing them (requires `rsvg-convert`; it also
+  uses ImageMagick for previews).
+- `App.qml` resolves assets relative to the plugin via `Qt.resolvedUrl(".")`;
+  the plugin folder name is never hard-coded.
+- Bar/header logos are tinted with `MultiEffect` colorization using
+  `root.selectedText` / bar foreground, so the mark follows the Omarchy theme.
+- Theme tokens are always qualified: `Commons.Color.menu.*`,
+  `Commons.Color.urgent`, `Commons.Color.warning`, `Style.*`,
+  `Util.alpha(...)`. Do not use unqualified `Color.*` (Qt 6.12 shadows it).
+- Icon paths from the backend that are absolute are converted with
+  `Util.fileUrl(path)`; relative/name paths use `Quickshell.iconPath`.
+
+## Adding UI strings / dialog behavior
+
+The add dialog lives near the end of the `PanelWindow` in `App.qml`.
+Relevant state: `addOpen`, `addPackage`, `addCommand`, `addError`,
+`pkgResults`, `pkgSearching`, `pkgSearchError`, `pkgSel`, `pkgQuery`,
+`pkgNavigated`, `addSuggestOpen`. The debounce timer is `pkgSearchTimer`
+(180 ms). Keep Enter semantics:
+
+- selected suggestion starts with the typed text, or the user moved the
+  highlight → install the suggestion;
+- otherwise install the exact typed name (so a typo is not silently replaced by
+  an unrelated description match).
+
+## Host wiring and ownership
+
+- `_wire_agent(defn)` composites `<icon> + assets/badge.png` into
+  `~/.local/share/icons/hako/<id>.png`, writes the wrapper
+  `~/.local/bin/hako-<id>` and desktop file
+  `~/.local/share/applications/hako-<id>.desktop` with ownership markers.
+- `_remove_launcher` only removes `.desktop` files containing
+  `X-Hako-Managed=true` and wrappers containing `Managed by hako`.
+- `_extract_package_icon` copies an installed package's icon from the box into
+  `~/.local/state/hako/icons/<id>.png` (PNG/SVG/JPG/WebP, size/format
+  validated), converting with `rsvg-convert`/ImageMagick and falling back to a
+  monogram tile.
+- `_refresh_icons_if_needed()` runs on `system.status` when the stored icon
+  version differs; it refreshes launcher composites and custom card icons.
+
+## Testing checklist for changes
+
+1. `python3 -m py_compile hako.py`
+2. `python3 -m unittest discover -s tests -v`
+3. `omarchy plugin validate .`
+4. `scripts/install-local.sh` (restarts the shell; long-lived bridge processes
+   reload the new code)
+5. Live UI: open overlay, check card grid/detail, help, add dialog
+   type → suggestions → arrow/Tab/Enter, and a real job progress/result overlay.
+6. For install/open changes: build a box (Empty box ~35 s, OpenClaw ~70 s,
+   Hermes ~3–4 min), open its terminal, check workspace ACLs, checkpoint,
+   restore, remove.
+7. Regenerate screenshots/preview if UI visuals changed; update docs and
+   `CHANGELOG.md`; run the marketplace baseline scan (no download-and-pipe
+   installers, no passwordless rules, no symlinks in the plugin dir).
+
+## Never do
+
+- Add third-party Python dependencies or use the Incus socket API in `hako.py`.
+- Use `omarchy.*` as the plugin id or put symlinks inside the plugin directory.
+- Use download-and-execute installers or passwordless sudo rules.
+- Mount the host home into a box or expose the OpenClaw dashboard beyond
+  `127.0.0.1`.
+- Run an agent setup wizard through QML text fields — always launch it in a
+  terminal inside the box.
+- Overwrite/delete host files lacking Hako's ownership markers.
+- Hard-code `/home/<user>` paths; resolve with `HOME`, `/proc/self/uid_map`, and
+  `Qt.resolvedUrl`.
+
+Next: [How Hako works](how-it-works.md) · [Agents and boxes](agents.md)

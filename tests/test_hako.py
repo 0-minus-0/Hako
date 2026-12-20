@@ -33,6 +33,42 @@ class ValidationTests(unittest.TestCase):
         self.assertTrue(hako._valid_snapshot("checkpoint-20261220-101500"))
         self.assertFalse(hako._valid_snapshot("../x"))
 
+    def test_search_query(self):
+        self.assertTrue(hako._valid_search("btop"))
+        self.assertTrue(hako._valid_search("opencode-bin"))
+        self.assertTrue(hako._valid_search("g++"))
+        self.assertFalse(hako._valid_search("b"))
+        self.assertFalse(hako._valid_search("foo bar"))
+        self.assertFalse(hako._valid_search("x;rm"))
+        self.assertFalse(hako._valid_search("../etc"))
+
+    def test_pacman_search_parse_and_rank(self):
+        sample = (
+            "extra/browserify 17.0.1-1\n"
+            "    browser-side require() the node way\n"
+            "omarchy/chromium 159.0-1 [installed: 158.0-1]\n"
+            "    A web browser built for speed,\n"
+            "    simplicity, and security\n"
+            "extra/firefox 161.0.1-1\n"
+            "    Fast, Private & Safe Web Browser\n"
+            "extra/angelfish 26.08.3-1 (kde-applications kde-network)\n"
+            "    Web browser for Plasma Mobile\n"
+            "extra/btop 1.4.6-1\n"
+            "    A monitor of system resources\n"
+        )
+        results = hako._parse_pacman_search(sample, "browser", 10)
+        names = [r["name"] for r in results]
+        self.assertIn("chromium", names)
+        self.assertIn("firefox", names)
+        self.assertIn("angelfish", names)  # group suffix in header still parses
+        self.assertTrue(next(r for r in results if r["name"] == "chromium")["installed"])
+        self.assertTrue(next(r for r in results if r["name"] == "chromium")["description"].endswith("simplicity, and security"))
+        # curated omarchy repo ranks ahead of plain description matches
+        self.assertLess(names.index("chromium"), names.index("angelfish"))
+        exact = hako._parse_pacman_search(sample, "btop", 5)
+        self.assertEqual(exact[0]["name"], "btop")
+        self.assertEqual(exact[0]["repo"], "extra")
+
     def test_clean_meta(self):
         dirty = "Name\nExec=/bin/sh\t\x07evil"
         clean = hako._clean_meta(dirty)
@@ -62,9 +98,20 @@ class ProfileTests(unittest.TestCase):
             self.assertNotIn(token, rendered)
         self.assertIn("stable-mirror.omarchy.org", rendered)
         self.assertIn("omarchy-keyring", rendered)
+        self.assertIn("yay", rendered)
         # The profile must not introduce privileged user rules of its own.
         self.assertNotIn("passwordless", rendered.lower())
         self.assertNotIn("NOPASS" + "WD", rendered.upper())
+
+    def test_empty_box_catalog_and_tools(self):
+        defn = hako._builtin_def("empty")
+        self.assertEqual(defn["name"], "Empty box")
+        self.assertEqual(defn["type"], "empty")
+        self.assertEqual(defn["container"], "hako-empty")
+        self.assertEqual(defn["setup_cmd"], "")
+        self.assertTrue(os.path.exists(defn["icon"]))
+        for pkg in ("base-devel", "git", "nodejs", "npm", "python", "yay"):
+            self.assertIn(pkg, hako.EMPTY_BOX_PACKAGES)
 
 
 class WireTests(unittest.TestCase):

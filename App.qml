@@ -40,6 +40,13 @@ Item {
   property string addPackage: ""
   property string addCommand: ""
   property string addError: ""
+  property var pkgResults: []
+  property bool pkgSearching: false
+  property string pkgSearchError: ""
+  property bool pkgNavigated: false
+  property int pkgSel: -1
+  property string pkgQuery: ""
+  readonly property bool addSuggestOpen: root.addOpen && addField.activeFocus && root.addPackage.trim().length >= 2 && root.pkgQuery !== ""
 
   property string confirmMessage: ""
   property string confirmOkText: "Confirm"
@@ -220,7 +227,19 @@ Item {
     if (a.add) return [{ id: "add", label: "Add any agent or app", key: "a", primary: true }]
     var out = []
     if (!a.boxed) {
-      out.push({ id: "install", label: "Box " + a.name + " — install its own machine", key: "b", primary: true })
+      var boxLabel = a.type === "empty"
+        ? "Build Empty box — Arch with git, Node, Python, base-devel"
+        : "Box " + a.name + " — install its own machine"
+      out.push({ id: "install", label: boxLabel, key: "b", primary: true })
+      return out
+    }
+    if (a.type === "empty") {
+      out.push({ id: "shell", label: "Open box terminal (root)", key: "t", primary: true })
+      out.push({ id: "workspace", label: "Open workspace folder", key: "w" })
+      out.push({ id: "checkpoint", label: "Checkpoint now", key: "c" })
+      if (a.snapshots && a.snapshots.length > 0)
+        out.push({ id: "restore", label: "Restore last checkpoint", key: "R", sub: a.snapshots[0].name })
+      out.push({ id: "remove", label: "Remove box (keeps workspace)", key: "d", destructive: true })
       return out
     }
     if ((a.id === "hermes" || a.id === "openclaw") && !a.configured) {
@@ -457,28 +476,124 @@ Item {
     })
   }
 
+  function resetPkgSearch() {
+    pkgSearchTimer.stop()
+    root.pkgResults = []
+    root.pkgSearching = false
+    root.pkgSearchError = ""
+    root.pkgNavigated = false
+    root.pkgSel = -1
+    root.pkgQuery = ""
+  }
+
+  function schedulePackageSearch() {
+    pkgSearchTimer.stop()
+    var q = root.addPackage.trim().toLowerCase()
+    root.addError = ""
+    root.pkgNavigated = false
+    if (q.length < 2) {
+      root.pkgResults = []
+      root.pkgSearching = false
+      root.pkgSearchError = ""
+      root.pkgSel = -1
+      root.pkgQuery = ""
+      return
+    }
+    root.pkgQuery = q
+    root.pkgSearching = true
+    root.pkgSearchError = ""
+    root.pkgResults = []
+    root.pkgSel = -1
+    pkgSearchTimer.restart()
+  }
+
+  function runPackageSearch() {
+    var q = root.addPackage.trim().toLowerCase()
+    if (q.length < 2 || q !== root.pkgQuery) return
+    root.pkgSearching = true
+    Rpc.call("packages.search", { query: q, limit: 6 }, function(err, res) {
+      if (!root.addOpen || root.addPackage.trim().toLowerCase() !== q) return
+      root.pkgSearching = false
+      if (err) {
+        root.pkgSearchError = String(err)
+        root.pkgResults = []
+        root.pkgSel = -1
+        return
+      }
+      root.pkgResults = (res && res.results) ? res.results : []
+      root.pkgSel = root.pkgResults.length > 0 ? 0 : -1
+      root.pkgNavigated = false
+    })
+  }
+
+  function movePkgSel(d) {
+    if (root.pkgResults.length === 0) return
+    var n = root.pkgResults.length
+    if (root.pkgSel < 0) root.pkgSel = d > 0 ? 0 : n - 1
+    else root.pkgSel = (root.pkgSel + d + n) % n
+    root.pkgNavigated = true
+  }
+
+  function chooseSuggestion(i) {
+    if (i < 0 || i >= root.pkgResults.length) return
+    var picked = String(root.pkgResults[i].name || "")
+    if (!picked) return
+    root.addPackage = picked
+    root.pkgSel = i
+    root.pkgNavigated = true
+    root.addError = ""
+    Qt.callLater(function() { if (root.addOpen) addField.forceActiveFocus() })
+  }
+
+  function pickSuggestion(i, installNow) {
+    if (i < 0 || i >= root.pkgResults.length) return
+    var picked = String(root.pkgResults[i].name || "")
+    if (!picked) return
+    pkgSearchTimer.stop()
+    root.addPackage = picked
+    root.pkgResults = []
+    root.pkgSel = -1
+    root.pkgNavigated = false
+    root.pkgSearching = false
+    root.pkgSearchError = ""
+    root.pkgQuery = ""
+    root.addError = ""
+    if (installNow) { root.submitAdd(); return }
+    Qt.callLater(function() { if (root.addOpen) addField.forceActiveFocus() })
+  }
+
   function openAdd() {
     root.addOpen = true
     root.addPackage = ""
     root.addCommand = ""
     root.addError = ""
+    root.resetPkgSearch()
     Qt.callLater(function() { addField.forceActiveFocus() })
   }
 
   function closeAdd() {
     root.addOpen = false
     root.addError = ""
+    root.resetPkgSearch()
     Qt.callLater(function() { if (!root.modalOpen) keyCatcher.forceActiveFocus() })
   }
 
   function submitAdd() {
-    var pkg = root.addPackage.trim()
-    if (pkg.length === 0) { root.addError = "Enter a package name"; return }
+    pkgSearchTimer.stop()
+    var typed = root.addPackage.trim().toLowerCase()
+    if (typed.length === 0) { root.addError = "Enter a package name"; return }
+    var pkg = typed
+    if (root.pkgResults.length > 0 && root.pkgSel >= 0 && root.pkgSel < root.pkgResults.length) {
+      var cand = String(root.pkgResults[root.pkgSel].name || "")
+      if (cand !== "" && (root.pkgNavigated || (cand.toLowerCase().indexOf(typed) === 0 && typed.length >= 2)))
+        pkg = cand
+    }
     if (!/^[a-z0-9@_+][a-z0-9@_+.-]*$/.test(pkg)) {
       root.addError = "Package names are lowercase letters, digits, . _ + -"
       return
     }
     root.addError = ""
+    root.addPackage = pkg
     root.closeAdd()
     root.installAgent("custom", true)
   }
@@ -681,6 +796,7 @@ Item {
   // ------------------------------------------------------------- timers
 
   Timer { id: pollTimer; interval: 900; repeat: true; onTriggered: root.pollJob() }
+  Timer { id: pkgSearchTimer; interval: 180; repeat: false; onTriggered: root.runPackageSearch() }
   Timer {
     id: elapsedTimer; interval: 1000; repeat: true
     onTriggered: root.elapsed = Math.max(0, Math.floor(Date.now() / 1000) - (root.job.started || Math.floor(Date.now() / 1000)))
@@ -1427,7 +1543,7 @@ Item {
                     }
                     Text {
                       width: parent.width
-                      text: "Give Hako a package name from the Arch or Omarchy repositories. It builds a dedicated Arch machine, installs the package inside it and adds a badged launcher to your menu."
+                      text: "Type a package name or keyword — Hako searches the Arch and Omarchy repositories as you type. Pick a suggestion, then Hako builds a dedicated Arch machine, installs the package inside it and adds a badged launcher to your menu."
                       color: root.dim
                       font.family: root.fontFamily; font.pixelSize: Style.font.caption
                       wrapMode: Text.WordWrap
@@ -1476,6 +1592,11 @@ Item {
                       visible: root.currentAgent() !== null && root.currentAgent().status === "running" && root.currentAgent().mem_current > 0
                       label: "memory"
                       value: root.currentAgent() ? root.fmtBytes(root.currentAgent().mem_anon) + " used  ·  " + root.fmtBytes(root.currentAgent().mem_file) + " cache" : ""
+                    }
+                    FactRow {
+                      visible: root.currentAgent() !== null && root.currentAgent().type === "empty"
+                      label: "tools"
+                      value: "git · node · npm · python · base-devel · yay"
                     }
                     FactRow {
                       visible: root.currentAgent() !== null && root.currentAgent().id === "openclaw" && root.currentAgent().status === "running"
@@ -1618,7 +1739,7 @@ Item {
           text: root.systemReady
             ? (root.focusSection === "detail"
                 ? "j/k choose action   Enter run   Esc/Tab back to boxes   ? help   q hide"
-                : "←↑↓→ / hjkl move   Enter main action   Tab actions   b box   s setup   o open   a add   ? help   q hide")
+                : "←↑↓→ / hjkl move   Enter main action   Tab actions   b box   s setup   o open   t terminal   a add   ? help   q hide")
             : "Enter set up Hako   r recheck   Esc close"
           color: root.dim
           font.family: root.fontFamily
@@ -1779,8 +1900,8 @@ Item {
 
         Column {
           anchors.centerIn: parent
-          width: Math.min(parent.width - Style.space(60), Style.space(520))
-          spacing: Style.space(10)
+          width: Math.min(parent.width - Style.space(60), Style.space(560))
+          spacing: Style.space(9)
 
           Text {
             text: "Add any agent or app"
@@ -1789,7 +1910,7 @@ Item {
           }
           Text {
             width: parent.width
-            text: "Enter an Arch / Omarchy package name (for example opencode-bin, btop, firefox). Hako builds a dedicated box, installs it inside and creates a badged launcher."
+            text: "Start typing to search Arch and Omarchy package names and descriptions (for example opencode, btop, browser). Hako builds a dedicated box, installs the package inside and creates a badged launcher."
             color: root.dim
             font.family: root.fontFamily; font.pixelSize: Style.font.caption
             wrapMode: Text.WordWrap
@@ -1799,15 +1920,143 @@ Item {
             id: addField
             width: parent.width
             foreground: root.foreground
-            placeholderText: "Package name (e.g. btop)"
+            placeholderText: "Search packages… (e.g. btop, browser, editor)"
             font.pixelSize: Style.font.body
             text: root.addPackage
             hasCursor: true
-            onTextEdited: { root.addPackage = text; root.addError = "" }
+            onTextEdited: { root.addPackage = text; root.schedulePackageSearch() }
             Keys.onEscapePressed: function(event) { root.closeAdd(); event.accepted = true }
-            Keys.onTabPressed: function(event) { addCmdField.forceActiveFocus(); event.accepted = true }
+            Keys.onUpPressed: function(event) {
+              if (root.pkgResults.length > 0) { root.movePkgSel(-1); event.accepted = true }
+            }
+            Keys.onDownPressed: function(event) {
+              if (root.pkgResults.length > 0) { root.movePkgSel(1); event.accepted = true }
+            }
+            Keys.onTabPressed: function(event) {
+              if (root.pkgResults.length > 0 && root.pkgSel >= 0) root.pickSuggestion(root.pkgSel, false)
+              else addCmdField.forceActiveFocus()
+              event.accepted = true
+            }
             Keys.onReturnPressed: function(event) { root.submitAdd(); event.accepted = true }
           }
+
+          // package search results (debounced, keyboard + mouse)
+          Rectangle {
+            visible: root.addSuggestOpen
+            width: parent.width
+            height: visible ? sugCol.implicitHeight + Style.space(10) : 0
+            radius: Style.space(10)
+            color: Util.alpha(root.foreground, 0.035)
+            border.width: 1
+            border.color: root.stroke
+            clip: true
+
+            Column {
+              id: sugCol
+              x: Style.space(6)
+              y: Style.space(5)
+              width: parent.width - Style.space(12)
+              spacing: 2
+
+              Text {
+                visible: root.pkgSearching && root.pkgResults.length === 0
+                width: parent.width
+                leftPadding: Style.space(6)
+                topPadding: Style.space(5)
+                bottomPadding: Style.space(5)
+                text: "Searching packages…"
+                color: root.dim
+                font.family: root.fontFamily; font.pixelSize: Style.font.caption
+              }
+              Text {
+                visible: !root.pkgSearching && root.pkgSearchError !== "" && root.pkgResults.length === 0
+                width: parent.width
+                leftPadding: Style.space(6)
+                topPadding: Style.space(5)
+                bottomPadding: Style.space(5)
+                text: root.pkgSearchError
+                color: root.urgentColor
+                font.family: root.fontFamily; font.pixelSize: Style.font.caption
+                wrapMode: Text.WordWrap
+              }
+              Text {
+                visible: !root.pkgSearching && root.pkgSearchError === "" && root.pkgResults.length === 0
+                width: parent.width
+                leftPadding: Style.space(6)
+                topPadding: Style.space(5)
+                bottomPadding: Style.space(5)
+                text: "No package found — try another word, or press Enter to try this exact name."
+                color: root.dim
+                font.family: root.fontFamily; font.pixelSize: Style.font.caption
+                wrapMode: Text.WordWrap
+              }
+              Repeater {
+                model: root.pkgResults
+                delegate: Rectangle {
+                  id: sugRow
+                  required property var modelData
+                  required property int index
+                  readonly property bool picked: root.pkgSel === index
+                  width: sugCol.width
+                  height: Style.space(42)
+                  radius: Style.space(7)
+                  color: picked ? Util.alpha(root.selectedText, 0.16)
+                    : (sugHover.hovered ? Util.alpha(root.foreground, 0.05) : "transparent")
+                  border.width: picked ? 1 : 0
+                  border.color: Util.alpha(root.selectedText, 0.45)
+
+                  Column {
+                    anchors.fill: parent
+                    anchors.leftMargin: Style.space(9)
+                    anchors.rightMargin: Style.space(9)
+                    anchors.topMargin: Style.space(4)
+                    spacing: 0
+                    Row {
+                      width: parent.width
+                      spacing: Style.space(7)
+                      Text {
+                        text: String(sugRow.modelData.name || "")
+                        color: sugRow.picked ? root.selectedText : root.foreground
+                        font.family: "monospace"
+                        font.pixelSize: Style.font.caption
+                        font.bold: true
+                        elide: Text.ElideRight
+                        width: Math.min(implicitWidth, parent.width - sugMeta.implicitWidth - Style.space(8))
+                      }
+                      Text {
+                        id: sugMeta
+                        text: String(sugRow.modelData.repo || "") + "  " + String(sugRow.modelData.version || "")
+                          + (sugRow.modelData.installed ? "  · installed" : "")
+                        color: root.dim
+                        font.family: root.fontFamily
+                        font.pixelSize: Math.max(9, Style.font.caption - 1)
+                        elide: Text.ElideRight
+                        anchors.verticalCenter: parent.verticalCenter
+                      }
+                    }
+                    Text {
+                      width: parent.width
+                      text: String(sugRow.modelData.description || "")
+                      color: root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Math.max(9, Style.font.caption - 2)
+                      elide: Text.ElideRight
+                    }
+                  }
+
+                  HoverHandler { id: sugHover }
+                  MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.chooseSuggestion(sugRow.index)
+                    onDoubleClicked: { root.chooseSuggestion(sugRow.index); root.submitAdd() }
+                  }
+                }
+              }
+            }
+          }
+
           TextField {
             id: addCmdField
             width: parent.width
@@ -1829,22 +2078,41 @@ Item {
             font.family: root.fontFamily; font.pixelSize: Style.font.caption
             wrapMode: Text.WordWrap
           }
-          Row {
-            anchors.right: parent.right
-            spacing: Style.space(8)
-            Button {
-              text: "Cancel"
-              iconText: "Esc"
-              fontFamily: root.fontFamily; fontSize: Style.font.caption
-              foreground: root.foreground; bordered: true
-              onClicked: root.closeAdd()
+          Item {
+            width: parent.width
+            height: Math.max(addButtons.height, Style.space(24))
+
+            Text {
+              visible: root.addSuggestOpen && root.pkgResults.length > 0
+              anchors.left: parent.left
+              anchors.right: addButtons.left
+              anchors.rightMargin: Style.space(8)
+              anchors.verticalCenter: parent.verticalCenter
+              text: "↑↓ choose   Tab fill   Enter install"
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Math.max(9, Style.font.caption - 1)
+              elide: Text.ElideRight
             }
-            Button {
-              text: "Install in a box"
-              iconText: "Enter"
-              fontFamily: root.fontFamily; fontSize: Style.font.caption
-              foreground: root.selectedText; bordered: true; selected: true
-              onClicked: root.submitAdd()
+            Row {
+              id: addButtons
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(8)
+              Button {
+                text: "Cancel"
+                iconText: "Esc"
+                fontFamily: root.fontFamily; fontSize: Style.font.caption
+                foreground: root.foreground; bordered: true
+                onClicked: root.closeAdd()
+              }
+              Button {
+                text: "Install in a box"
+                iconText: "Enter"
+                fontFamily: root.fontFamily; fontSize: Style.font.caption
+                foreground: root.selectedText; bordered: true; selected: true
+                onClicked: root.submitAdd()
+              }
             }
           }
         }
@@ -1861,12 +2129,23 @@ Item {
         Column {
           anchors.centerIn: parent
           spacing: Style.space(10)
-          Text {
+          Item {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: "▣"
-            color: root.selectedText
-            font.family: root.fontFamily
-            font.pixelSize: Math.round(Style.font.title * 1.4)
+            width: Style.space(46); height: width
+            Image {
+              id: workingLogo
+              anchors.fill: parent
+              fillMode: Image.PreserveAspectFit
+              sourceSize.width: 92; sourceSize.height: 92
+              source: String(Qt.resolvedUrl("assets/logo.png"))
+              visible: false; layer.enabled: true
+            }
+            MultiEffect {
+              anchors.fill: workingLogo
+              source: workingLogo
+              colorization: 1.0
+              colorizationColor: root.selectedText
+            }
           }
           Text {
             anchors.horizontalCenter: parent.horizontalCenter
@@ -1900,7 +2179,7 @@ Item {
           }
           Text {
             width: parent.width
-            text: "Every agent gets its own full Arch Linux machine inside Incus. The agent is root inside its box; only ~/Agents/<agent> is shared as /workspace, and the host home stays sealed. Incus snapshots make mistakes reversible."
+            text: "Every agent gets its own full Arch Linux machine inside Incus. The agent is root inside its box; only ~/Agents/<agent> is shared as /workspace, and the host home stays sealed. Incus snapshots make mistakes reversible. The Empty box is a clean workbench (git, Node, Python, base-devel, yay) — open its terminal with t."
             color: root.dim
             font.family: root.fontFamily; font.pixelSize: Style.font.caption
             wrapMode: Text.WordWrap

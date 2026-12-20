@@ -17,11 +17,12 @@ An Omarchy shell plugin (`io.github.0-minus-0.hako`, kinds `bar-widget` + `overl
 
 - Entry points: `App.qml` (overlay), `BarWidget.qml` (bar), `hako.py` (backend).
 - Plugin IPC target: `io.github.0-minus-0.hako`.
-- Containers: `hako-hermes`, `hako-openclaw`, `hako-custom-<slug>` (prefix `hako-`).
+- Containers: `hako-hermes`, `hako-openclaw`, `hako-empty`, `hako-custom-<slug>` (prefix `hako-`).
 - Profile: `hako-agent` rendered from `profile/hako-agent.yaml` (placeholders `__UID__`, `__GID__`, `__RUNTIME_DIR__`, `__WAYLAND_DISPLAY__`, `__X11_SOCKET__`), imported automatically by `_prepare_profile()`.
 - Image: `images:archlinux/cloud`.
 - Workspace: `~/Agents/<agent>` ↔ `/workspace`, shared with ACLs (`_prepare_workspace`).
-- State: `~/.local/state/hako/` (`install.log`, `install.full.log`, `profile.sha256`, `custom/<id>.json`, `runtime/<id>.json`).
+- State: `~/.local/state/hako/` (`install.log`, `install.full.log`, `profile.sha256`, `icons.version`, `custom/<id>.json`, `runtime/<id>.json`, `icons/<id>.png`).
+- Icons: `assets/logo.svg` (Hako mark), `assets/badge.svg` → `badge.png`, `assets/agents/{hermes,openclaw,empty}.png`. Regenerate with `scripts/make-icons.sh`.
 
 ## 2. Data flow
 
@@ -34,7 +35,7 @@ App.qml ───────┘   (one bridge process per component)      (thre
 - QML side: each component owns a `Quickshell.Io.Process`; `lib/rpc.js` (no `.pragma library`) handles configure/attach/call/handleLine and the pre-start queue.
 - Wire protocol: `{"id": "<str>", "method": "<name>", "params": {…}}` → `{"id": …, "result": …}` or `{"id": …, "error": {"message": …}}`.
 - `main()` reads lines and dispatches to a 6-thread pool through `_handle()`/`_METHODS`. Installs run on their own thread and report through `_job`.
-- CLI modes (used by host launchers): `hako.py --attach <agent>` (TUI: `os.execvp` into `incus exec`) and `hako.py --open <agent>` (dashboard/GUI).
+- CLI modes (used by host launchers): `hako.py --attach <agent>` (TUI: `os.execvp` into `incus exec`) and `hako.py --open <agent>` (dashboard/GUI/empty shell).
 
 ## 3. Backend rules
 
@@ -42,10 +43,11 @@ App.qml ───────┘   (one bridge process per component)      (thre
 2. **Incus through the CLI**, always with `stdin=DEVNULL` unless feeding input (a child that inherits the open RPC stdin pipe can hang — this bit us).
 3. **Commands inside a box run as root** via `incus exec <box> -- bash -lc "<cmd>"` (login shell applies `/etc/profile` GUI env and the `/root/.local/bin:/root/.openclaw/bin` PATH).
 4. **Keep `_METHODS` names stable.** Add new methods there; don't rename existing ones.
-5. **Validate everything crossing RPC**: ids `^[a-z0-9][a-z0-9._-]{0,48}$`, packages `^[a-z0-9@_+][a-z0-9@_+.-]{0,79}$` (no leading `-`), snapshots `^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$`, containers `^hako-[a-z0-9][a-z0-9._-]{0,48}$`.
+5. **Validate everything crossing RPC**: ids `^[a-z0-9][a-z0-9._-]{0,48}$`, packages `^[a-z0-9@_+][a-z0-9@_+.-]{0,79}$` (no leading `-`), snapshots `^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$`, containers `^hako-[a-z0-9][a-z0-9._-]{0,48}$`, search queries `^[a-z0-9@_+][a-z0-9@_+.-]{1,39}$`.
 6. **Sanitize container-sourced metadata** with `_clean_meta` before writing host `.desktop` files (no newlines/control chars).
 7. **Ownership markers**: host launchers carry `X-Hako-Managed=true` and `Managed by hako`; `_remove_launcher` refuses to delete files without them. Never write host files that overwrite unowned user files.
-8. **Never guess a launch command.** For custom packages use `.desktop` `Exec=` if valid, otherwise resolve binaries from `pacman -Qlq`, then validate with `command -v` / `test -x` inside the box.
+8. **Never guess a launch command.** For custom packages use `.desktop` `Exec=` if valid, otherwise resolve binaries from `pacman -Qlq`, then validate with `command -v` / `test -x` inside the box. Icons come from the package desktop `Icon=`/theme lookup, are format/size validated, converted on the host into `STATE_DIR/icons/`, with a generated monogram fallback.
+   - **Package search is host-side**: `pacman -Ss --color never` with `LC_ALL=C`, literal regex escape, 60 s bounded cache, ranking in `_parse_pacman_search` (Omarchy repo/installed bonus). AUR is not searched.
 9. **No download-and-execute installers, no passwordless user rules, no predictable `/tmp` PID/control files** in this repo — the marketplace Automated Security Baseline scans every script/config/README. Agent packages come from signed Omarchy/Arch repos (`hermes-desktop`, `openclaw`).
 10. **Failure degrades, never crashes the bridge.** `_handle` converts exceptions into `error.message`; install failures land in `_job` with `success: false`.
 11. **No symlinks inside the plugin dir**, no `omarchy.*` id.
@@ -55,37 +57,39 @@ App.qml ───────┘   (one bridge process per component)      (thre
 | Method | Params | Returns |
 |--------|--------|---------|
 | `ping` | — | `{ok: true}` |
-| `system.status` | — | incus/tool/profile readiness, `ready`, current `job`; auto-imports/updates profile when Incus is reachable |
+| `system.status` | — | incus/tool/profile readiness, `ready`, current `job`; auto-imports/updates profile and refreshes launcher/custom icons (icon version) when Incus is reachable |
 | `system.host_setup` | — | starts `scripts/host-prepare.sh` in a floating terminal |
 | `agents.list` | — | builtin + custom agent rows (see below) |
-| `agent.install` | `{id}` or `{id:"custom", package, command?}` | starts background box job |
-| `agent.setup` | `{id}` | runs the agent's setup wizard in a terminal inside the box (OpenClaw watcher marks setup done when config appears) |
-| `agent.open` | `{id}` | TUI → terminal; OpenClaw → gateway + proxy + browser dashboard; custom GUI → launches app |
+| `packages.search` | `{query, limit?}` | `{query, results: [{name, repo, version, description, installed}]}` from host `pacman -Ss` |
+| `agent.install` | `{id}` (incl. `empty`) or `{id:"custom", package, command?}` | starts background box job |
+| `agent.setup` | `{id}` | runs the agent's setup wizard in a terminal inside the box (OpenClaw watcher marks setup done when config appears); errors if the box has no setup wizard |
+| `agent.open` | `{id}` | TUI → terminal; OpenClaw → gateway + proxy + browser dashboard; custom GUI → launches app; Empty box → root terminal in the box |
 | `agent.shell` | `{id}` | root terminal in box at `/workspace` |
 | `agent.workspace` | `{id}` | opens `~/Agents/<id>` with `xdg-open` |
 | `agent.gateway` | `{id, action: start\|stop\|status}` | `{gateway: bool}` (OpenClaw) |
 | `agent.snapshot` | `{id, action: list\|create\|restore\|delete, name?}` | `{snapshots: [...]}` |
 | `agent.import_host` | `{id}` | copies host `~/.hermes` or `~/.openclaw` config (excluding runtime/code/tools) into `/root` via tar pipe |
-| `agent.remove` | `{id}` | removes launcher + deletes container; workspace kept; custom def removed |
+| `agent.remove` | `{id}` | removes launcher + deletes container; workspace kept; custom def, runtime file and cached custom icon removed |
 | `install.status` | — | job snapshot |
 | `log.tail` | `{lines}` | `{text}` (clamped 1..1500, redacted) |
 
-Agent row fields: `id, name, vendor, tagline, description, builtin, container, type, icon, boxed, exists, status, ipv4, configured, gateway, mem_anon, mem_file, mem_current, workspace, workspace_exists, snapshots, has_host_config, package`.
+Agent row fields: `id, name, vendor, tagline, description, builtin, container, type, icon, boxed, exists, status, ipv4, configured, gateway, mem_anon, mem_file, mem_current, workspace, workspace_exists, snapshots, has_host_config, package`. `type` is `tui`, `gui` or `empty`.
 
 ## 5. Job model
 
-`_job` guarded by `_job_lock`; steps: **Preparing → Container: \<name\> → Installing \<Name\> → Wiring launcher**. `_stream()` runs host commands, strips ANSI, filters noise, redacts secrets, writes `install.log` (UI) and `install.full.log` (debug), updates progress/detail. The UI overlay stays visible after finish (`showResult` + `dismissedFinished`) and polls `install.status` + `log.tail`.
+`_job` guarded by `_job_lock`; steps: **Preparing → Container: \<name\> → Installing \<Name\> → Wiring launcher** (Empty box uses **Installing base tools → Wiring workspace** instead). `_stream()` runs host commands, strips ANSI, filters noise (cloud-init/pacman noise included), redacts secrets, writes `install.log` (UI) and `install.full.log` (debug), updates progress/detail. The UI overlay stays visible after finish (`showResult` + `dismissedFinished`) and polls `install.status` + `log.tail`.
 
 ## 6. Built-in agents
 
 - **hermes**: pacman `hermes-desktop`; reads `/opt/hermes-desktop/resources/install-stamp.json` for the pinned upstream commit/branch; runs `/usr/share/hermes-desktop/install.sh --skip-setup --branch … --commit … --force-commit --hermes-home /root/.hermes` as root (FHS layout: command `/usr/local/bin/hermes`, code `/usr/local/lib/hermes-agent`, data `/root/.hermes`). Setup: `hermes setup`. Open: `hermes` TUI.
 - **openclaw**: pacman `openclaw`; runs `/usr/share/openclaw/install-cli.sh --install-method npm --prefix /root/.openclaw --version /usr/share/openclaw/openclaw.tgz --no-onboard`. Gateway: `openclaw gateway run --allow-unconfigured --bind loopback --port 18789` detached; dashboard via `openclaw dashboard --json` (`browserUrl`) through proxy device `hako-ui` (`127.0.0.1:<host port>` → container 18789). Setup: `openclaw onboard --flow quickstart --skip-daemon --skip-ui` under a watcher that stops it once `/root/.openclaw/openclaw.json` is written.
+- **empty**: agentless workbench. Container `hako-empty`, workspace `~/Agents/empty`, type `empty`, no setup wizard, no launcher (skip `_wire_agent`), primary action is `agent.shell`. Installs `EMPTY_BOX_PACKAGES` (`base-devel git nodejs npm python python-pip yay openssh ripgrep`) and touches the setup marker. `configured` is true for `type == "empty"` and non-builtin custom defs.
 
-Setup-done marker for both: `/root/.hako/setup-done` (touched after wizard; Hermes has default `config.yaml`/`.env` at install time so file-presence is not enough).
+Setup-done marker: `/root/.hako/setup-done` (touched after wizard; Hermes has default `config.yaml`/`.env` at install time so file-presence is not enough). `yay` is installed in the profile `runcmd` after the Omarchy keyring is trusted (it is an Omarchy-repo package, so it cannot be in cloud-init `packages:`).
 
 ## 7. QML map
 
-- `App.qml`: overlay. `systemReady` → setup card (checklist + Set up Hako/Recheck) or main split: card grid of `root.cards = agents + add placeholder` (2 columns) + detail drawer (facts/chips/actions/checkpoints). State: `selectedIndex`, `focusSection` (`grid` | `detail`), `detailIndex`, `showResult`, `dismissedFinished`, `working`, dialogs (`helpOpen`, `addOpen`, `confirmOpen`). `handleKey()` routes all keys; mouse handlers mirror them.
+- `App.qml`: overlay. `systemReady` → setup card (checklist + Set up Hako/Recheck) or main split: card grid of `root.cards = agents + add placeholder` (2 columns) + detail drawer (facts/chips/actions/checkpoints). State: `selectedIndex`, `focusSection` (`grid` | `detail`), `detailIndex`, `showResult`, `dismissedFinished`, `working`, dialogs (`helpOpen`, `addOpen`, `confirmOpen`). `handleKey()` routes all keys; mouse handlers mirror them. Add dialog autocomplete state: `pkgResults`, `pkgSearching`, `pkgSearchError`, `pkgSel`, `pkgQuery`, `pkgNavigated`, `addSuggestOpen`, debounce timer `pkgSearchTimer` (180 ms, calls `packages.search` with `limit: 6`). `actionsFor()` special-cases `a.type === "empty"` (terminal primary, no setup/open agent); `openAdd`/`closeAdd`/`resetPkgSearch` own dialog state.
 - `BarWidget.qml`: Hako mark + boxed count + pulsing dot when any box runs; click toggles `omarchy-shell shell toggle io.github.0-minus-0.hako`.
 - Theme tokens: `import qs.Commons as Commons`, use `Commons.Color.menu.*`, `Commons.Color.urgent`, `Commons.Color.warning`, `Style.*`, `Util.alpha/fileUrl`. Don't use unqualified `Color.*` (Qt 6.12 shadows it).
 - Asset paths resolve via `Qt.resolvedUrl(".")` → `root.pluginDir`, so the plugin folder name does not matter.
@@ -95,6 +99,7 @@ Setup-done marker for both: `/root/.hako/setup-done` (touched after wizard; Herm
 - `~/.local/bin/hako-<id>` — wrapper invoking `hako.py --attach <id>` (TUI) or `--open <id>` (GUI/OpenClaw).
 - `~/.local/share/applications/hako-<id>.desktop` — badged launcher (`Name=<Name> (Hako)`), `X-Hako-Managed=true`, `X-Hako-Agent`, `X-Hako-Container`, `X-Hako-Type`, `X-Incus-Container`.
 - `~/.local/share/icons/hako/<id>.png` — agent icon composited with `assets/badge.png`.
+- `~/.local/state/hako/icons/<id>.png` — extracted app icon for a custom box card (fallback monogram tile); `_refresh_icons_if_needed()` updates launcher composites and legacy custom boxes once per `ICON_VERSION` (`STATE_DIR/icons.version`). Empty box gets no launcher files.
 - `~/.local/state/hako/runtime/<id>.json` — icon/desktop/wrapper paths, OpenClaw `proxy_port`.
 - Never delete the workspace folder on remove.
 
@@ -104,14 +109,14 @@ Setup-done marker for both: `/root/.hako/setup-done` (touched after wizard; Herm
 cd <repo>
 python3 -m py_compile hako.py
 python3 -m unittest discover -s tests -v
-(printf '%s\n' '{"id":1,"method":"system.status","params":{}}' '{"id":2,"method":"agents.list","params":{}}'; sleep 10) | python3 -u hako.py
+(printf '%s\n' '{"id":1,"method":"system.status","params":{}}' '{"id":2,"method":"agents.list","params":{}}' '{"id":3,"method":"packages.search","params":{"query":"btop"}}'; sleep 10) | python3 -u hako.py
 omarchy plugin validate .
 scripts/install-local.sh
 omarchy-shell shell summon io.github.0-minus-0.hako '{}'
 omarchy-shell shell hide io.github.0-minus-0.hako
 ```
 
-Verify a real box when touching install/open paths: install OpenClaw (~70 s) or Hermes (~4 min), open the dashboard (`curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18789/`), check `~/Agents/<id>` is writable from host and `incus exec <box> -- ... /workspace`, test snapshot create/restore, then `agent.remove` and confirm launchers are gone. Remember to restart the shell so long-lived bridge processes pick up new code.
+Verify a real box when touching install/open paths: install Empty box (~35 s), OpenClaw (~70 s) or Hermes (~4 min), open the dashboard (`curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18789/`) or Empty box shell, check `~/Agents/<id>` is writable from host and `incus exec <box> -- ... /workspace`, test snapshot create/restore, then `agent.remove` and confirm launchers are gone. Check `scripts/host-prepare.sh` with `bash -n`. Remember to restart the shell so long-lived bridge processes pick up new code. Live UI can be driven with `wtype` and verified with `grim` screenshots.
 
 ## 10. Never-do list
 
@@ -121,4 +126,5 @@ Verify a real box when touching install/open paths: install OpenClaw (~70 s) or 
 - Never overwrite/delete host files lacking Hako's ownership marker.
 - Never mount the host home into a box; only the workspace folder.
 - Never run an install wizard through QML text fields — launch it in a terminal inside the box (secrets stay in the container).
+- Never treat container-sourced icon names/metadata as trusted text: validate icon names, formats and size before converting them.
 - Avoid adding download-and-pipe installers or passwordless permission rules anywhere in this repo.

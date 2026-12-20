@@ -6,6 +6,7 @@ system container:
 
     hako-hermes     Hermes Agent (Nous Research)
     hako-openclaw   OpenClaw gateway + Control UI
+    hako-empty      Empty workbench box (git, Node, Python, base-devel, yay)
     hako-<id>       any agent / app package you add
 
 The agent is root *inside* its box and the host home is sealed; only an
@@ -32,6 +33,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -54,10 +56,13 @@ STATE_DIR = os.environ.get("HAKO_STATE_DIR", os.path.join(HOME, ".local/state/ha
 AGENTS_ROOT = os.environ.get("HAKO_AGENTS_ROOT", os.path.join(HOME, "Agents"))
 CUSTOM_DIR = os.path.join(STATE_DIR, "custom")
 RUNTIME_DIR = os.path.join(STATE_DIR, "runtime")
+ICONS_DIR = os.path.join(STATE_DIR, "icons")
 BASELINE_DIR = os.path.join(STATE_DIR, "baseline")
 LOG = os.path.join(STATE_DIR, "install.log")
 FULL_LOG = os.path.join(STATE_DIR, "install.full.log")
 PROFILE_HASH_FILE = os.path.join(STATE_DIR, "profile.sha256")
+ICON_VERSION_FILE = os.path.join(STATE_DIR, "icons.version")
+ICON_VERSION = "2"
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 PROFILE_TEMPLATE = os.path.join(PLUGIN_DIR, "profile", "hako-agent.yaml")
@@ -65,6 +70,7 @@ ASSETS_DIR = os.path.join(PLUGIN_DIR, "assets")
 BADGE = os.path.join(ASSETS_DIR, "badge.png")
 
 INCUS = shutil.which("incus") or "/usr/bin/incus"
+PACMAN = shutil.which("pacman") or "/usr/bin/pacman"
 MAGICK = shutil.which("magick") or "/usr/bin/magick"
 RSVG = shutil.which("rsvg-convert") or "/usr/bin/rsvg-convert"
 UPD_DB = shutil.which("update-desktop-database") or "/usr/bin/update-desktop-database"
@@ -73,7 +79,14 @@ OMARCHY_BROWSER = shutil.which("omarchy-launch-browser") or ""
 XDG_OPEN = shutil.which("xdg-open") or "/usr/bin/xdg-open"
 SETFACL = shutil.which("setfacl") or ""
 
-REQUIRED_HOST_TOOLS = ["incus", "magick", "rsvg-convert", "xdg-terminal-exec", "update-desktop-database"]
+REQUIRED_HOST_TOOLS = ["incus", "pacman", "magick", "rsvg-convert", "xdg-terminal-exec", "update-desktop-database"]
+
+# Base toolchain installed into the agentless Empty box (in addition to the
+# packages every box already gets from the profile's cloud-init).
+EMPTY_BOX_PACKAGES = [
+    "base-devel", "git", "nodejs", "npm", "python", "python-pip",
+    "yay", "openssh", "ripgrep",
+]
 
 # Built-in agent catalogue. Custom agents are stored in STATE_DIR/custom.
 CATALOG = {
@@ -114,6 +127,25 @@ CATALOG = {
         "host_config": ".openclaw",
         "host_config_check": ".openclaw/openclaw.json",
     },
+    "empty": {
+        "name": "Empty box",
+        "vendor": "Hako workbench",
+        "tagline": "A clean Arch workbench: git, Node, Python, base-devel and yay.",
+        "description": "A box with no agent — a full Arch Linux machine with git, "
+                       "Node.js, npm, Python, base-devel and yay. Open its terminal "
+                       "to edit files, build, install packages and experiment; "
+                       "snapshots undo mistakes.",
+        "type": "empty",
+        "icon": os.path.join(ASSETS_DIR, "agents", "empty.png"),
+        "icon_name": "hako-empty",
+        "widget": "",
+        "gateway_port": 0,
+        "setup_cmd": "",
+        "open_cmd": "",
+        "packages": [],
+        "host_config": "",
+        "host_config_check": "",
+    },
 }
 
 # ---------------------------------------------------------------- plumbing
@@ -123,13 +155,15 @@ class SandboxError(Exception):
     pass
 
 
-def _run(args, timeout=120, input_text=None, binary=False):
+def _run(args, timeout=120, input_text=None, binary=False, env=None):
     try:
         kwargs = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
         if input_text is None:
             kwargs["stdin"] = subprocess.DEVNULL
         else:
             kwargs["input"] = input_text.encode("utf-8") if isinstance(input_text, str) else input_text
+        if env is not None:
+            kwargs["env"] = env
         p = subprocess.run(args, **kwargs)
     except FileNotFoundError as exc:
         raise SandboxError("command not found: %s" % args[0]) from exc
@@ -150,7 +184,7 @@ def _container_root(container, command, timeout=300):
 
 
 def _ensure_state_dirs():
-    for d in (STATE_DIR, CUSTOM_DIR, RUNTIME_DIR, BASELINE_DIR, AGENTS_ROOT):
+    for d in (STATE_DIR, CUSTOM_DIR, RUNTIME_DIR, ICONS_DIR, BASELINE_DIR, AGENTS_ROOT):
         try:
             os.makedirs(d, exist_ok=True)
         except OSError:
@@ -199,6 +233,8 @@ _ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,48}$")
 _PKG_RE = re.compile(r"^[a-z0-9@_+][a-z0-9@_+.-]{0,79}$")
 _SNAP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$")
 _CONTAINER_RE = re.compile(r"^hako-[a-z0-9][a-z0-9._-]{0,48}$")
+_SEARCH_RE = re.compile(r"^[a-z0-9@_+][a-z0-9@_+.-]{1,39}$")
+_ICON_NAME_RE = re.compile(r"^[A-Za-z0-9_@+.-]{1,80}$")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -212,6 +248,10 @@ def _valid_pkg(value):
 
 def _valid_snapshot(value):
     return isinstance(value, str) and bool(_SNAP_RE.match(value)) and ".." not in value
+
+
+def _valid_search(value):
+    return isinstance(value, str) and bool(_SEARCH_RE.match(value)) and ".." not in value
 
 
 def _valid_container(name):
@@ -560,6 +600,222 @@ def _badge_icon(src, dest):
         return src
 
 
+def _find_icon_in_container(container, names):
+    """Find the first readable icon file for any candidate name inside a box."""
+    cleaned = []
+    for raw in names:
+        name = str(raw or "").strip()
+        if not name:
+            continue
+        if name.startswith("/"):
+            if ".." not in name and re.match(r"^/[A-Za-z0-9_@+./-]{1,160}$", name):
+                cleaned.append(name)
+        elif _ICON_NAME_RE.match(name):
+            cleaned.append(name)
+    if not cleaned:
+        return ""
+    dirs = (
+        "/usr/share/icons/hicolor/256x256/apps",
+        "/usr/share/icons/hicolor/128x128/apps",
+        "/usr/share/icons/hicolor/scalable/apps",
+        "/usr/share/icons/hicolor/64x64/apps",
+        "/usr/share/icons/hicolor/48x48/apps",
+        "/usr/share/icons/Adwaita/256x256/apps",
+        "/usr/share/icons/Adwaita/128x128/apps",
+        "/usr/share/icons/Adwaita/scalable/apps",
+        "/usr/share/icons/Adwaita/64x64/apps",
+        "/usr/share/icons/Adwaita/48x48/apps",
+        "/usr/share/pixmaps",
+    )
+    # Iterate candidate names and stop at the first readable icon file.
+    script = "for name in %s; do\n" % " ".join(shlex.quote(n) for n in cleaned)
+    script += '  case "$name" in\n'
+    script += '    /*) [ -r "$name" ] && { printf "%s\\n" "$name"; exit 0; } ;;\n'
+    script += '    *) for d in ' + " ".join(dirs) + '; do for e in png svg; do [ -r "$d/$name.$e" ] && { printf "%s\\n" "$d/$name.$e"; exit 0; }; done; done ;;\n'
+    script += "  esac\n"
+    script += "done\n"
+    rc, out, _ = _incus(["exec", container, "--", "bash", "-lc", script], timeout=30)
+    if rc != 0:
+        return ""
+    for line in (out or "").splitlines():
+        path = line.strip()
+        if path.startswith("/") and ".." not in path and re.match(r"^/[A-Za-z0-9_@+./-]{1,200}$", path):
+            return path
+    return ""
+
+
+def _monogram_icon(agent_id, label):
+    """Fallback card icon: a simple Hako tile with the package initial."""
+    letter = "H"
+    for ch in str(label or ""):
+        if ch.isalnum():
+            letter = ch.upper()
+            break
+    tile = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">'
+        '<rect x="8" y="8" width="240" height="240" rx="54" fill="#12252B"/>'
+        '<rect x="12" y="12" width="232" height="232" rx="50" fill="none" stroke="#3FB8AF" stroke-width="8"/>'
+        '<text x="128" y="172" text-anchor="middle" font-family="DejaVu Sans, sans-serif" '
+        'font-size="132" font-weight="700" fill="#7FE3D8">%s</text></svg>'
+    ) % letter
+    dest = os.path.join(ICONS_DIR, "%s.png" % agent_id)
+    tmpdir = tempfile.mkdtemp(prefix=".mono-", dir=STATE_DIR)
+    try:
+        src = os.path.join(tmpdir, "mono.svg")
+        with open(src, "w", encoding="utf-8") as fh:
+            fh.write(tile)
+        if os.path.exists(RSVG):
+            rc, _, _ = _run([RSVG, "-w", "256", "-h", "256", src, "-o", dest], timeout=30)
+            if rc == 0 and os.path.exists(dest) and os.path.getsize(dest) > 0:
+                try:
+                    os.chmod(dest, 0o600)
+                except OSError:
+                    pass
+                return dest
+    except (OSError, SandboxError):
+        pass
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    return ""
+
+
+def _extract_package_icon(container, package, meta, agent_id):
+    """Copy an installed package's icon out of its box into Hako state."""
+    if not _valid_id(agent_id) or not _valid_pkg(package):
+        return ""
+    names = []
+    icon_field = str((meta or {}).get("Icon") or "").strip()
+    if icon_field:
+        if not icon_field.startswith("/") and icon_field.lower().endswith((".png", ".svg")):
+            names.append(os.path.splitext(icon_field)[0])
+        names.append(icon_field)
+    stem = str((meta or {}).get("_desktop_stem") or "").strip()
+    if stem:
+        names.append(stem)
+    names.append(package)
+    for suffix in ("-bin", "-git", "-nightly", "-app", "-desktop"):
+        if package.endswith(suffix) and len(package) > len(suffix):
+            names.append(package[:-len(suffix)])
+    icon_path = _find_icon_in_container(container, names)
+    if not icon_path:
+        return _monogram_icon(agent_id, package)
+    ext = os.path.splitext(icon_path)[1].lower().lstrip(".")
+    if ext not in ("png", "svg", "jpg", "jpeg", "webp"):
+        return _monogram_icon(agent_id, package)
+    try:
+        rc, data, _ = _incus(["exec", container, "--", "bash", "-lc",
+                              "cat %s" % shlex.quote(icon_path)], timeout=30, binary=True)
+    except SandboxError:
+        return _monogram_icon(agent_id, package)
+    if rc != 0 or not isinstance(data, (bytes, bytearray)) or not (32 <= len(data) <= 400000):
+        return _monogram_icon(agent_id, package)
+    raw = bytes(data)
+    if ext == "png" and not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return _monogram_icon(agent_id, package)
+    if ext == "svg" and b"<svg" not in raw[:800].lower():
+        return _monogram_icon(agent_id, package)
+    if ext in ("jpg", "jpeg") and not raw.startswith(b"\xff\xd8"):
+        return _monogram_icon(agent_id, package)
+    if ext == "webp" and not (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"):
+        return _monogram_icon(agent_id, package)
+    os.makedirs(ICONS_DIR, exist_ok=True)
+    dest = os.path.join(ICONS_DIR, "%s.png" % agent_id)
+    tmpdir = tempfile.mkdtemp(prefix=".icon-", dir=STATE_DIR)
+    try:
+        src = os.path.join(tmpdir, "icon.%s" % ext)
+        with open(src, "wb") as fh:
+            fh.write(raw)
+        try:
+            os.chmod(src, 0o600)
+        except OSError:
+            pass
+        ok = False
+        if ext == "svg" and os.path.exists(RSVG):
+            rc, _, _ = _run([RSVG, "-w", "256", "-h", "256", src, "-o", dest], timeout=30)
+            ok = rc == 0 and os.path.exists(dest) and os.path.getsize(dest) > 0
+        if not ok and os.path.exists(MAGICK):
+            rc, _, _ = _run([
+                MAGICK, src, "-background", "none", "-resize", "256x256",
+                "-gravity", "center", "-extent", "256x256", dest,
+            ], timeout=30)
+            ok = rc == 0 and os.path.exists(dest) and os.path.getsize(dest) > 0
+        if not ok and ext == "png":
+            shutil.copyfile(src, dest)
+            ok = os.path.exists(dest) and os.path.getsize(dest) > 0
+        if ok:
+            try:
+                os.chmod(dest, 0o600)
+            except OSError:
+                pass
+            return dest
+    except (OSError, SandboxError):
+        pass
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    return _monogram_icon(agent_id, package)
+
+
+def _icons_version():
+    try:
+        with open(ICON_VERSION_FILE, "r", encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def _refresh_icons_if_needed():
+    """Refresh launcher composites/custom card icons once per icon set version."""
+    if _icons_version() == ICON_VERSION:
+        return False
+    containers = _containers_map()
+    pending = False
+    changed = False
+    for defn in _all_defs():
+        if defn.get("type") == "empty":
+            continue
+        aid = defn["id"]
+        container = defn["container"]
+        state = containers.get(container)
+        if not state or not state.get("exists"):
+            continue
+        src_icon = defn.get("icon") or os.path.join(ASSETS_DIR, "badge.png")
+        if not defn.get("builtin", False):
+            have_icon = bool(defn.get("icon_extracted")) and os.path.exists(src_icon)
+            if not have_icon:
+                if state.get("status") == "running":
+                    extracted = _extract_package_icon(container, defn.get("package", ""), {}, aid)
+                    if extracted:
+                        defn["icon"] = extracted
+                        defn["icon_extracted"] = True
+                        src_icon = extracted
+                        path = os.path.join(CUSTOM_DIR, "%s.json" % aid)
+                        data = _read_json(path, {}) or {}
+                        data["icon"] = extracted
+                        data["icon_extracted"] = True
+                        _write_private(path, json.dumps(data, indent=2))
+                        changed = True
+                    else:
+                        pending = True
+                else:
+                    pending = True
+        launcher_exists = (
+            os.path.exists(os.path.join(APPS_DIR, "hako-%s.desktop" % aid))
+            or os.path.exists(os.path.join(ICON_DIR, "%s.png" % aid))
+        )
+        if launcher_exists:
+            _badge_icon(src_icon, os.path.join(ICON_DIR, "%s.png" % aid))
+            _runtime_set(aid, icon=os.path.join(ICON_DIR, "%s.png" % aid))
+            changed = True
+    if pending:
+        if changed:
+            _refresh_desktop_db()
+        return False
+    _write_private(ICON_VERSION_FILE, ICON_VERSION)
+    if changed:
+        _refresh_desktop_db()
+    return True
+
+
 def _write_wrapper(agent_id, defn):
     os.makedirs(BIN_DIR, exist_ok=True)
     path = os.path.join(BIN_DIR, "hako-%s" % agent_id)
@@ -723,6 +979,126 @@ def _has_host_config(defn):
     return os.path.exists(path) or os.path.isdir(os.path.join(HOME, rel))
 
 
+# ---------------------------------------------------------------- package search
+
+_SEARCH_HEADER_RE = re.compile(
+    r"^([A-Za-z0-9@_+.-]+)/([A-Za-z0-9@_+-][A-Za-z0-9@_+.-]*)\s+(\S+)"
+    r"(?:\s+\[([^\]]+)\])?(?:\s+\([^)]*\))?\s*$"
+)
+_SEARCH_CACHE = {}
+_SEARCH_LOCK = threading.Lock()
+_SEARCH_TTL = 60.0
+_SEARCH_MAX_ENTRIES = 64
+
+
+def _parse_pacman_search(text, query="", limit=6):
+    """Parse `pacman -Ss --color never` output and rank matches for a query."""
+    items = []
+    current = None
+    for raw in (text or "").splitlines():
+        if not raw.strip():
+            continue
+        if raw[0] not in " \t":
+            match = _SEARCH_HEADER_RE.match(raw.strip())
+            if not match:
+                current = None
+                continue
+            flag = match.group(4) or ""
+            current = {
+                "name": match.group(2),
+                "repo": match.group(1),
+                "version": match.group(3),
+                "description": "",
+                "installed": flag.startswith("installed"),
+            }
+            items.append(current)
+        elif current is not None:
+            part = raw.strip()
+            if part:
+                current["description"] = (current["description"] + " " + part).strip()[:180]
+    q = str(query or "").strip().lower()
+
+    def score(item):
+        name = item["name"].lower()
+        desc = item["description"].lower()
+        curated = item["repo"] == "omarchy" or item["installed"]
+        prefix = name.startswith(q)
+        word_desc = bool(re.search(r"(^|[^a-z0-9])%s" % re.escape(q), desc))
+        if name == q:
+            return 0
+        if curated and (prefix or word_desc):
+            return 1
+        if prefix:
+            return 2
+        if q in name or word_desc:
+            return 3
+        if q in desc:
+            return 4
+        return 5
+
+    def sort_key(item):
+        return (score(item), len(item["name"]), item["name"])
+
+    seen = set()
+    ranked = []
+    for item in sorted(items, key=sort_key):
+        if item["name"] in seen:
+            continue
+        seen.add(item["name"])
+        ranked.append(item)
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 6
+    if limit <= 0:
+        return ranked
+    return ranked[:max(1, min(limit, 200))]
+
+
+def _cache_search_get(key):
+    now = time.time()
+    with _SEARCH_LOCK:
+        entry = _SEARCH_CACHE.get(key)
+        if entry and now - entry[0] < _SEARCH_TTL:
+            return entry[1]
+        if entry:
+            _SEARCH_CACHE.pop(key, None)
+    return None
+
+
+def _cache_search_put(key, value):
+    with _SEARCH_LOCK:
+        if len(_SEARCH_CACHE) >= _SEARCH_MAX_ENTRIES:
+            _SEARCH_CACHE.clear()
+        _SEARCH_CACHE[key] = (time.time(), value)
+
+
+def _pacman_search(query, limit=6):
+    """Search enabled Arch/Omarchy repositories (names and descriptions)."""
+    q = str(query or "").strip().lower()
+    if not _valid_search(q):
+        return []
+    cached = _cache_search_get(q)
+    if cached is not None:
+        return cached[:limit]
+    env = dict(os.environ)
+    env["LC_ALL"] = "C"
+    env["LANG"] = "C"
+    # Escape the literal query so pacman treats regex metacharacters (. +) as text.
+    pattern = re.escape(q)
+    try:
+        rc, out, err = _run([PACMAN, "-Ss", "--color", "never", pattern], timeout=20, env=env)
+    except SandboxError as exc:
+        raise SandboxError("package search failed: %s" % exc) from exc
+    if rc not in (0, 1):
+        message = (err or out or "").strip().splitlines()
+        raise SandboxError("package search failed: %s" % (message[0] if message else "pacman error"))
+    results = _parse_pacman_search(out, q, 0)
+    if rc == 0:
+        _cache_search_put(q, results)
+    return results[:limit]
+
+
 # ---------------------------------------------------------------- logging
 
 
@@ -730,7 +1106,9 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _NOISE = re.compile(
     r"uevent|Permission denied|Failed to write 'change'|Failed generating key type|"
     r"lock_passwd|Failed to set locale|Could not resolve|is up to date -- reinstalling|"
-    r"^\s*$",
+    r"fchownat\(\) of /sys/kernel/security|Operation not permitted|"
+    r"Duplicate line for path \"/tmp/.X11-unix\"|third-party key signatures using the SHA1|"
+    r"use option \"--allow-weak-key-signatures\"|^\s*$",
     re.IGNORECASE,
 )
 _SECRET_RE = re.compile(
@@ -967,6 +1345,7 @@ def _resolve_package_command(container, package):
         rc2, text, _ = _incus(["exec", container, "--", "cat", desktops[0]], timeout=30)
         if rc2 == 0:
             meta = _parse_desktop_meta(text or "")
+            meta["_desktop_stem"] = os.path.splitext(os.path.basename(desktops[0]))[0]
     command = _clean_exec_line(meta.get("Exec", "")) if meta.get("Exec") else ""
     if command and not _command_valid(container, command):
         command = ""
@@ -1035,6 +1414,7 @@ def _do_install(agent_id, params=None):
                                "Hako box, with a badged launcher in your menu.",
                 "type": "auto",
                 "icon": os.path.join(ASSETS_DIR, "badge.png"),
+                "icon_extracted": False,
                 "builtin": False,
                 "container": PREFIX + agent_id,
                 "package": package,
@@ -1046,12 +1426,15 @@ def _do_install(agent_id, params=None):
             container_existing = _container_state(defn["container"])
             if container_existing["exists"]:
                 raise SandboxError("%s is already boxed" % defn["name"])
-            package = ""
+            package = defn.get("package", "") or ""
 
         container = defn["container"]
         if not _valid_container(container):
             raise SandboxError("bad container name")
         name = defn.get("name", agent_id)
+        empty = defn.get("type") == "empty"
+        install_step = "Installing base tools" if empty else "Installing " + name
+        final_step = "Wiring workspace" if empty else "Wiring launcher"
 
         _log_reset()
         _set_job(
@@ -1059,8 +1442,8 @@ def _do_install(agent_id, params=None):
             steps=_steps([
                 "Preparing",
                 "Container: " + container,
-                "Installing " + name,
-                "Wiring launcher",
+                install_step,
+                final_step,
             ]),
             step="Preparing", progress=0.0, success=None, message="", detail="",
             started=int(time.time()), finished=0,
@@ -1075,12 +1458,21 @@ def _do_install(agent_id, params=None):
         _ensure_container(container, log=_log)
         _log("Container %s ready" % container)
         _mark(done="Container: " + container)
-        _mark(step="Installing " + name)
+        _mark(step=install_step)
 
         if agent_id == "hermes":
             _install_hermes(container)
         elif agent_id == "openclaw":
             _install_openclaw(container)
+        elif empty:
+            pkgs = " ".join(shlex.quote(pkg) for pkg in EMPTY_BOX_PACKAGES)
+            _log("Installing workbench tools: %s" % " ".join(EMPTY_BOX_PACKAGES))
+            rc = _stream([INCUS, "exec", container, "--", "bash", "-lc",
+                          "HOME=/root pacman -S --noconfirm --needed %s" % pkgs],
+                         timeout=1800, phase="install")
+            if rc != 0:
+                raise SandboxError("installing base tools failed (exit %s)" % rc)
+            _container_root(container, "mkdir -p /root/.hako && touch %s" % SETUP_MARKER, timeout=30)
         else:
             rc = _stream([INCUS, "exec", container, "--", "bash", "-lc",
                           "HOME=/root pacman -S --noconfirm --needed %s" % shlex.quote(package)],
@@ -1101,11 +1493,14 @@ def _do_install(agent_id, params=None):
                 defn["name"] = _clean_meta(meta["Name"], 60)
             if meta.get("Comment"):
                 defn["tagline"] = _clean_meta(meta["Comment"], 120)
+            icon_path = _extract_package_icon(container, package, meta, agent_id)
+            if icon_path:
+                defn["icon"] = icon_path
+                defn["icon_extracted"] = True
             _runtime_set(agent_id, command=command, type=app_type,
                          name=defn["name"], tagline=defn["tagline"])
-
-        _mark(done="Installing " + name)
-        _mark(step="Wiring launcher")
+        _mark(done=install_step)
+        _mark(step=final_step)
 
         _container_root(container, "mkdir -p /root/.hako && chmod 700 /root/.hako", timeout=30)
         _ensure_workspace_device(container, agent_id)
@@ -1114,12 +1509,18 @@ def _do_install(agent_id, params=None):
             os.makedirs(CUSTOM_DIR, exist_ok=True)
             _write_private(os.path.join(CUSTOM_DIR, "%s.json" % agent_id), json.dumps(defn, indent=2))
 
-        info = _wire_agent(defn)
-        _mark(done="Wiring launcher")
-        _log("Done: %s is boxed in %s" % (name, container))
+        if not empty:
+            _wire_agent(defn)
+        _mark(done=final_step)
+        if empty:
+            message = "Empty box is ready in %s — open its terminal to work inside." % container
+            _log("Done: Empty box is ready in %s" % container)
+        else:
+            message = "%s is boxed in %s" % (name, container)
+            _log("Done: %s is boxed in %s" % (name, container))
         _set_job(
             running=False, phase="done", success=True, progress=1.0,
-            message="%s is boxed in %s" % (name, container),
+            message=message,
             finished=int(time.time()),
         )
     except Exception as exc:  # noqa: BLE001
@@ -1297,6 +1698,9 @@ def _attach_cli(agent_id):
     defn = _get_def(agent_id)
     container = defn["container"]
     _ensure_started(container)
+    if defn.get("type") == "empty":
+        os.execvp(INCUS, [INCUS, "exec", container, "--", "bash", "-lc", "cd /workspace && exec bash"])
+        return
     if defn.get("type", "tui") == "gui":
         if defn.get("builtin") and agent_id == "openclaw":
             _open_web(agent_id, defn)
@@ -1314,6 +1718,13 @@ def _open_rpc(agent_id):
     defn = _get_def(agent_id)
     container = defn["container"]
     _ensure_started(container)
+    if defn.get("type") == "empty":
+        _spawn_terminal(
+            "Hako.%s" % agent_id,
+            "%s · Hako" % defn.get("name", agent_id),
+            [INCUS, "exec", container, "--", "bash", "-lc", "cd /workspace && exec bash"],
+        )
+        return {"opened": "terminal"}
     if defn.get("builtin") and agent_id == "openclaw":
         return _open_web(agent_id, defn)
     wrapper = os.path.join(BIN_DIR, "hako-%s" % agent_id)
@@ -1438,8 +1849,8 @@ def _agent_row(defn, containers):
         configured = "m:1" in markers
         if agent_id == "openclaw" and "c:1" in markers:
             configured = True
-        if not defn.get("builtin", False):
-            configured = True  # custom packages have no setup wizard
+        if not defn.get("builtin", False) or defn.get("type") == "empty":
+            configured = True  # custom packages and the Empty box have no setup wizard
         row["configured"] = configured
         row["gateway"] = "g:1" in markers
         mem = _container_memory(container)
@@ -1477,6 +1888,10 @@ def rpc_system_status(params):
             info["profile_updated"] = bool(prepared.get("updated"))
         except Exception as exc:  # noqa: BLE001
             info["profile_error"] = str(exc)
+        try:
+            info["icons_refreshed"] = _refresh_icons_if_needed()
+        except Exception:  # noqa: BLE001 — icon refresh is best-effort
+            info["icons_refreshed"] = False
     info["ready"] = bool(info["incus_ok"] and info["profile_ok"])
     return info
 
@@ -1525,6 +1940,8 @@ def rpc_agent_install(params):
 def rpc_agent_setup(params):
     agent_id = str(params.get("id", "")).strip()
     defn = _get_def(agent_id)
+    if not defn.get("setup_cmd"):
+        raise SandboxError("%s has no setup wizard" % defn.get("name", agent_id))
     _ensure_started(defn["container"])
     _spawn_setup_terminal(agent_id, defn)
     return {"started": True, "id": agent_id}
@@ -1560,6 +1977,20 @@ def rpc_agent_workspace(params):
     os.makedirs(path, exist_ok=True)
     _spawn_detached([XDG_OPEN, path])
     return {"path": path}
+
+
+def rpc_packages_search(params):
+    query = str(params.get("query", "")).strip().lower()
+    if len(query) < 2:
+        return {"query": query, "results": []}
+    if not _valid_search(query):
+        raise SandboxError("search needs 2+ lowercase letters, digits or . _ + -")
+    try:
+        limit = int(params.get("limit", 6))
+    except (TypeError, ValueError):
+        limit = 6
+    limit = max(1, min(limit, 12))
+    return {"query": query, "results": _pacman_search(query, limit)}
 
 
 def rpc_agent_gateway(params):
@@ -1674,6 +2105,7 @@ def rpc_agent_remove(params):
     for path in (
         os.path.join(RUNTIME_DIR, "%s.json" % agent_id),
         os.path.join(CUSTOM_DIR, "%s.json" % agent_id),
+        os.path.join(ICONS_DIR, "%s.png" % agent_id),
     ):
         try:
             if os.path.exists(path):
@@ -1714,6 +2146,7 @@ _METHODS = {
     "agent.snapshot": rpc_agent_snapshot,
     "agent.import_host": rpc_agent_import_host,
     "agent.remove": rpc_agent_remove,
+    "packages.search": rpc_packages_search,
     "install.status": rpc_install_status,
     "log.tail": rpc_log_tail,
 }
