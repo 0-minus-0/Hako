@@ -90,9 +90,15 @@ Inside the box, the agent **can still**:
   - install missing host packages via signed Arch/Omarchy `pacman` repos:
     `incus`, `imagemagick`, `librsvg`, `xdg-terminal-exec`,
     `desktop-file-utils`, `acl`;
+  - add root's standard subordinate ID range (`root:1000000:1000000000`) to
+    `/etc/subuid` and `/etc/subgid` if missing, and restart Incus if it was
+    already running, so unprivileged containers have a working idmap;
   - enable/start `incus.socket`;
   - add you to `incus-admin`;
-  - run `incus admin init --minimal` if Incus has no storage pool yet.
+  - run `incus admin init --minimal` if Incus has no storage pool yet;
+  - when UFW is active, allow traffic on the `incusbr0` bridge only (`ufw
+    allow in on incusbr0` and `ufw route allow in/out on incusbr0`) so boxes
+    get DHCP/DNS/internet without exposing the bridge to the LAN.
 - Hako adds **no passwordless rules** and no `sudoers` entries.
 - Agent/app package installation happens **inside the box** as container root
   and requires no host privileges.

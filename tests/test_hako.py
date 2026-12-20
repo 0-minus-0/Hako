@@ -1471,12 +1471,23 @@ class QmlSafetyTests(unittest.TestCase):
             if "Animation" in text:
                 self.assertIn("Style.duration(", text, path)
 
+    def test_container_shell_commands_use_home_not_config_home(self):
+        for rel in ("hako_core/installs.py", "hako_core/runtime.py"):
+            with open(os.path.join(REPO, rel), "r", encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertNotIn("config.HOME=", text, rel)
+            self.assertNotIn("export config.", text, rel)
+
     def test_host_prepare_covers_host_tool_packages(self):
         path = os.path.join(REPO, "scripts", "host-prepare.sh")
         with open(path, "r", encoding="utf-8") as fh:
             script = fh.read()
         for package in ("incus", "imagemagick", "librsvg", "xdg-terminal-exec", "desktop-file-utils", "acl"):
             self.assertIn(package, script)
+        for host_fix in ("root:1000000:1000000000", "/etc/subuid", "/etc/subgid",
+                         "ufw allow in on incusbr0", "ufw route allow in on incusbr0",
+                         "ufw route allow out on incusbr0"):
+            self.assertIn(host_fix, script)
 
     def test_system_status_requires_host_tools(self):
         patches = [

@@ -34,6 +34,31 @@ else
   ok "Incus and host tools already installed"
 fi
 
+# Incus maps unprivileged container root through the host's root subordinate
+# UID/GID range. Arch creates a range for the login user only, so add root's
+# standard Incus range once; without it container creation fails with
+# "System doesn't have a functional idmap setup".
+subid_changed=0
+ensure_root_subids() {
+  local file="$1"
+  if ! sudo grep -qx 'root:1000000:1000000000' "$file" 2>/dev/null; then
+    say "Allowing unprivileged Incus containers (adding root's subordinate ID range to $file)…"
+    printf 'root:1000000:1000000000\n' | sudo tee -a "$file" >/dev/null || {
+      say "Could not update $file."
+      pause
+      exit 1
+    }
+    subid_changed=1
+    ok "Updated $file"
+  fi
+}
+ensure_root_subids /etc/subuid
+ensure_root_subids /etc/subgid
+if [ "$subid_changed" = "1" ] && systemctl is-active --quiet incus.service 2>/dev/null; then
+  say "Restarting Incus to apply the subordinate ID ranges…"
+  run sudo systemctl restart incus.service || true
+fi
+
 if ! systemctl is-enabled --quiet incus.socket 2>/dev/null || ! systemctl is-active --quiet incus.socket 2>/dev/null; then
   say "Enabling the Incus daemon socket…"
   run sudo systemctl enable --now incus.socket || true
@@ -64,6 +89,18 @@ if [ -z "$storage" ]; then
   fi
 else
   ok "Incus already has a storage pool"
+fi
+
+# Omarchy ships UFW enabled with default-deny incoming/forwarding. Incus needs
+# DHCP/DNS and forwarding on its own bridge only (never open the bridge to the
+# LAN). Skip when UFW is absent or inactive; Incus manages its own nftables
+# rules otherwise.
+if command -v ufw >/dev/null 2>&1 && sudo ufw status 2>/dev/null | grep -q '^Status: active'; then
+  say "Allowing Incus box traffic through UFW on incusbr0 only…"
+  run sudo ufw allow in on incusbr0 >/dev/null || true
+  run sudo ufw route allow in on incusbr0 >/dev/null || true
+  run sudo ufw route allow out on incusbr0 >/dev/null || true
+  ok "UFW allows incusbr0 (boxes get DHCP, DNS and internet; bridge stays LAN-private)"
 fi
 
 if [ "${NEED_RELOGIN:-0}" = "1" ]; then

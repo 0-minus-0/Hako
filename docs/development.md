@@ -87,9 +87,11 @@ entrances. Continuous decorative/infinite loops run only when
 **Host readiness:** `system.status.ready` requires Incus reachable, the
 `hako-agent` profile ready and `tools_missing` empty. `scripts/host-prepare.sh`
 installs missing signed host packages (`incus`, `imagemagick`, `librsvg`,
-`xdg-terminal-exec`, `desktop-file-utils`, `acl`), enables `incus.socket`, adds
-the user to `incus-admin` and runs `incus admin init --minimal` when no storage
-pool exists.
+`xdg-terminal-exec`, `desktop-file-utils`, `acl`), creates root's `/etc/subuid`
+and `/etc/subgid` idmap range (`root:1000000:1000000000`) when missing
+(restarting Incus if running), enables `incus.socket`, adds the user to
+`incus-admin`, runs `incus admin init --minimal` when no storage pool exists,
+and adds UFW rules for `incusbr0` only when UFW is active.
 
 ## Quick checks
 

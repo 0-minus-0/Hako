@@ -47,13 +47,13 @@ def _install_hermes(container):
             pass
     if commit:
         inner = (
-            "export config.HOME=/root PATH=/root/.local/bin:/usr/local/bin:$PATH; "
+            "export HOME=/root PATH=/root/.local/bin:/usr/local/bin:$PATH; "
             "npm_config_yes=true bash /usr/share/hermes-desktop/install.sh "
             "--skip-setup --branch %s --commit %s --force-commit --hermes-home /root/.hermes"
         ) % (shlex.quote(branch), shlex.quote(commit))
     else:
         inner = (
-            "export config.HOME=/root PATH=/root/.local/bin:/usr/local/bin:$PATH; "
+            "export HOME=/root PATH=/root/.local/bin:/usr/local/bin:$PATH; "
             "npm_config_yes=true bash /usr/share/hermes-desktop/install.sh "
             "--skip-setup --hermes-home /root/.hermes"
         )
@@ -68,7 +68,7 @@ def _install_openclaw(container):
     if rc != 0:
         raise SandboxError("installing openclaw failed (exit %s)" % rc)
     inner = (
-        "export config.HOME=/root; "
+        "export HOME=/root; "
         "bash /usr/share/openclaw/install-cli.sh --install-method npm "
         "--prefix /root/.openclaw --version /usr/share/openclaw/openclaw.tgz --no-onboard"
     )
@@ -170,14 +170,14 @@ def _do_install(agent_id, params=None):
             pkgs = " ".join(shlex.quote(pkg) for pkg in config.EMPTY_BOX_PACKAGES)
             _log("Installing workbench tools: %s" % " ".join(config.EMPTY_BOX_PACKAGES))
             rc = _stream([config.INCUS, "exec", container, "--", "bash", "-lc",
-                          "config.HOME=/root pacman -S --noconfirm --needed %s" % pkgs],
+                          "HOME=/root pacman -S --noconfirm --needed %s" % pkgs],
                          timeout=1800, phase="install")
             if rc != 0:
                 raise SandboxError("installing base tools failed (exit %s)" % rc)
             _container_root(container, "mkdir -p /root/.hako && touch %s" % config.SETUP_MARKER, timeout=30)
         else:
             rc = _stream([config.INCUS, "exec", container, "--", "bash", "-lc",
-                          "config.HOME=/root pacman -S --noconfirm --needed %s" % shlex.quote(package)],
+                          "HOME=/root pacman -S --noconfirm --needed %s" % shlex.quote(package)],
                          timeout=1800, phase="install")
             if rc != 0:
                 raise SandboxError("installing %s failed (exit %s)" % (package, rc))

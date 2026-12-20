@@ -30,7 +30,7 @@ Hako puts each agent in a **separate Incus system container** — a real little 
 
 - **Omarchy 4.6+ on Arch Linux** (Hyprland + Quickshell).
 - **Incus** — the container engine. If it is missing, Hako's setup script installs it and initializes it with `incus admin init --minimal`. It also installs any missing host tools (`imagemagick`, `librsvg`, `xdg-terminal-exec`, `desktop-file-utils`, `acl`) from signed Arch/Omarchy `pacman` repositories.
-- **Host setup needs `sudo`** only for missing host packages, enabling `incus.socket`, adding you to `incus-admin`, and initializing Incus. Hako adds no passwordless sudo rules and no sudoers entries. After a fresh group add, log out of Omarchy and back in once.
+- **Host setup needs `sudo`** only for missing host packages, adding root's Incus subordinate-ID range (`root:1000000:1000000000` to `/etc/subuid` and `/etc/subgid`), enabling `incus.socket`, adding you to `incus-admin`, initializing Incus, and (when UFW is active) allowing traffic on the `incusbr0` bridge only so boxes get DHCP/DNS/internet. Hako adds no passwordless sudo rules and no sudoers entries. After a fresh group add, log out of Omarchy and back in once.
 - **Network and resources** for `pacman`, the Incus image download (`images:archlinux/cloud`) and the agents/apps inside boxes. Each box starts around 1–2 GiB on disk; default RAM cap is 4 GiB per box (adjustable per box or for all boxes in **Settings**).
 
 ## Install
@@ -50,7 +50,7 @@ o.bind("SUPER + SHIFT + K", "Hako", "omarchy-shell shell toggle io.github.0-minu
 ## First run
 
 1. Open Hako. If Incus is already working on your PC, you land straight in the box grid.
-2. If not, the setup card shows exactly what is missing and offers **Set up Hako**. It opens a floating terminal that installs missing host packages and Incus from signed repos, enables the Incus socket, initializes Incus if needed and adds you to `incus-admin` (log out and back in once if the group was just added). The `hako-agent` profile imports itself when Incus is reachable and host tools are present.
+2. If not, the setup card shows exactly what is missing and offers **Set up Hako**. It opens a floating terminal that installs missing host packages and Incus from signed repos, configures Incus's subordinate-ID range and bridge firewall rules, enables the Incus socket, initializes Incus if needed and adds you to `incus-admin` (log out and back in once if the group was just added). The `hako-agent` profile imports itself when Incus is reachable and host tools are present.
 3. Pick a box or press **New box** (`n`): choose **Agent box** (Hermes / OpenClaw), **Empty box** (choose a name), or **Single app** (search packages). Hako builds each box from Arch + Omarchy (around 35–90 s; Hermes adds a few minutes for its runtime). The progress overlay has a moving bar, live stage detail and log, and stays visible when finished.
 
 **Full setup, requirements and concepts:** [docs/getting-started.md](docs/getting-started.md) · [docs/how-it-works.md](docs/how-it-works.md) · [docs/agents.md](docs/agents.md) · [docs/security.md](docs/security.md) · [docs/troubleshooting.md](docs/troubleshooting.md) · [docs/development.md](docs/development.md)
@@ -150,7 +150,7 @@ Inside the job overlay: `d` toggles the log, `c` copies it, `q` backgrounds a ru
 - The box has **network access** (agents need model APIs and chat channels) and **GUI passthrough** (Wayland/X11/Pulse proxies) so apps and dashboards work.
 - Containers share the host kernel; this is strong blast-radius reduction, **not a virtual machine**. Treat it as "my agent gets its own computer next door", not as a hostile-code prison.
 - Snapshots capture the box filesystem/config, **not** the shared workspace folder. Checkpoint before risky work; copy out anything valuable.
-- Hako's host setup script asks for administrator rights only to install missing host packages (Incus, `imagemagick`, `librsvg`, `xdg-terminal-exec`, `desktop-file-utils`, `acl`) from signed Arch/Omarchy repos, enable/start `incus.socket`, add you to `incus-admin` and initialize Incus if it has no storage pool yet. No passwordless rules are added by Hako; agent package installs happen inside the box as root and need no host privileges.
+- Hako's host setup script asks for administrator rights only to install missing host packages (Incus, `imagemagick`, `librsvg`, `xdg-terminal-exec`, `desktop-file-utils`, `acl`) from signed Arch/Omarchy repos, add root's Incus subordinate-ID range to `/etc/subuid`/`/etc/subgid` if missing, enable/start `incus.socket`, add you to `incus-admin`, initialize Incus if it has no storage pool yet, and add UFW rules for the `incusbr0` bridge only when UFW is active. No passwordless rules are added by Hako; agent package installs happen inside the box as root and need no host privileges.
 - Hako never deletes a file it did not create: host launchers carry `X-Hako-Managed=true` / a `Managed by hako` header and are checked before overwrite/removal.
 
 Read the full threat model and hardening details in [docs/security.md](docs/security.md).

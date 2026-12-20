@@ -60,7 +60,7 @@ def _ensure_clipboard_tools_async(container):
                 return
             _incus([
                 "exec", container, "--", "bash", "-lc",
-                "config.HOME=/root pacman -S --noconfirm --needed wl-clipboard >/dev/null 2>&1",
+                "HOME=/root pacman -S --noconfirm --needed wl-clipboard >/dev/null 2>&1",
             ], timeout=240)
         except Exception:  # noqa: BLE001 — clipboard helper install is best-effort
             pass

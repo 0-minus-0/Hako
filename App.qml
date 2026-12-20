@@ -31,6 +31,7 @@ Item {
   property var resourceBoxes: []
   property var resourceProfiles: []
   property string resourceProfilesError: ""
+  readonly property var hostToolsMissing: (system && system.tools_missing ? system.tools_missing : []).filter(function(t) { return t !== "incus" })
   property int selectedIndex: 0
   property string focusSection: "grid"      // grid | detail
   property int detailIndex: 0

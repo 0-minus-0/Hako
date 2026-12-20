@@ -17,9 +17,13 @@ the `hako-agent` profile to be ready and no required host tools to be missing.
 1. Click **Set up Hako** (or press `Enter`/`s`). The terminal script will:
    - install missing host packages: `incus`, `imagemagick`, `librsvg`,
      `xdg-terminal-exec`, `desktop-file-utils` and `acl`,
+   - add `root:1000000:1000000000` to `/etc/subuid` and `/etc/subgid` if missing
+     (requires restarting `incus.service` if it was already running),
    - enable `incus.socket`,
    - add you to `incus-admin`,
-   - initialize Incus (`incus admin init --minimal`) if no storage pool exists.
+   - initialize Incus (`incus admin init --minimal`) if no storage pool exists,
+   - add UFW rules for `incusbr0` only (`allow in on incusbr0`, `route allow
+     in/out on incusbr0`) when UFW is active.
 2. If the script says you were added to `incus-admin`, **log out of Omarchy and
    log back in**, then reopen Hako. Group changes only apply to new sessions.
 3. Verify from a fresh terminal:
@@ -48,6 +52,12 @@ sudo pacman -S --needed imagemagick librsvg xdg-terminal-exec desktop-file-utils
 
 `setfacl` is optional; without it workspaces fall back to `0777`. Search
 (`packages.search`) needs `pacman` (always present on Arch/Omarchy).
+
+If a box creation fails with `System doesn't have a functional idmap setup`,
+verify `/etc/subuid` and `/etc/subgid` contain `root:1000000:1000000000` and
+restart Incus (`sudo systemctl restart incus.service`). If boxes start but have
+no IPv4/DNS, check UFW allows `incusbr0` (`sudo ufw allow in on incusbr0`,
+`sudo ufw route allow in on incusbr0`, `sudo ufw route allow out on incusbr0`).
 
 ## A box install failed
 

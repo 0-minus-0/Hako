@@ -65,10 +65,13 @@ and restarts the shell.
    - installs missing host packages with signed `pacman` packages: `incus`,
      `imagemagick`, `librsvg`, `xdg-terminal-exec`, `desktop-file-utils` and
      `acl`,
+   - adds root's standard subordinate ID range to `/etc/subuid` and
+     `/etc/subgid` if missing (needed for Incus unprivileged container idmaps),
    - enables `incus.socket`,
    - adds you to the `incus-admin` group,
    - initializes Incus with `incus admin init --minimal` if it has no storage
-     pool yet.
+     pool yet,
+   - when UFW is active, allows DHCP/DNS/forwarding on `incusbr0` only.
    
    If you were just added to `incus-admin`, **log out of Omarchy and back in
    once** so the group applies, then reopen Hako. Hako creates or updates the
