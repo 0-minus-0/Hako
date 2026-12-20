@@ -1,8 +1,8 @@
 # Agents and boxes
 
 Hako ships two built-in agents (**Hermes**, **OpenClaw**) and one **New box**
-chooser that creates an **Agent box**, a named **Empty box** workbench, or an
-**Any app** box from the Arch / Omarchy repositories.
+chooser that creates an **Agent box**, a named **Empty box** workbench, or a
+**Single app** box (GUI or terminal) from the Arch / Omarchy repositories.
 
 ## Built-in cards
 
@@ -86,9 +86,9 @@ dialog. It has three tabs and one primary action:
 |---|---|---|
 | **Agent box** | `1` | Lists Hermes and OpenClaw with icons, taglines and boxed status. Pick an unboxed row (or `↑`/`↓` + `Enter`) to box it; already-boxed agents are disabled and marked *Already boxed*. |
 | **Empty box** | `2` | Name field with live container/workspace preview, validation and inline errors. `Enter` builds the named workbench. |
-| **Any app** | `3` | Package search + optional launch command override. `Enter` boxes the highlighted suggestion (or exact typed name). |
+| **Single app** | `3` | Package search + optional launch command override to box one GUI or terminal package. `Enter` boxes the highlighted suggestion (or exact typed name). |
 
-Press `a` as a shortcut that opens the same dialog directly on **Any app**.
+Press `a` as a shortcut that opens the same dialog directly on **Single app**.
 The dialog replaces the old separate Add and Empty dialogs, so there is only
 one creation entry point. On success it closes, the progress overlay appears,
 and the new box is selected when the job finishes.
@@ -97,16 +97,16 @@ and the new box is selected when the job finishes.
 
 | Input | Result |
 |---|---|
-| `1` / `2` / `3` | Switch between Agent box, Empty box and Any app (always) |
+| `1` / `2` / `3` | Switch between Agent box, Empty box and Single app (always) |
 | `←` / `→` | Cycle tabs from every mode. In a text field they move the caret while there is room, then switch tabs at the start/end; an empty field switches immediately |
-| `Tab` | In Empty box: move to the next tab. In Any app: fill highlighted suggestion / move to launch-command field; from launch command, back to package field |
-| `↑` / `↓` | Agent box: move between unboxed agents. Any app: move through suggestions |
-| `Enter` | Primary action: box selected agent / create named Empty box / box app (in text fields it submits; in Any app with a selected suggestion it installs the suggestion when appropriate) |
+| `Tab` | In Empty box: move to the next tab. In Single app: fill highlighted suggestion / move to launch-command field; from launch command, back to package field |
+| `↑` / `↓` | Agent box: move between unboxed agents. Single app: move through suggestions |
+| `Enter` | Primary action: box selected agent / create named Empty box / box app (in text fields it submits; in Single app with a selected suggestion it installs the suggestion when appropriate) |
 | `Esc` | Close the dialog |
 | Click / double-click | Tabs switch; agent row or its Box button boxes the agent; suggestion single-click fills, double-click fills and installs |
 
 If both Hermes and OpenClaw already have boxes, the Agent box tab says so and
-its primary action is disabled; use Empty box or Any app.
+its primary action is disabled; use Empty box or Single app.
 
 ### Searching packages
 
@@ -127,13 +127,18 @@ its primary action is disabled; use Empty box or Any app.
 ### What gets built
 
 - **Container**: `hako-custom-<slug>` (for example `hako-custom-btop`).
-- **Install**: `pacman -S --noconfirm --needed <package>` inside the new box.
-- **Launch command**: optional override; otherwise the package's `.desktop`
-  `Exec=` if it resolves to an executable inside the box, else a binary matched
-  from `pacman -Qlq <package>`. If no command is found the install fails with a
-  clear error instead of guessing.
-- **Type**: desktop entry without `Terminal=true` or a validated `.desktop`
-  `Exec` → GUI (`--open`); otherwise TUI (`--attach`, opened in a terminal).
+- **Install**: `pacman -S --noconfirm --needed <package>` inside the new box —
+  only that single package on top of the shared base.
+- **Launch command**: optional override; otherwise Hako ranks the package's
+  `.desktop` entries (preferring the real app over config/helper/NoDisplay
+  entries), takes the first valid `Exec=` (field codes stripped), and falls
+  back to a binary matched from `pacman -Qlq <package>` validated inside the box.
+  If no command is found the install fails with a clear error instead of guessing.
+- **Type**: desktop entry without `Terminal=true` → GUI (`--open`, launched as a
+  background process with `StartupWMClass` recorded and output appended to
+  `/root/.hako/gui.log`); otherwise TUI (`--attach`, opened in a terminal). The
+  `.desktop` `Path=` working directory is used when it is a safe absolute path,
+  otherwise `/workspace`.
 - **Icon**: extracted from the box into `~/.local/state/hako/icons/<box>.png`,
   else fetched automatically from the package desktop `URL=` / `pacman -Si`
   homepage (same website icon discovery as **Change icon…**), else a monogram
@@ -186,6 +191,44 @@ Hako validates and converts the icon into a private PNG under
 (for agent/app boxes) rebuilds the launcher icon with the Hako badge. Empty
 boxes only update their card icon because they have no launcher. Removing a box
 also cleans up its override.
+
+### Editing box name and info
+
+Press `m` (**Edit box info…**) on any boxed card or choose it in the detail
+drawer. The dialog edits:
+
+- **Name** — required display name shown on the card, detail title and launcher
+  (`<Name> (Hako)`); wrapper header and desktop database are refreshed.
+- **Tagline** — short subtitle on the card and launcher comment.
+- **Description / notes** — free-form notes shown at the top of the detail
+  drawer (up to 800 characters, multi-line).
+- **Launch command** — app boxes only; validated inside the box before saving.
+
+Custom and Empty boxes update their `~/.local/state/hako/custom/<id>.json`.
+Built-in Hermes/OpenClaw overrides are written to
+`~/.local/state/hako/meta/<id>.json` and removed again when the fields match the
+built-in defaults. The internal `id`, container name, workspace folder and
+snapshots are never renamed.
+
+### Profile settings & resource limits
+
+Press `,` or click **Settings** in the header. The **Profile & resources**
+dialog edits the shared `hako-agent` Incus profile:
+
+- **RAM limit (MiB)** — default 4096 (4 GiB), bounded by host RAM.
+- **CPU cores** — `0` = unlimited, or 1..host CPU cores (`limits.cpu`).
+- **Max processes** — `0` = unlimited, or 64..65536 (`limits.processes`).
+- **Allow swap** — `limits.memory.swap`.
+- **Start on boot** — `boot.autostart` (default off; legacy per-box overrides
+  are cleared so existing boxes inherit the profile value).
+- **Reset defaults** restores 4 GiB RAM, unlimited CPU/processes, swap on and
+  autostart off.
+
+Settings are validated and saved privately to
+`~/.local/state/hako/settings.json`; the backend re-renders the profile and
+edits `hako-agent`, so limits apply live to existing boxes where Incus supports
+it (memory, CPU affinity and process limits are applied live) and otherwise on
+the next start. Security-critical profile fields stay fixed and are not exposed.
 
 ### Checkpoints
 

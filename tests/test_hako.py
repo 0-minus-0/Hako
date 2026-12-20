@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Portable checks for Hako's stdlib backend (no Incus or desktop needed)."""
 
+import json
 import os
 import sys
 import tempfile
@@ -94,18 +95,243 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(hako._clean_exec_line("env A=1 /usr/bin/app %F"), "env A=1 /usr/bin/app")
         self.assertEqual(hako._clean_exec_line("/usr/bin/app --x 100%% %U"), "/usr/bin/app --x 100%")
 
+    def test_desktop_entry_scoring_prefers_real_app(self):
+        real = {"Name": "Demo", "Exec": "env FOO=1 /usr/bin/demo %U", "Terminal": "false", "Type": "Application"}
+        helper = {"Name": "Demo Helper", "Exec": "/usr/bin/demo-helper", "NoDisplay": "true"}
+        self.assertEqual(hako._exec_program_name(real["Exec"]), "demo")
+        self.assertLess(
+            hako._desktop_entry_score("demo", "/usr/share/applications/demo.desktop", real),
+            hako._desktop_entry_score("demo", "/usr/share/applications/demo-helper.desktop", helper),
+        )
+        self.assertEqual(hako._package_stems("demo-bin")[:2], ["demo-bin", "demo"])
+
+
+class BoxInfoTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._saved = (hako.META_DIR, hako.CUSTOM_DIR)
+        hako.META_DIR = os.path.join(self.tmp.name, "meta")
+        hako.CUSTOM_DIR = os.path.join(self.tmp.name, "custom")
+        os.makedirs(hako.META_DIR)
+        os.makedirs(hako.CUSTOM_DIR)
+
+    def tearDown(self):
+        hako.META_DIR, hako.CUSTOM_DIR = self._saved
+        self.tmp.cleanup()
+
+    def test_info_field_validation(self):
+        self.assertEqual(hako._clean_info_single("  Hi\nthere ", "Name", 60), "Hi there")
+        self.assertEqual(hako._clean_info_multiline("Line 1\r\nLine 2\x07", "Notes", 800), "Line 1\nLine 2")
+        with self.assertRaises(hako.SandboxError):
+            hako._clean_info_single("", "Name", 60, required=True)
+        with self.assertRaises(hako.SandboxError):
+            hako._clean_info_single("x" * 61, "Name", 60)
+        with self.assertRaises(hako.SandboxError):
+            hako._clean_info_multiline("x" * 801, "Notes", 800)
+
+    def test_builtin_override_roundtrip_and_reset(self):
+        base = dict(hako.CATALOG["hermes"])
+        with mock.patch.object(hako, "_wire_agent") as wire:
+            updated = hako._update_box_info("hermes", {
+                "name": "My Hermes", "tagline": "My tagline", "description": "Line 1\nLine 2",
+            })
+        wire.assert_called_once()
+        self.assertEqual(updated["name"], "My Hermes")
+        self.assertEqual(hako._get_def("hermes")["tagline"], "My tagline")
+        self.assertEqual(hako._get_def("hermes")["description"], "Line 1\nLine 2")
+        self.assertTrue(os.path.exists(os.path.join(hako.META_DIR, "hermes.json")))
+        with mock.patch.object(hako, "_wire_agent"):
+            hako._update_box_info("hermes", {
+                "name": base["name"], "tagline": base["tagline"], "description": base["description"],
+            })
+        self.assertFalse(os.path.exists(os.path.join(hako.META_DIR, "hermes.json")))
+        self.assertEqual(hako._get_def("hermes")["name"], "Hermes")
+
+    def test_custom_app_info_and_launch_command_update(self):
+        path = os.path.join(hako.CUSTOM_DIR, "custom-demo.json")
+        defn = {
+            "id": "custom-demo", "name": "demo", "tagline": "Boxed package · demo",
+            "description": "Demo", "type": "gui", "package": "demo", "command": "demo",
+            "builtin": False, "container": "hako-custom-demo",
+        }
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(defn, fh)
+        with mock.patch.object(hako, "_command_valid", return_value=True) as valid, \
+             mock.patch.object(hako, "_wire_agent") as wire:
+            updated = hako._update_box_info("custom-demo", {
+                "name": "Demo App", "tagline": "New tag", "description": "New notes",
+                "command": "demo --safe-flag",
+            })
+        valid.assert_called_once_with("hako-custom-demo", "demo --safe-flag")
+        wire.assert_called_once()
+        self.assertEqual(updated["name"], "Demo App")
+        self.assertEqual(updated["command"], "demo --safe-flag")
+        saved = hako._read_json(path, {})
+        self.assertEqual(saved["name"], "Demo App")
+        self.assertEqual(saved["command"], "demo --safe-flag")
+        with mock.patch.object(hako, "_command_valid", return_value=False):
+            with self.assertRaises(hako.SandboxError):
+                hako._update_box_info("custom-demo", {"name": "Broken", "command": "missing"})
+        self.assertEqual(hako._read_json(path, {})["name"], "Demo App")
+
+    def test_builtin_rejects_launch_command_edit(self):
+        with self.assertRaises(hako.SandboxError):
+            hako._update_box_info("hermes", {"name": "Hermes", "command": "evil"})
+
+
+class GuiAppTests(unittest.TestCase):
+    def test_resolve_package_command_prefers_real_desktop_entry(self):
+        desktops = {
+            "/usr/share/applications/demo-helper.desktop": (
+                "[Desktop Entry]\nName=Demo Helper\nExec=/usr/bin/demo-helper\nNoDisplay=true\n"
+            ),
+            "/usr/share/applications/demo.desktop": (
+                "[Desktop Entry]\nName=Demo\nExec=/usr/bin/demo %U\nTerminal=false\n"
+                "StartupWMClass=Demo\nPath=/opt/demo\n"
+            ),
+        }
+
+        def fake_incus(args, timeout=120, input_text=None, binary=False):
+            if args[0] == "exec" and "pacman -Qlq" in args[-1]:
+                files = list(desktops) + ["/usr/bin/demo", "/usr/bin/demo-helper"]
+                return 0, "\n".join(files) + "\n", ""
+            if args[0] == "exec" and args[-2] == "cat":
+                return 0, desktops.get(args[-1], ""), ""
+            raise AssertionError("unexpected incus call: %r" % (args,))
+
+        with mock.patch.object(hako, "_incus", side_effect=fake_incus), \
+             mock.patch.object(hako, "_command_valid", return_value=True):
+            command, app_type, meta = hako._resolve_package_command("hako-custom-demo", "demo")
+        self.assertEqual(command, "/usr/bin/demo")
+        self.assertEqual(app_type, "gui")
+        self.assertEqual(meta.get("_desktop_stem"), "demo")
+        self.assertEqual(meta.get("StartupWMClass"), "Demo")
+        self.assertEqual(meta.get("Path"), "/opt/demo")
+
+    def test_open_gui_uses_safe_workdir_and_logs(self):
+        with mock.patch.object(hako, "_container_root", return_value=(0, "", "")) as root:
+            hako._open_gui("hako-demo", "demo --flag", "/opt/demo")
+        inner = root.call_args.args[1]
+        self.assertIn("cd /opt/demo", inner)
+        self.assertIn("/root/.hako/gui.log", inner)
+        self.assertIn("setsid nohup demo --flag", inner)
+        self.assertEqual(hako._safe_workdir("../../etc", "/workspace"), "/workspace")
+        self.assertEqual(hako._safe_workdir("/opt/demo", "/workspace"), "/opt/demo")
+        self.assertEqual(hako._safe_workdir("relative", "/workspace"), "/workspace")
+
 
 class ProfileTests(unittest.TestCase):
     def test_render_profile_replaces_every_placeholder(self):
-        rendered = hako._render_profile()
-        for token in ("__UID__", "__GID__", "__RUNTIME_DIR__", "__WAYLAND_DISPLAY__", "__X11_SOCKET__"):
+        with mock.patch.object(hako, "_load_settings", return_value=dict(hako.DEFAULT_SETTINGS)):
+            rendered = hako._render_profile()
+        for token in ("__UID__", "__GID__", "__RUNTIME_DIR__", "__WAYLAND_DISPLAY__", "__X11_SOCKET__",
+                      "__LIMITS_MEMORY__", "__LIMITS_SWAP__", "__LIMITS_EXTRA__", "__BOOT_AUTOSTART__"):
             self.assertNotIn(token, rendered)
         self.assertIn("stable-mirror.omarchy.org", rendered)
         self.assertIn("omarchy-keyring", rendered)
         self.assertIn("yay", rendered)
+        self.assertIn("limits.memory: 4GiB", rendered)
+        self.assertIn('limits.memory.swap: "true"', rendered)
+        self.assertIn('boot.autostart: "false"', rendered)
         # The profile must not introduce privileged user rules of its own.
         self.assertNotIn("passwordless", rendered.lower())
         self.assertNotIn("NOPASS" + "WD", rendered.upper())
+
+    def test_render_profile_includes_resource_limits(self):
+        settings = {
+            "memory_mib": 3072, "cpu_cores": 2, "max_processes": 2048,
+            "swap": False, "autostart": True,
+        }
+        with mock.patch.object(hako, "_load_settings", return_value=settings):
+            rendered = hako._render_profile()
+        self.assertIn("limits.memory: 3GiB", rendered)
+        self.assertIn('limits.memory.swap: "false"', rendered)
+        self.assertIn('limits.cpu: "2"', rendered)
+        self.assertIn('limits.processes: "2048"', rendered)
+        self.assertIn('boot.autostart: "true"', rendered)
+        self.assertNotIn("limits.cpu:", rendered.replace('limits.cpu: "2"', ""))
+        self.assertNotIn("limits.processes:", rendered.replace('limits.processes: "2048"', ""))
+
+    def test_render_profile_omits_optional_limits(self):
+        settings = {
+            "memory_mib": 6144, "cpu_cores": 0, "max_processes": 0,
+            "swap": True, "autostart": False,
+        }
+        with mock.patch.object(hako, "_load_settings", return_value=settings):
+            rendered = hako._render_profile()
+        self.assertIn("limits.memory: 6GiB", rendered)
+        self.assertNotIn("limits.cpu:", rendered)
+        self.assertNotIn("limits.processes:", rendered)
+
+
+class SettingsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._saved = (hako.SETTINGS_FILE, hako._host_resources)
+        hako.SETTINGS_FILE = os.path.join(self.tmp.name, "settings.json")
+        self.host = {"cpus": 16, "memory_bytes": 32 * 1024 ** 3, "memory_mib": 32768}
+        hako._host_resources = lambda: dict(self.host)
+
+    def tearDown(self):
+        hako.SETTINGS_FILE, hako._host_resources = self._saved
+        self.tmp.cleanup()
+
+    def test_settings_defaults_and_roundtrip(self):
+        self.assertEqual(hako._load_settings(), hako.DEFAULT_SETTINGS)
+        values = hako._validate_settings({
+            "memory_mib": "8192", "cpu_cores": "4", "max_processes": "2048",
+            "swap": False, "autostart": True,
+        })
+        self.assertEqual(values, {
+            "memory_mib": 8192, "cpu_cores": 4, "max_processes": 2048,
+            "swap": False, "autostart": True,
+        })
+        hako._write_private(hako.SETTINGS_FILE, json.dumps(values))
+        self.assertEqual(hako._load_settings(), values)
+
+    def test_settings_validation_rejects_bad_values(self):
+        base = dict(hako.DEFAULT_SETTINGS)
+        for bad in (
+            {"memory_mib": 511},
+            {"memory_mib": 32769},
+            {"memory_mib": "4GiB"},
+            {"memory_mib": True},
+            {"cpu_cores": -1},
+            {"cpu_cores": 17},
+            {"cpu_cores": "two"},
+            {"max_processes": 1},
+            {"max_processes": 65537},
+            {"swap": "maybe"},
+            {"autostart": 1},
+        ):
+            with self.assertRaises(hako.SandboxError):
+                hako._validate_settings(bad, base=base)
+        partial = hako._validate_settings({"cpu_cores": 2}, base=base)
+        self.assertEqual(partial["memory_mib"], 4096)
+        self.assertEqual(partial["cpu_cores"], 2)
+
+    def test_settings_update_applies_profile_and_clears_autostart_override(self):
+        hako._write_private(hako.SETTINGS_FILE, json.dumps(dict(hako.DEFAULT_SETTINGS)))
+        with mock.patch.object(hako, "_prepare_profile", return_value={"ok": True, "updated": True}) as prep, \
+             mock.patch.object(hako, "_clear_launch_autostart_overrides") as clear:
+            res = hako.rpc_settings_update({
+                "memory_mib": 2048, "cpu_cores": 1, "max_processes": 1024,
+                "swap": False, "autostart": True,
+            })
+        prep.assert_called_once_with(force=True)
+        clear.assert_called_once_with()
+        self.assertEqual(res["settings"]["memory_mib"], 2048)
+        self.assertEqual(res["settings"]["cpu_cores"], 1)
+        self.assertTrue(res["settings"]["autostart"])
+        self.assertEqual(hako._load_settings(), res["settings"])
+
+    def test_settings_update_rolls_back_when_profile_update_fails(self):
+        previous = dict(hako.DEFAULT_SETTINGS)
+        hako._write_private(hako.SETTINGS_FILE, json.dumps(previous))
+        with mock.patch.object(hako, "_prepare_profile", side_effect=[hako.SandboxError("incus failed"), {"ok": True}]):
+            with self.assertRaises(hako.SandboxError):
+                hako.rpc_settings_update({"memory_mib": 2048})
+        self.assertEqual(hako._load_settings(), previous)
 
     def test_empty_box_catalog_and_tools(self):
         # Empty boxes are user-created named definitions, not a fixed card.
@@ -295,6 +521,19 @@ class LauncherOwnershipTests(unittest.TestCase):
             content = fh.read()
         self.assertIn("--app-id=TUI.hako.hermes", content)
         self.assertNotIn("--app-id=Hako.", content)
+
+    def test_gui_desktop_includes_startup_wm_class(self):
+        defn = {
+            "id": "custom-demo", "name": "Demo", "tagline": "Single app", "type": "gui",
+            "container": "hako-custom-demo", "startup_wm_class": "Demo",
+        }
+        icon = os.path.join(hako.ICON_DIR, "custom-demo.png")
+        open(icon, "w").close()
+        path = hako._write_desktop("custom-demo", defn, icon)
+        with open(path, encoding="utf-8") as fh:
+            content = fh.read()
+        self.assertIn("GenericName=Single app", content)
+        self.assertIn("StartupWMClass=Demo", content)
 
 
 class IconOverrideTests(unittest.TestCase):

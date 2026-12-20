@@ -19,9 +19,10 @@ Omarchy install to your first running box.
   - `desktop-file-utils` (`update-desktop-database`) — refreshing app launchers
   - `acl` (`setfacl`) — shared workspace permissions; Hako falls back to `0777`
     if `setfacl` is missing
-- **Disk / memory**: each box starts around 1–2 GiB on disk and is capped at
-  4 GiB RAM. A box is built from `images:archlinux/cloud` in about 30–90
-  seconds on a normal connection (Hermes adds a few minutes for its runtime).
+- **Disk / memory**: each box starts around 1–2 GiB on disk and defaults to a
+  4 GiB RAM cap (adjustable in **Settings**, `,`). A box is built from
+  `images:archlinux/cloud` in about 30–90 seconds on a normal connection
+  (Hermes adds a few minutes for its runtime).
 
 ## Install the plugin
 
@@ -73,7 +74,7 @@ and restarts the shell.
    - **Agent box** — Hermes or OpenClaw (already-boxed agents show
      *Already boxed*),
    - **Empty box** — a named clean Arch workbench, no agent,
-   - **Any app** — search Arch / Omarchy packages.
+   - **Single app** — search Arch / Omarchy packages to box one GUI or terminal app.
 
 ## Your first box
 
@@ -92,12 +93,13 @@ and restarts the shell.
   package from the Omarchy repository, and adds a badged launcher to your app
   menu (`SUPER + SPACE`). After boxing, run the setup wizard (`s`) in a terminal
   inside the box.
-- **Any app**: open **New box** → **Any app** (`3`, or press `a` to jump
+- **Single app**: open **New box** → **Single app** (`3`, or press `a` to jump
   straight there), type at least two letters, and pick a suggestion (search
   covers package names and descriptions). Press `Enter` to install the
   highlighted/exact package, or double-click a suggestion. Hako creates
-  `hako-custom-<package>`, installs it, detects a launch command and icon, and
-  adds a launcher.
+  `hako-custom-<package>`, installs just that package, detects a launch command
+  and icon, and adds a badged launcher. GUI apps open through the box's
+  Wayland/X11 proxy; terminal apps open in a box terminal.
 
 The install progress overlay shows every stage, a live detail line and log,
 and a progress bar that keeps moving — a solid fill for measured steps plus a

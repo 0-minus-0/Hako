@@ -59,6 +59,7 @@ ICON_DIR = os.path.join(HOME, ".local/share/icons/hako")
 STATE_DIR = os.environ.get("HAKO_STATE_DIR", os.path.join(HOME, ".local/state/hako"))
 AGENTS_ROOT = os.environ.get("HAKO_AGENTS_ROOT", os.path.join(HOME, "Agents"))
 CUSTOM_DIR = os.path.join(STATE_DIR, "custom")
+META_DIR = os.path.join(STATE_DIR, "meta")
 RUNTIME_DIR = os.path.join(STATE_DIR, "runtime")
 ICONS_DIR = os.path.join(STATE_DIR, "icons")
 ICON_OVERRIDE_DIR = os.path.join(ICONS_DIR, "overrides")
@@ -67,7 +68,16 @@ LOG = os.path.join(STATE_DIR, "install.log")
 FULL_LOG = os.path.join(STATE_DIR, "install.full.log")
 PROFILE_HASH_FILE = os.path.join(STATE_DIR, "profile.sha256")
 ICON_VERSION_FILE = os.path.join(STATE_DIR, "icons.version")
+SETTINGS_FILE = os.path.join(STATE_DIR, "settings.json")
 ICON_VERSION = "4"
+
+DEFAULT_SETTINGS = {
+    "memory_mib": 4096,
+    "cpu_cores": 0,        # 0 = unlimited
+    "max_processes": 0,    # 0 = unlimited
+    "swap": True,
+    "autostart": False,
+}
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 PROFILE_TEMPLATE = os.path.join(PLUGIN_DIR, "profile", "hako-agent.yaml")
@@ -97,6 +107,10 @@ EMPTY_BOX_PACKAGES = [
 ICON_SOURCE_EXTS = ("png", "svg", "jpg", "jpeg", "webp")
 MAX_ICON_SOURCE_BYTES = 4 * 1024 * 1024
 MAX_ICON_OUTPUT_BYTES = 2 * 1024 * 1024
+INFO_MAX_NAME = 60
+INFO_MAX_TAGLINE = 140
+INFO_MAX_DESCRIPTION = 800
+INFO_MAX_COMMAND = 200
 
 # Built-in agent catalogue. Custom agents are stored in STATE_DIR/custom.
 CATALOG = {
@@ -175,7 +189,7 @@ def _container_root(container, command, timeout=300):
 
 
 def _ensure_state_dirs():
-    for d in (STATE_DIR, CUSTOM_DIR, RUNTIME_DIR, ICONS_DIR, ICON_OVERRIDE_DIR, BASELINE_DIR, AGENTS_ROOT):
+    for d in (STATE_DIR, CUSTOM_DIR, META_DIR, RUNTIME_DIR, ICONS_DIR, ICON_OVERRIDE_DIR, BASELINE_DIR, AGENTS_ROOT):
         try:
             os.makedirs(d, exist_ok=True)
         except OSError:
@@ -281,6 +295,105 @@ def _detect_wayland(runtime_dir):
     return "wayland-1"
 
 
+def _host_resources():
+    cpus = os.cpu_count() or 1
+    mem_bytes = 0
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("MemTotal:"):
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        mem_bytes = int(parts[1]) * 1024
+                    break
+    except (OSError, ValueError):
+        pass
+    if mem_bytes <= 0:
+        try:
+            mem_bytes = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+        except (AttributeError, OSError, ValueError):
+            mem_bytes = 8 * 1024 * 1024 * 1024
+    mib = max(512, int(mem_bytes // (1024 * 1024)))
+    return {"cpus": int(max(1, cpus)), "memory_bytes": int(mem_bytes), "memory_mib": mib}
+
+
+def _parse_int_setting(value, label):
+    if isinstance(value, bool):
+        raise SandboxError("%s must be a whole number" % label)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str) and re.match(r"^[0-9]+$", value.strip()):
+        return int(value.strip())
+    raise SandboxError("%s must be a whole number" % label)
+
+
+def _parse_bool_setting(value, label):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        low = value.strip().lower()
+        if low in ("true", "on", "yes", "1"):
+            return True
+        if low in ("false", "off", "no", "0"):
+            return False
+    raise SandboxError("%s must be on or off" % label)
+
+
+def _validate_settings(params, base=None):
+    if base is None:
+        base = _load_settings()
+    if not isinstance(base, dict):
+        base = dict(DEFAULT_SETTINGS)
+    if not isinstance(params, dict):
+        params = {}
+    out = {}
+    for key, default in DEFAULT_SETTINGS.items():
+        out[key] = base.get(key, default)
+    for key in ("memory_mib", "cpu_cores", "max_processes"):
+        if key in params:
+            out[key] = _parse_int_setting(params[key], key.replace("_", " "))
+    for key in ("swap", "autostart"):
+        if key in params:
+            out[key] = _parse_bool_setting(params[key], key)
+    host = _host_resources()
+    if out["memory_mib"] < 512 or out["memory_mib"] > host["memory_mib"]:
+        raise SandboxError("RAM limit must be between 512 and %d MiB" % host["memory_mib"])
+    if out["cpu_cores"] < 0 or out["cpu_cores"] > host["cpus"]:
+        raise SandboxError("CPU cores must be 0 (unlimited) or between 1 and %d" % host["cpus"])
+    if out["max_processes"] != 0 and not (64 <= out["max_processes"] <= 65536):
+        raise SandboxError("Max processes must be 0 (unlimited) or between 64 and 65536")
+    return {
+        "memory_mib": int(out["memory_mib"]),
+        "cpu_cores": int(out["cpu_cores"]),
+        "max_processes": int(out["max_processes"]),
+        "swap": bool(out["swap"]),
+        "autostart": bool(out["autostart"]),
+    }
+
+
+def _load_settings():
+    out = dict(DEFAULT_SETTINGS)
+    raw = _read_json(SETTINGS_FILE, {})
+    if not isinstance(raw, dict):
+        return out
+    for key in DEFAULT_SETTINGS:
+        if key not in raw:
+            continue
+        try:
+            out = _validate_settings({key: raw[key]}, base=out)
+        except SandboxError:
+            continue
+    return out
+
+
+def _format_memory_limit(mib):
+    if mib % 1024 == 0:
+        return "%dGiB" % (mib // 1024)
+    return "%dMiB" % mib
+
+
 def _render_profile():
     uid, gid = os.getuid(), os.getgid()
     runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % uid
@@ -291,12 +404,22 @@ def _render_profile():
     x11_socket = "/tmp/.X11-unix/X%s" % (match.group(1) if match else "0")
     with open(PROFILE_TEMPLATE, "r", encoding="utf-8") as fh:
         text = fh.read()
+    settings = _load_settings()
+    extra = []
+    if settings.get("cpu_cores", 0) > 0:
+        extra.append('  limits.cpu: "%d"' % settings["cpu_cores"])
+    if settings.get("max_processes", 0) > 0:
+        extra.append('  limits.processes: "%d"' % settings["max_processes"])
     replacements = {
         "__UID__": str(uid),
         "__GID__": str(gid),
         "__RUNTIME_DIR__": runtime_dir,
         "__WAYLAND_DISPLAY__": wayland,
         "__X11_SOCKET__": x11_socket,
+        "__LIMITS_MEMORY__": _format_memory_limit(settings["memory_mib"]),
+        "__LIMITS_SWAP__": "true" if settings["swap"] else "false",
+        "__LIMITS_EXTRA__": "\n".join(extra),
+        "__BOOT_AUTOSTART__": "true" if settings["autostart"] else "false",
     }
     for key, value in replacements.items():
         text = text.replace(key, value)
@@ -306,6 +429,19 @@ def _render_profile():
 def _profile_exists():
     rc, _, _ = _incus(["profile", "show", PROFILE], timeout=30)
     return rc == 0
+
+
+def _clear_launch_autostart_overrides():
+    """Let existing boxes inherit boot.autostart from the shared profile."""
+    try:
+        containers = _containers_map()
+    except Exception:  # noqa: BLE001 — best-effort migration
+        return
+    for name in containers:
+        try:
+            _incus(["config", "unset", name, "boot.autostart"], timeout=30)
+        except SandboxError:
+            pass
 
 
 def _prepare_profile(force=False):
@@ -424,7 +560,7 @@ def _ensure_container(name, log=None):
             log("Creating box %s (first boot installs the base system)…" % name)
         _set_job(detail="Downloading the Arch image and creating container %s…" % name)
         rc, out, err = _incus(
-            ["launch", IMAGE, name, "-p", "default", "-p", PROFILE, "-c", "boot.autostart=false"],
+            ["launch", IMAGE, name, "-p", "default", "-p", PROFILE],
             timeout=900,
         )
         if rc != 0:
@@ -1250,7 +1386,7 @@ def _write_desktop(agent_id, defn, icon_path):
         generic = "Boxed AI agent"
     else:
         exec_value = wrapper
-        generic = "Boxed AI agent" if defn.get("builtin", False) else "Boxed app"
+        generic = "Boxed AI agent" if defn.get("builtin", False) else "Single app"
     lines = [
         "[Desktop Entry]",
         "Version=1.0",
@@ -1270,6 +1406,9 @@ def _write_desktop(agent_id, defn, icon_path):
         "X-Hako-Type=%s" % app_type,
         "X-Incus-Container=%s" % container,
     ]
+    wm_class = _clean_meta(defn.get("startup_wm_class", ""), 120)
+    if wm_class:
+        lines.insert(lines.index("StartupNotify=true") + 1, "StartupWMClass=%s" % wm_class)
     path = os.path.join(APPS_DIR, "hako-%s.desktop" % agent_id)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
@@ -1378,6 +1517,26 @@ def _load_custom_defs():
     return result
 
 
+def _meta_override_path(agent_id):
+    return os.path.join(META_DIR, "%s.json" % agent_id)
+
+
+def _read_meta_override(agent_id):
+    if not _valid_id(agent_id):
+        return {}
+    data = _read_json(_meta_override_path(agent_id), {})
+    return data if isinstance(data, dict) else {}
+
+
+def _apply_meta_override(defn):
+    meta = _read_meta_override(defn.get("id", ""))
+    for field in ("name", "tagline", "description", "vendor"):
+        value = meta.get(field)
+        if isinstance(value, str):
+            defn[field] = value
+    return defn
+
+
 def _builtin_def(agent_id):
     base = CATALOG.get(agent_id)
     if not base:
@@ -1386,7 +1545,7 @@ def _builtin_def(agent_id):
     d["id"] = agent_id
     d["builtin"] = True
     d["container"] = PREFIX + agent_id
-    return d
+    return _apply_meta_override(d)
 
 
 def _get_def(agent_id):
@@ -1437,6 +1596,78 @@ def _has_host_config(defn):
     check = defn.get("host_config_check") or rel
     path = os.path.join(HOME, check)
     return os.path.exists(path) or os.path.isdir(os.path.join(HOME, rel))
+
+
+def _clean_info_single(value, label, limit, required=False):
+    raw = str(value or "").strip()
+    clean = _clean_meta(raw, limit + 1)
+    if len(clean) > limit:
+        raise SandboxError("%s must be %d characters or fewer" % (label, limit))
+    if required and not clean:
+        raise SandboxError("%s cannot be empty" % label)
+    return clean
+
+
+def _clean_info_multiline(value, label, limit):
+    raw = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = []
+    for line in raw.split("\n"):
+        clean = "".join(ch for ch in line if ch == "\t" or (ord(ch) >= 32 and ord(ch) != 127))
+        lines.append(clean.replace("\t", " ").rstrip())
+    text = "\n".join(lines).strip("\n").strip()
+    if len(text) > limit:
+        raise SandboxError("%s must be %d characters or fewer" % (label, limit))
+    return text
+
+
+def _update_box_info(agent_id, params):
+    defn = _get_def(agent_id)
+    params = params if isinstance(params, dict) else {}
+    new_name = _clean_info_single(
+        params.get("name", defn.get("name", agent_id)), "Box name", INFO_MAX_NAME, required=True)
+    new_tagline = _clean_info_single(
+        params.get("tagline", defn.get("tagline", "")), "Tagline", INFO_MAX_TAGLINE)
+    new_description = _clean_info_multiline(
+        params.get("description", defn.get("description", "")), "Description", INFO_MAX_DESCRIPTION)
+    command = None
+    if "command" in params:
+        if defn.get("builtin", False) or defn.get("type") == "empty" or not defn.get("package"):
+            raise SandboxError("launch command is only editable for app boxes")
+        command = _clean_info_single(params.get("command", ""), "Launch command", INFO_MAX_COMMAND, required=True)
+        container = defn["container"]
+        if not _command_valid(container, command):
+            raise SandboxError("command not found in box: %s" % command)
+    values = {"name": new_name, "tagline": new_tagline, "description": new_description}
+    if defn.get("builtin", False):
+        base = CATALOG.get(agent_id, {})
+        overrides = {}
+        for field in ("name", "tagline", "description"):
+            if values[field] != str(base.get(field, "")):
+                overrides[field] = values[field]
+        path = _meta_override_path(agent_id)
+        if overrides:
+            os.makedirs(META_DIR, exist_ok=True)
+            _write_private(path, json.dumps(overrides, indent=2))
+        else:
+            try:
+                if os.path.exists(path):
+                    os.remove(path)
+            except OSError:
+                pass
+    else:
+        path = os.path.join(CUSTOM_DIR, "%s.json" % agent_id)
+        data = _read_json(path, None)
+        if not isinstance(data, dict):
+            raise SandboxError("box definition not found")
+        data.update(values)
+        if command is not None:
+            data["command"] = command
+        _write_private(path, json.dumps(data, indent=2))
+    updated = _get_def(agent_id)
+    if not updated.get("builtin", False) and updated.get("type") == "empty":
+        return updated
+    _wire_agent(updated)
+    return updated
 
 
 # ---------------------------------------------------------------- package search
@@ -1779,7 +2010,8 @@ def _install_openclaw(container):
 
 def _parse_desktop_meta(text):
     data = {"Name": "", "GenericName": "", "Comment": "", "Exec": "", "Icon": "",
-            "Categories": "", "Keywords": "", "Terminal": "", "URL": ""}
+            "Categories": "", "Keywords": "", "Terminal": "", "URL": "",
+            "Path": "", "StartupWMClass": "", "NoDisplay": "", "Hidden": "", "Type": ""}
     in_entry = False
     seen_section = False
     for line in text.splitlines():
@@ -1808,6 +2040,64 @@ def _clean_exec_line(exec_line):
     return value.strip().strip('"')
 
 
+def _package_stems(package):
+    package = str(package or "").lower()
+    stems = [package]
+    for suffix in ("-bin", "-git", "-nightly", "-app", "-desktop"):
+        if package.endswith(suffix) and len(package) > len(suffix):
+            stems.append(package[:-len(suffix)])
+    return stems
+
+
+def _exec_program_name(exec_line):
+    try:
+        tokens = shlex.split(exec_line or "")
+    except ValueError:
+        return ""
+    for token in tokens:
+        if token == "env" or ("=" in token and not token.startswith("/")):
+            continue
+        return os.path.basename(token).lower()
+    return ""
+
+
+def _desktop_entry_score(package, path, meta):
+    meta = meta if isinstance(meta, dict) else {}
+    stem = os.path.splitext(os.path.basename(str(path or "")))[0].lower()
+    exe = _exec_program_name(meta.get("Exec", ""))
+    score = 0
+    if str(meta.get("Type", "Application") or "Application").strip().lower() != "application":
+        score += 100
+    if str(meta.get("Hidden", "")).strip().lower() == "true":
+        score += 100
+    if str(meta.get("NoDisplay", "")).strip().lower() == "true":
+        score += 40
+    for bad in ("-config", "-settings", "kcmshell", "-helper", "open-with",
+                "-portal", "-daemon", "-service", "-mime"):
+        if bad in stem or bad in exe:
+            score += 15
+    best = 50
+    stems = _package_stems(package)
+    name = str(meta.get("Name", "")).strip().lower()
+    for idx, candidate in enumerate(stems):
+        if stem == candidate or exe == candidate:
+            best = min(best, idx)
+        elif stem.startswith(candidate) or exe.startswith(candidate):
+            best = min(best, 5 + idx)
+    if name and name in stems:
+        best = min(best, 2)
+    return score + best
+
+
+def _safe_workdir(value, default="/workspace"):
+    text = str(value or "").strip()
+    if not text or "\x00" in text or not text.startswith("/") or ".." in text.split("/"):
+        return default
+    if text != "/" and not re.match(r"^/[A-Za-z0-9._+@/-]+$", text):
+        return default
+    return text
+
+
 def _resolve_package_command(container, package):
     rc, out, _ = _incus(["exec", container, "--", "bash", "-lc",
                          "pacman -Qlq %s" % shlex.quote(package)], timeout=120)
@@ -1815,26 +2105,38 @@ def _resolve_package_command(container, package):
         return "", "tui", {}
     files = [ln.strip() for ln in (out or "").splitlines() if ln.strip()]
     desktops = [f for f in files if f.endswith(".desktop") and "/applications/" in f]
+    command = ""
     meta = {}
     if desktops:
-        desktops.sort(key=lambda p: sum(10 for bad in ("-config", "-settings", "kcmshell", "-helper", "open-with")
-                                        if bad in p.lower()))
-        rc2, text, _ = _incus(["exec", container, "--", "cat", desktops[0]], timeout=30)
-        if rc2 == 0:
-            meta = _parse_desktop_meta(text or "")
-            meta["_desktop_stem"] = os.path.splitext(os.path.basename(desktops[0]))[0]
-    command = _clean_exec_line(meta.get("Exec", "")) if meta.get("Exec") else ""
-    if command and not _command_valid(container, command):
-        command = ""
+        def quick_key(path):
+            low = path.lower()
+            return (sum(1 for bad in ("-config", "-settings", "kcmshell", "-helper",
+                                      "open-with", "-portal", "-daemon")
+                        if bad in low), low)
+
+        entries = []
+        for path in sorted(desktops, key=quick_key)[:12]:
+            rc2, text, _ = _incus(["exec", container, "--", "cat", path], timeout=30)
+            if rc2 != 0:
+                continue
+            parsed = _parse_desktop_meta(text or "")
+            parsed["_desktop_stem"] = os.path.splitext(os.path.basename(path))[0]
+            entries.append((_desktop_entry_score(package, path, parsed), path, parsed))
+        entries.sort(key=lambda item: (item[0], item[1]))
+        for _score, _path, parsed in entries:
+            candidate = _clean_exec_line(parsed.get("Exec", "")) if parsed.get("Exec") else ""
+            if candidate and _command_valid(container, candidate):
+                command = candidate
+                meta = parsed
+                break
+        if not meta and entries:
+            meta = entries[0][2]
     if not command:
         bins = []
         for f in files:
             if re.match(r"^/usr(/local)?/(s?bin)/[^/]+$", f) or re.match(r"^/opt/[^/]+/(s?bin)/[^/]+$", f):
                 bins.append(f)
-        stems = [package]
-        for suffix in ("-bin", "-git", "-nightly", "-app", "-desktop"):
-            if package.endswith(suffix):
-                stems.append(package[:-len(suffix)])
+        stems = _package_stems(package)
 
         def rank(path):
             name = os.path.basename(path)
@@ -1853,7 +2155,7 @@ def _resolve_package_command(container, package):
                 command = name
                 break
     app_type = "tui"
-    if desktops and str(meta.get("Terminal", "")).lower() != "true":
+    if meta and str(meta.get("Terminal", "")).lower() != "true":
         app_type = "gui"
     return command, app_type, meta
 
@@ -1988,6 +2290,14 @@ def _do_install(agent_id, params=None):
                 defn["name"] = _clean_meta(meta["Name"], 60)
             if meta.get("Comment"):
                 defn["tagline"] = _clean_meta(meta["Comment"], 120)
+            if meta.get("StartupWMClass"):
+                wm_class = _clean_meta(meta["StartupWMClass"], 120)
+                if wm_class:
+                    defn["startup_wm_class"] = wm_class
+            if meta.get("Path"):
+                workdir = _safe_workdir(meta["Path"], "")
+                if workdir:
+                    defn["workdir"] = workdir
             icon_path = _resolve_package_card_icon(container, package, meta, agent_id)
             if icon_path:
                 defn["icon"] = icon_path
@@ -2218,8 +2528,17 @@ def _open_web(agent_id, defn):
     return {"opened": "browser", "url": url}
 
 
-def _open_gui(container, command):
-    inner = "cd /workspace && setsid nohup %s >/dev/null 2>&1 </dev/null &" % command
+def _open_gui(container, command, workdir="/workspace"):
+    wd = _safe_workdir(workdir, "/workspace")
+    log = "/root/.hako/gui.log"
+    qlog = shlex.quote(log)
+    qwd = shlex.quote(wd)
+    inner = (
+        "mkdir -p /root/.hako && chmod 700 /root/.hako; "
+        "cd " + qwd + " 2>/dev/null || cd /workspace; "
+        "printf '\\n[%s] launch\\n' \"$(date -Is)\" >> " + qlog + "; "
+        "setsid nohup " + command + " >> " + qlog + " 2>&1 </dev/null &"
+    )
     rc, out, err = _container_root(container, inner, timeout=30)
     if rc != 0:
         raise SandboxError("launch failed: %s" % (err or out).strip())
@@ -2240,7 +2559,7 @@ def _attach_cli(agent_id):
             command = defn.get("command") or ""
             if not command:
                 raise SandboxError("no launch command recorded for %s" % agent_id)
-            _open_gui(container, command)
+            _open_gui(container, command, defn.get("workdir", ""))
         return
     command = defn.get("open_cmd") or ("cd /workspace && exec %s" % (defn.get("command") or "bash"))
     os.execvp(INCUS, [INCUS, "exec", container, "--", "bash", "-lc", command])
@@ -2271,7 +2590,7 @@ def _open_rpc(agent_id):
         if agent_id == "openclaw":
             return _open_web(agent_id, defn)
         raise SandboxError("no launch command recorded for %s" % agent_id)
-    _open_gui(container, command)
+    _open_gui(container, command, defn.get("workdir", ""))
     return {"opened": "gui"}
 
 
@@ -2363,6 +2682,7 @@ def _agent_row(defn, containers):
         "snapshots": [],
         "has_host_config": _has_host_config(defn),
         "package": defn.get("package", ""),
+        "command": defn.get("command", ""),
     }
     if not state["exists"]:
         return row
@@ -2399,6 +2719,39 @@ def rpc_ping(params):
     return {"ok": True}
 
 
+def _settings_payload():
+    host = _host_resources()
+    return {
+        "settings": _load_settings(),
+        "defaults": dict(DEFAULT_SETTINGS),
+        "host": host,
+    }
+
+
+def rpc_settings_get(params):
+    return _settings_payload()
+
+
+def rpc_settings_update(params):
+    previous = _load_settings()
+    updated = _validate_settings(params if isinstance(params, dict) else {}, base=previous)
+    _write_private(SETTINGS_FILE, json.dumps(updated, indent=2))
+    try:
+        prepared = _prepare_profile(force=True)
+    except Exception:
+        try:
+            _write_private(SETTINGS_FILE, json.dumps(previous, indent=2))
+            _prepare_profile(force=True)
+        except Exception:  # noqa: BLE001 — best-effort rollback
+            pass
+        raise
+    if updated.get("autostart") != previous.get("autostart"):
+        _clear_launch_autostart_overrides()
+    payload = _settings_payload()
+    payload["profile"] = prepared
+    return payload
+
+
 def rpc_system_status(params):
     have_bin = bool(shutil.which("incus"))
     incus_ok, incus_err = _incus_available() if have_bin else (False, "incus is not installed")
@@ -2415,6 +2768,7 @@ def rpc_system_status(params):
         "ready": False,
         "job": _job_snapshot(),
     }
+    info.update(_settings_payload())
     if incus_ok:
         try:
             prepared = _prepare_profile()
@@ -2693,6 +3047,22 @@ def rpc_agent_set_icon_url(params):
     return result
 
 
+def rpc_agent_update_info(params):
+    params = params if isinstance(params, dict) else {}
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    if not _container_state(defn["container"])["exists"]:
+        raise SandboxError("box does not exist")
+    updated = _update_box_info(agent_id, params)
+    return {
+        "id": agent_id,
+        "name": updated.get("name", agent_id),
+        "tagline": updated.get("tagline", ""),
+        "description": updated.get("description", ""),
+        "command": updated.get("command", ""),
+    }
+
+
 def rpc_agent_reset_icon(params):
     agent_id, defn = _icon_rpc_target(params)
     _remove_override_icons(agent_id)
@@ -2717,6 +3087,7 @@ def rpc_agent_remove(params):
     for path in [
         os.path.join(RUNTIME_DIR, "%s.json" % agent_id),
         os.path.join(CUSTOM_DIR, "%s.json" % agent_id),
+        os.path.join(META_DIR, "%s.json" % agent_id),
         os.path.join(ICONS_DIR, "%s.png" % agent_id),
     ] + _override_icon_files(agent_id):
         try:
@@ -2748,6 +3119,8 @@ _METHODS = {
     "ping": rpc_ping,
     "system.status": rpc_system_status,
     "system.host_setup": rpc_system_host_setup,
+    "settings.get": rpc_settings_get,
+    "settings.update": rpc_settings_update,
     "agents.list": rpc_agents_list,
     "agent.install": rpc_agent_install,
     "agent.setup": rpc_agent_setup,
@@ -2760,6 +3133,7 @@ _METHODS = {
     "agent.pick_icon": rpc_agent_pick_icon,
     "agent.set_icon_url": rpc_agent_set_icon_url,
     "agent.reset_icon": rpc_agent_reset_icon,
+    "agent.update_info": rpc_agent_update_info,
     "agent.remove": rpc_agent_remove,
     "packages.search": rpc_packages_search,
     "install.status": rpc_install_status,

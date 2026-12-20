@@ -251,15 +251,15 @@ first line).
   omarchy-shell shell toggle io.github.0-minus-0.hako
   ```
   For local development run `scripts/install-local.sh`.
-- **New box → Any app does not show suggestions** — type at least two
+- **New box → Single app does not show suggestions** — type at least two
   characters and wait ~200 ms (debounce). If the error says “package search
   failed”, check that `pacman -Ss btop` works in a terminal (sync/repair repos).
   The dialog still lets you press `Enter` to try the exact typed name.
 - **Keys do nothing in the New box dialog** — `←`/`→` always move between
-  Agent box, Empty box and Any app: in a text field they edit the caret first
+  Agent box, Empty box and Single app: in a text field they edit the caret first
   and switch tabs when the caret is at the field's start/end (empty fields
   switch immediately). `1`/`2`/`3` jump straight to a tab from anywhere. While
-  a text field is focused it owns typing: in Any app `↑`/`↓` choose
+  a text field is focused it owns typing: in Single app `↑`/`↓` choose
   suggestions, `Tab` fills the suggestion or moves to the command override,
   `Enter` installs, `Esc` closes. In Empty box, `Tab` moves to the next tab and
   `Enter` creates. In Agent box, `↑`/`↓` pick an agent; `Enter` runs the
@@ -273,6 +273,28 @@ first line).
   `~/.local/state/hako/install.log` and
   `incus exec <box> -- cloud-init status --long`; remember only one job runs
   at a time.
+
+## Renaming, profile limits and single GUI apps
+
+- **Rename or add notes** — select a boxed card and press `m` (**Edit box
+  info…**). Name, tagline, description/notes and (for app boxes) launch command
+  can be edited. Saving refreshes the card, detail drawer and badged launcher.
+  The internal container and workspace folder keep their names; edit the name
+  field back to the built-in value to remove a built-in override file.
+- **Profile resource limits** — press `,` or click **Settings**. RAM (MiB),
+  CPU cores (`0` = unlimited), max processes (`0` = unlimited), swap and start
+  on boot are saved in `~/.local/state/hako/settings.json` and applied to
+  `incus profile show hako-agent`. Memory, CPU affinity and process limits apply
+  live to running boxes; **Reset defaults** restores 4 GiB RAM, unlimited
+  CPU/processes, swap on and autostart off. Invalid values show an inline error
+  and leave the profile unchanged. Security isolation keys are not editable.
+- **Single GUI app does not appear** — open its launcher again, then inspect
+  output inside the box:
+  `incus exec <box> -- cat /root/.hako/gui.log`. Edit its launch command via
+  `m` (for example extra flags a browser needs in a container). The box already
+  proxies Wayland, X11, PulseAudio and the GPU; it does not run a full desktop
+  session, so apps that require desktop portals, a system tray or keyring may
+  need flags or may not work.
 
 ## Resetting Hako state
 

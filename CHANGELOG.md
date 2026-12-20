@@ -3,10 +3,13 @@
 ## 1.2.0 — 2026-12-20
 
 ### Added
-- **One New box flow**: a single **New box** button in the boxes-grid header (`n`; `a` opens the same dialog directly on Any app) replaces the separate Add and Empty cards/dialogs. The chooser has three tabs:
+- **Box rename & info editor**: **Edit box info…** (`m`) dialog for display name, tagline, multi-line description/notes and (for app boxes) validated launch command; built-in overrides stored in `~/.local/state/hako/meta/<id>.json`, custom/empty defs updated in place, launchers rewritten, internal IDs/containers/workspaces unchanged.
+- **Settings → Profile & resources** (`,` key or header button): RAM limit, CPU cores, max processes, swap and boot autostart for the shared `hako-agent` profile, validated/persisted in `settings.json`, applied live where Incus supports it, with Reset defaults and rollback on profile error.
+- **Single-app polish**: **Any app** is now **Single app**; better `.desktop` selection/scoring, `StartupWMClass` and `Path` support, GUI launch logging to `/root/.hako/gui.log`.
+- **One New box flow**: a single **New box** button in the boxes-grid header (`n`; `a` opens the same dialog directly on Single app) replaces the separate Add and Empty cards/dialogs. The chooser has three tabs:
   - **Agent box** (`1`) — Hermes / OpenClaw rows with icons, taglines and *Already boxed* status; boxes the selected unboxed agent.
   - **Empty box** (`2`) — named on-demand workbench with live container/workspace preview and inline validation errors.
-  - **Any app** (`3`) — the Arch/Omarchy package search with suggestions, descriptions and optional launch command override.
+  - **Single app** (`3`) — the Arch/Omarchy package search with suggestions, descriptions and optional launch command override.
 - **Named Empty boxes**: create as many as you like with chosen names (1–32 chars, starting alphanumeric, letters/numbers/spaces `._-`, no `..`). Each becomes container `hako-empty-<slug>`, workspace `~/Agents/empty-<slug>`, and definition `~/.local/state/hako/custom/empty-<slug>.json`; duplicate names/containers are rejected. No fixed built-in Empty box anymore.
 - **Refined box-spirit icon**: an open mint crate with its cream lid hinged ajar and a small box spirit peeking over the front rim, with a deeper teal tile with inner rim/glow used on the main page and launchers. Empty box cards keep the distinct amber crate + `>_` icon. `ICON_VERSION` is bumped to `"4"` so existing launcher badges refresh.
 - **Live, moving progress**: `agent.install` now seeds the job synchronously (`_begin_job`) so the overlay appears immediately. Progress is monotonic across steps, pacman `(n/total)` counters advance within the active step (`_set_active_progress`) instead of jumping backwards, and the backend publishes live detail lines for profile check, image download/container creation, cloud-init wait seconds, package output and wiring. The QML progress track combines solid fill with a continuously sweeping highlight, so unmeasured phases never look frozen.
@@ -14,7 +17,7 @@
 - Tests for monotonic progress and detail snapshots (`JobProgressTests`); docs, manifest, screenshots and preview regenerated for 1.2.0.
 
 ### Changed
-- **Arrow-key tab navigation**: `←`/`→` move between Agent box, Empty box and Any app from every mode, including the Empty box name field, package search and launch-command override (they edit the caret first and switch tabs at the field edges; empty fields switch immediately). Footer hints and keyboard docs updated.
+- **Arrow-key tab navigation**: `←`/`→` move between Agent box, Empty box and Single app from every mode, including the Empty box name field, package search and launch-command override (they edit the caret first and switch tabs at the field edges; empty fields switch immediately). Footer hints and keyboard docs updated.
 - **Default-sized bar icon**: `BarWidget.qml` now uses Omarchy's `BarIconButton` with `Style.bar.*` slot/canvas/size tokens, a compact bold colored `assets/bar-mark.svg` badge held at ~10px, a smaller boxed count (`Style.font.bodySmall`), and no pulsing running dot. The main-page header, setup screen, working overlay and New box dialog use the colored `assets/badge.png` directly.
 - Grid cards are real boxes only; the New box button lives in the grid header and the dialog switches modes with `1`/`2`/`3`, `←`/`→`, mouse tabs, and `Tab` from the Empty box field.
 - After any install, the new box is selected automatically when the job completes.

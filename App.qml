@@ -20,6 +20,9 @@ Item {
 
   // ---------------------------------------------------------------- state
   property var system: ({})
+  property var settings: ({})
+  property var settingsDefaults: ({})
+  property var hostResources: ({})
   property var agents: []
   property var cards: []
   property var currentActions: []
@@ -53,6 +56,25 @@ Item {
   property string iconBusy: ""
   property bool iconHasCustom: false
   property int iconSeq: 0
+  property bool infoOpen: false
+  property string infoBoxId: ""
+  property string infoName: ""
+  property string infoTagline: ""
+  property string infoDescription: ""
+  property string infoCommand: ""
+  property bool infoCanCommand: false
+  property string infoError: ""
+  property string infoBusy: ""
+  property int infoSeq: 0
+  property bool settingsOpen: false
+  property string settingsMemory: ""
+  property string settingsCpu: ""
+  property string settingsProcesses: ""
+  property bool settingsSwap: true
+  property bool settingsAutostart: false
+  property string settingsError: ""
+  property string settingsBusy: ""
+  property int settingsSeq: 0
   property string pendingSelectId: ""
   property var pkgResults: []
   property bool pkgSearching: false
@@ -84,7 +106,7 @@ Item {
   readonly property bool jobRunning: job && job.running === true
   readonly property bool overlayOpen: jobRunning || showResult
   readonly property bool systemReady: system && system.ready === true
-  readonly property bool modalOpen: helpOpen || createOpen || iconOpen || confirmOpen || overlayOpen || working !== ""
+  readonly property bool modalOpen: helpOpen || createOpen || iconOpen || infoOpen || settingsOpen || confirmOpen || overlayOpen || working !== ""
   readonly property var jobSteps: (job && job.steps) ? job.steps : []
 
   // theme tokens (Omarchy 4.6: qualified qs.Commons palette)
@@ -100,6 +122,17 @@ Item {
   readonly property color dim: Util.alpha(root.foreground, 0.56)
   readonly property color faint: Util.alpha(root.foreground, 0.06)
   readonly property color stroke: Util.alpha(root.foreground, 0.10)
+  readonly property var limitChips: {
+    var out = ["host home sealed", "root inside", "network on"]
+    var s = root.settings || ({})
+    var mem = Number(s.memory_mib || 0)
+    out.push(root.formatMemory(mem > 0 ? mem : 4096) + " cap")
+    var cpu = Number(s.cpu_cores || 0)
+    if (cpu > 0) out.push(cpu + (cpu === 1 ? " core" : " cores"))
+    var procs = Number(s.max_processes || 0)
+    if (procs > 0) out.push(procs + " processes")
+    return out
+  }
   readonly property bool anyRunning: {
     for (var i = 0; i < root.agents.length; i++)
       if (root.agents[i].status === "running") return true
@@ -142,6 +175,8 @@ Item {
     root.addCommand = ""
     root.confirmMessage = ""
     root.resetIconDialogState()
+    root.resetInfoDialogState()
+    root.resetSettingsDialogState()
     root.working = ""
     root.refreshAll()
     armFocus.restart()
@@ -160,6 +195,8 @@ Item {
     root.confirmMessage = ""
     root.confirmAction = null
     root.resetIconDialogState()
+    root.resetInfoDialogState()
+    root.resetSettingsDialogState()
   }
 
   function dismiss() {
@@ -178,6 +215,9 @@ Item {
     Rpc.call("system.status", {}, function(err, res) {
       if (err) { root.banner = String(err); return }
       root.system = res || ({})
+      root.settings = (res && res.settings) ? res.settings : ({})
+      root.settingsDefaults = (res && res.settings_defaults) ? res.settings_defaults : ({})
+      root.hostResources = (res && res.host) ? res.host : ({})
       var j = (root.system && root.system.job) || ({})
       if (j.running) {
         root.job = j
@@ -273,7 +313,7 @@ Item {
 
   function actionsFor(a) {
     if (!a) return []
-    if (a.newBox === true) return [{ id: "create", label: "Create a new box — agent, empty workbench or any app", key: "n", primary: true }]
+    if (a.newBox === true) return [{ id: "create", label: "Create a new box — agent, empty workbench or single app", key: "n", primary: true }]
     var out = []
     if (!a.boxed) {
       var boxLabel = a.type === "empty"
@@ -301,6 +341,7 @@ Item {
       out.push({ id: "workspace", label: "Open workspace folder", key: "w" })
     }
     out.push({ id: "icon", label: "Change icon…", key: "e" })
+    out.push({ id: "info", label: "Edit box info…", key: "m" })
     if (a.type !== "empty" && a.id === "openclaw" && a.status === "running")
       out.push({ id: "gateway", label: a.gateway ? "Gateway running — stop" : "Gateway stopped — start", key: "g" })
     out.push({ id: "checkpoint", label: "Checkpoint now", key: "c" })
@@ -543,6 +584,145 @@ Item {
       root.iconBusy = ""
       if (err) { root.iconError = String(err); return }
       root.finishedIconUpdate(id)
+    })
+  }
+
+  function resetInfoDialogState() {
+    root.infoSeq += 1
+    root.infoOpen = false
+    root.infoBoxId = ""
+    root.infoName = ""
+    root.infoTagline = ""
+    root.infoDescription = ""
+    root.infoCommand = ""
+    root.infoCanCommand = false
+    root.infoError = ""
+    root.infoBusy = ""
+  }
+
+  function openInfoDialog(a) {
+    if (!a || a.newBox === true || !a.boxed) return
+    root.resetInfoDialogState()
+    root.infoBoxId = a.id
+    root.infoName = String(a.name || a.id)
+    root.infoTagline = String(a.tagline || "")
+    root.infoDescription = String(a.description || "")
+    root.infoCommand = String(a.command || "")
+    root.infoCanCommand = !a.builtin && a.type !== "empty" && String(a.package || "") !== ""
+    root.infoOpen = true
+    root.banner = ""
+    Qt.callLater(function() { if (root.infoOpen) infoNameField.forceActiveFocus() })
+  }
+
+  function closeInfoDialog() {
+    root.resetInfoDialogState()
+    Qt.callLater(function() { if (root.opened && !root.modalOpen) keyCatcher.forceActiveFocus() })
+  }
+
+  function submitInfo() {
+    if (root.infoBusy !== "") return
+    var id = root.infoBoxId
+    if (id === "") return
+    var name = root.infoName.trim()
+    if (name === "") { root.infoError = "Name cannot be empty"; return }
+    var seq = root.infoSeq + 1
+    root.infoSeq = seq
+    root.infoError = ""
+    root.infoBusy = "Saving…"
+    var params = {
+      id: id,
+      name: name,
+      tagline: root.infoTagline.trim(),
+      description: root.infoDescription.trim()
+    }
+    if (root.infoCanCommand) params.command = root.infoCommand.trim()
+    Rpc.call("agent.update_info", params, function(err, res) {
+      if (seq !== root.infoSeq) return
+      root.infoBusy = ""
+      if (err) { root.infoError = String(err); return }
+      root.resetInfoDialogState()
+      root.pendingSelectId = id
+      root.refreshAgents()
+      Qt.callLater(function() { if (root.opened && !root.modalOpen) keyCatcher.forceActiveFocus() })
+    })
+  }
+
+  function resetSettingsDialogState() {
+    root.settingsSeq += 1
+    root.settingsOpen = false
+    root.settingsMemory = ""
+    root.settingsCpu = ""
+    root.settingsProcesses = ""
+    root.settingsSwap = true
+    root.settingsAutostart = false
+    root.settingsError = ""
+    root.settingsBusy = ""
+  }
+
+  function openSettingsDialog() {
+    root.resetSettingsDialogState()
+    var s = root.settings || ({})
+    root.settingsMemory = String(s.memory_mib !== undefined ? s.memory_mib : 4096)
+    root.settingsCpu = String(s.cpu_cores !== undefined ? s.cpu_cores : 0)
+    root.settingsProcesses = String(s.max_processes !== undefined ? s.max_processes : 0)
+    root.settingsSwap = s.swap !== false
+    root.settingsAutostart = s.autostart === true
+    root.settingsOpen = true
+    root.banner = ""
+    Qt.callLater(function() { if (root.settingsOpen) settingsMemoryField.forceActiveFocus() })
+  }
+
+  function closeSettingsDialog() {
+    root.resetSettingsDialogState()
+    Qt.callLater(function() { if (root.opened && !root.modalOpen) keyCatcher.forceActiveFocus() })
+  }
+
+  function resetSettingsDefaults() {
+    var d = root.settingsDefaults || ({})
+    root.settingsMemory = String(d.memory_mib !== undefined ? d.memory_mib : 4096)
+    root.settingsCpu = String(d.cpu_cores !== undefined ? d.cpu_cores : 0)
+    root.settingsProcesses = String(d.max_processes !== undefined ? d.max_processes : 0)
+    root.settingsSwap = d.swap !== false
+    root.settingsAutostart = d.autostart === true
+    root.settingsError = ""
+  }
+
+  function submitSettings() {
+    if (root.settingsBusy !== "") return
+    function parseField(value, fallback, label) {
+      var t = String(value || "").trim()
+      if (t === "") return fallback
+      if (!/^[0-9]+$/.test(t)) {
+        root.settingsError = label + " must be a whole number"
+        return null
+      }
+      return parseInt(t, 10)
+    }
+    root.settingsError = ""
+    var mem = parseField(root.settingsMemory, 4096, "RAM limit")
+    if (mem === null) return
+    var cpu = parseField(root.settingsCpu, 0, "CPU cores")
+    if (cpu === null) return
+    var procs = parseField(root.settingsProcesses, 0, "Max processes")
+    if (procs === null) return
+    var seq = root.settingsSeq + 1
+    root.settingsSeq = seq
+    root.settingsBusy = "Applying to hako-agent profile…"
+    Rpc.call("settings.update", {
+      memory_mib: mem,
+      cpu_cores: cpu,
+      max_processes: procs,
+      swap: root.settingsSwap,
+      autostart: root.settingsAutostart
+    }, function(err, res) {
+      if (seq !== root.settingsSeq) return
+      root.settingsBusy = ""
+      if (err) { root.settingsError = String(err); return }
+      if (res && res.settings) root.settings = res.settings
+      if (res && res.defaults) root.settingsDefaults = res.defaults
+      if (res && res.host) root.hostResources = res.host
+      root.resetSettingsDialogState()
+      Qt.callLater(function() { if (root.opened && !root.modalOpen) keyCatcher.forceActiveFocus() })
     })
   }
 
@@ -826,7 +1006,7 @@ Item {
       var next = root.nextBoxableAgent(root.createAgentSel, 1)
       if (next >= 0) { root.createAgentSel = next; a = list[next] }
       else {
-        root.createAgentError = "Hermes and OpenClaw already have boxes — choose Empty box or Any app."
+        root.createAgentError = "Hermes and OpenClaw already have boxes — choose Empty box or Single app."
         return
       }
     }
@@ -885,6 +1065,7 @@ Item {
     if (id === "shell") { root.openShell(a); return }
     if (id === "workspace") { root.openWorkspace(a); return }
     if (id === "icon") { root.openIconDialog(a); return }
+    if (id === "info") { root.openInfoDialog(a); return }
     if (id === "gateway") { root.toggleGateway(a); return }
     if (id === "checkpoint") { root.createCheckpoint(a); return }
     if (id === "restore") { root.restoreCheckpoint(a); return }
@@ -936,6 +1117,16 @@ Item {
     if (!a.boxed) return root.dim
     if (a.status === "running") return a.configured ? root.accent : root.warningColor
     return root.dim
+  }
+
+  function formatMemory(mib) {
+    var m = Number(mib || 0)
+    if (!isFinite(m) || m <= 0) return "4 GiB"
+    if (m >= 1024) {
+      var g = Math.round((m / 1024) * 10) / 10
+      return g + " GiB"
+    }
+    return Math.round(m) + " MiB"
   }
 
   function fmtBytes(n) {
@@ -1005,6 +1196,16 @@ Item {
       if (k === Qt.Key_Return || k === Qt.Key_Enter) { root.submitIconUrl(); return true }
       return true
     }
+    if (root.infoOpen) {
+      if (k === Qt.Key_Escape) { root.closeInfoDialog(); return true }
+      if (k === Qt.Key_Return || k === Qt.Key_Enter) { root.submitInfo(); return true }
+      return true
+    }
+    if (root.settingsOpen) {
+      if (k === Qt.Key_Escape) { root.closeSettingsDialog(); return true }
+      if (k === Qt.Key_Return || k === Qt.Key_Enter) { root.submitSettings(); return true }
+      return true
+    }
     if (root.createOpen) {
       if (k === Qt.Key_Escape) { root.closeCreate(); return true }
       if (ch === "1") { root.setCreateMode("agent"); return true }
@@ -1044,6 +1245,7 @@ Item {
     if (ch === "q") { root.backgroundWindow(); return true }
     if (ch === "?") { root.helpOpen = true; return true }
     if (ch === "/") { root.helpOpen = true; return true }
+    if (ch === ",") { root.openSettingsDialog(); return true }
 
     var inDetail = root.focusSection === "detail"
     if (k === Qt.Key_Up) { if (inDetail) root.moveDetail(-1); else root.moveGrid(0, -1); return true }
@@ -1208,6 +1410,8 @@ Item {
         focus: true
         Keys.priority: Keys.BeforeItem
         Keys.enabled: !addField.activeFocus && !addCmdField.activeFocus && !emptyField.activeFocus && !iconField.activeFocus
+          && !infoNameField.activeFocus && !infoTaglineField.activeFocus && !infoDescriptionField.activeFocus && !infoCommandField.activeFocus
+          && !settingsMemoryField.activeFocus && !settingsCpuField.activeFocus && !settingsProcessesField.activeFocus
         Keys.onPressed: function(event) { if (root.handleKey(event)) event.accepted = true }
       }
 
@@ -1261,6 +1465,7 @@ Item {
 
           // right status pill
           Rectangle {
+            id: headStatus
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             radius: height / 2
@@ -1294,6 +1499,21 @@ Item {
                 font.pixelSize: Style.font.caption
               }
             }
+          }
+
+          Button {
+            anchors.right: headStatus.left
+            anchors.rightMargin: Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            text: "Settings"
+            iconText: ","
+            fontFamily: root.fontFamily
+            fontSize: Style.font.caption
+            foreground: root.foreground
+            bordered: true
+            horizontalPadding: Style.space(10)
+            verticalPadding: Style.space(2)
+            onClicked: root.openSettingsDialog()
           }
         }
 
@@ -1613,6 +1833,7 @@ Item {
                             font.family: root.fontFamily
                             font.pixelSize: Math.round(Style.font.body * 1.08)
                             font.bold: true
+                            textFormat: Text.PlainText
                             elide: Text.ElideRight
                           }
                           // status pill
@@ -1655,6 +1876,7 @@ Item {
                         Text {
                           width: parent.width
                           text: String(modelData.tagline || "")
+                          textFormat: Text.PlainText
                           color: root.dim
                           font.family: root.fontFamily
                           font.pixelSize: Style.font.caption
@@ -1744,6 +1966,7 @@ Item {
                     id: detailName
                     width: parent.width - (detailHeadPill.visible ? detailHeadPill.width + Style.space(8) : 0)
                     text: root.detailTitle()
+                    textFormat: Text.PlainText
                     color: root.foreground
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.title
@@ -1839,7 +2062,7 @@ Item {
                       }
                       Text {
                         width: parent.width
-                        text: "3   Any app  ·  search Arch and Omarchy packages and get a badged launcher"
+                        text: "3   Single app  ·  search Arch and Omarchy packages and get a badged launcher"
                         color: root.foreground; opacity: 0.86
                         font.family: root.fontFamily; font.pixelSize: Style.font.caption
                         wrapMode: Text.WordWrap
@@ -1863,6 +2086,7 @@ Item {
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.caption
                     wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
                     lineHeight: 1.15
                   }
 
@@ -1890,6 +2114,14 @@ Item {
                     FactRow {
                       label: "workspace"
                       value: root.currentAgent() ? root.workspaceLabel(root.currentAgent()) : ""
+                    }
+                    FactRow {
+                      visible: root.currentAgent() !== null && root.currentAgent().newBox !== true
+                        && root.currentAgent().type !== "empty" && String(root.currentAgent().package || "") !== ""
+                      label: "app"
+                      value: root.currentAgent()
+                        ? (root.currentAgent().type === "gui" ? "Single GUI app · " : "Single terminal app · ") + root.currentAgent().package
+                        : ""
                     }
                     FactRow {
                       visible: root.currentAgent() !== null && root.currentAgent().status === "running" && (root.currentAgent().mem_current || 0) > 0
@@ -1920,7 +2152,7 @@ Item {
                       topPadding: Style.space(4)
                       spacing: Style.space(5)
                       Repeater {
-                        model: ["host home sealed", "root inside", "network on", "4 GiB cap"]
+                        model: root.limitChips
                         delegate: Rectangle {
                           required property string modelData
                           height: Style.space(19); radius: height / 2
@@ -2218,7 +2450,7 @@ Item {
         }
       }
 
-      // -------- create box dialog: agent box / empty box / any app
+      // -------- create box dialog: agent box / empty box / single app
       Rectangle {
         visible: root.createOpen
         anchors.fill: parent
@@ -2275,7 +2507,7 @@ Item {
               model: [
                 { mode: "agent", num: "1", title: "Agent box", sub: "Hermes or OpenClaw" },
                 { mode: "empty", num: "2", title: "Empty box", sub: "Named clean workbench" },
-                { mode: "app", num: "3", title: "Any app", sub: "Search & box a package" }
+                { mode: "app", num: "3", title: "Single app", sub: "One GUI or terminal package" }
               ]
               delegate: Rectangle {
                 required property var modelData
@@ -2408,11 +2640,13 @@ Item {
                       text: String(agentRow.modelData.name || "")
                       color: agentRow.picked ? root.selectedText : root.foreground
                       font.family: root.fontFamily; font.pixelSize: Math.round(Style.font.body * 1.04); font.bold: true
+                      textFormat: Text.PlainText
                       elide: Text.ElideRight
                     }
                     Text {
                       width: parent.width
                       text: String(agentRow.modelData.tagline || agentRow.modelData.vendor || "")
+                      textFormat: Text.PlainText
                       color: root.dim
                       font.family: root.fontFamily; font.pixelSize: Style.font.caption
                       elide: Text.ElideRight
@@ -2438,7 +2672,7 @@ Item {
             Text {
               visible: !root.hasBoxableAgent
               width: parent.width
-              text: "Hermes and OpenClaw already have boxes — choose Empty box or Any app for something new."
+              text: "Hermes and OpenClaw already have boxes — choose Empty box or Single app for something new."
               color: root.dim
               font.family: root.fontFamily; font.pixelSize: Style.font.caption
               wrapMode: Text.WordWrap
@@ -2500,7 +2734,7 @@ Item {
             }
           }
 
-          // -------- 3) any app (package search)
+          // -------- 3) single app (package search)
           Column {
             visible: root.createMode === "app"
             width: parent.width
@@ -2508,7 +2742,7 @@ Item {
 
             Text {
               width: parent.width
-              text: "Search Arch and Omarchy packages by name or description. Hako builds a dedicated Arch machine, installs the package inside and adds a badged launcher to your menu."
+              text: "Search Arch and Omarchy packages by name or description. Hako builds a dedicated Arch machine, installs just that one package and adds a badged launcher — GUI apps open on your desktop through the box's Wayland/X11 proxy."
               color: root.dim
               font.family: root.fontFamily; font.pixelSize: Style.font.caption
               wrapMode: Text.WordWrap
@@ -2785,7 +3019,7 @@ Item {
           }
           Text {
             width: parent.width
-            text: "Every agent gets its own full Arch Linux machine inside Incus. The agent is root inside its box; only ~/Agents/<agent> is shared as /workspace, and the host home stays sealed. Incus snapshots make mistakes reversible. Press n on New box to choose an Agent box (Hermes or OpenClaw), a named Empty box (git, Node, Python, base-devel, yay) or Any app (package search)."
+            text: "Every agent gets its own full Arch Linux machine inside Incus. The agent is root inside its box; only ~/Agents/<agent> is shared as /workspace, and the host home stays sealed. Incus snapshots make mistakes reversible. Press n on New box to choose an Agent box (Hermes or OpenClaw), a named Empty box (git, Node, Python, base-devel, yay) or Single app (one GUI or terminal package)."
             color: root.dim
             font.family: root.fontFamily; font.pixelSize: Style.font.caption
             wrapMode: Text.WordWrap
@@ -2808,8 +3042,10 @@ Item {
                   { key: "q", name: "Hide (keep state)" },
                   { key: "r  F5", name: "Refresh boxes" },
                   { key: "?", name: "This help" },
-                  { key: "n", name: "New box: agent, empty box, or any app" },
-                  { key: "a", name: "New box → Any app package search" },
+                  { key: "n", name: "New box: agent, empty box, or single app" },
+                  { key: "a", name: "New box → Single app package search" },
+                  { key: ",", name: "Settings: profile resource limits" },
+                  { key: "m", name: "Edit selected box name & info" },
                   { key: "b", name: "Box the selected agent (install)" },
                   { key: "s", name: "Run setup wizard in the box" },
                   { key: "o", name: "Open the agent (TUI / dashboard / app)" },
@@ -3014,6 +3250,431 @@ Item {
                 selected: root.iconUrl.trim() !== ""
                 enabled: root.iconBusy === "" && root.iconUrl.trim() !== ""
                 onClicked: root.submitIconUrl()
+              }
+            }
+          }
+        }
+      }
+
+      // -------- edit box info dialog
+      Rectangle {
+        visible: root.infoOpen
+        anchors.fill: parent
+        anchors.margins: Style.space(10)
+        radius: root.cornerRadius
+        color: root.background
+        border.width: 2
+        border.color: root.selectedText
+        z: 35
+
+        MouseArea { anchors.fill: parent; onClicked: {} }
+
+        Column {
+          anchors.centerIn: parent
+          width: Math.min(parent.width - Style.space(56), Style.space(560))
+          spacing: Style.space(10)
+
+          Row {
+            width: parent.width
+            spacing: Style.space(11)
+            Rectangle {
+              width: Style.space(40); height: width
+              radius: Style.space(10)
+              anchors.verticalCenter: parent.verticalCenter
+              color: Util.alpha(root.selectedText, 0.14)
+              border.width: 1
+              border.color: Util.alpha(root.selectedText, 0.35)
+              Image {
+                anchors.fill: parent
+                anchors.margins: Style.space(6)
+                source: String(Qt.resolvedUrl("assets/badge.png"))
+                fillMode: Image.PreserveAspectFit
+                sourceSize.width: 80; sourceSize.height: 80
+                smooth: true
+              }
+            }
+            Column {
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: 1
+              Text {
+                text: "Edit box info"
+                color: root.foreground
+                font.family: root.fontFamily; font.pixelSize: Style.font.title; font.bold: true
+              }
+              Text {
+                text: "Rename & notes"
+                color: root.dim
+                font.family: root.fontFamily; font.pixelSize: Style.font.caption
+              }
+            }
+          }
+
+          Text {
+            width: parent.width
+            text: "Rename this box and add your own tagline or notes. The container and workspace folder keep their internal names."
+            color: root.dim
+            font.family: root.fontFamily; font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+
+          TextField {
+            id: infoNameField
+            width: parent.width
+            foreground: root.foreground
+            placeholderText: "Box name"
+            font.pixelSize: Style.font.body
+            text: root.infoName
+            hasCursor: true
+            enabled: root.infoBusy === ""
+            onTextEdited: { root.infoName = text; root.infoError = "" }
+            Keys.onEscapePressed: function(event) { root.closeInfoDialog(); event.accepted = true }
+            Keys.onReturnPressed: function(event) { root.submitInfo(); event.accepted = true }
+          }
+
+          TextField {
+            id: infoTaglineField
+            width: parent.width
+            foreground: root.foreground
+            placeholderText: "Tagline (optional)"
+            font.pixelSize: Style.font.body
+            text: root.infoTagline
+            hasCursor: false
+            enabled: root.infoBusy === ""
+            onTextEdited: { root.infoTagline = text; root.infoError = "" }
+            Keys.onEscapePressed: function(event) { root.closeInfoDialog(); event.accepted = true }
+            Keys.onReturnPressed: function(event) { root.submitInfo(); event.accepted = true }
+          }
+
+          Text {
+            width: parent.width
+            text: "Description / notes (optional)"
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Math.max(9, Style.font.caption - 1)
+          }
+
+          Rectangle {
+            width: parent.width
+            height: Style.space(96)
+            radius: root.cornerRadius
+            color: Util.alpha(root.foreground, infoDescriptionField.activeFocus ? 0.06 : 0.035)
+            border.width: infoDescriptionField.activeFocus ? Math.max(2, Style.space(1)) : 1
+            border.color: infoDescriptionField.activeFocus ? root.selectedText : root.stroke
+            TextEdit {
+              id: infoDescriptionField
+              anchors.fill: parent
+              anchors.margins: Style.space(8)
+              clip: true
+              activeFocusOnTab: true
+              color: root.foreground
+              selectByMouse: true
+              selectionColor: Util.alpha(root.selectedText, 0.35)
+              selectedTextColor: root.foreground
+              font.family: root.fontFamily; font.pixelSize: Style.font.caption
+              wrapMode: TextEdit.Wrap
+              text: root.infoDescription
+              enabled: root.infoBusy === ""
+              onTextChanged: if (root.infoOpen) { root.infoDescription = text; root.infoError = "" }
+              Keys.onEscapePressed: function(event) { root.closeInfoDialog(); event.accepted = true }
+              Keys.onPressed: function(event) {
+                if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                    && (event.modifiers & Qt.ControlModifier)) {
+                  root.submitInfo(); event.accepted = true
+                }
+              }
+            }
+            Text {
+              anchors.left: parent.left; anchors.leftMargin: Style.space(10)
+              anchors.top: parent.top; anchors.topMargin: Style.space(8)
+              visible: root.infoDescription === ""
+              enabled: false
+              text: "Add notes about what this box is for…"
+              color: root.dim
+              font.family: root.fontFamily; font.pixelSize: Style.font.caption
+            }
+          }
+
+          TextField {
+            id: infoCommandField
+            visible: root.infoCanCommand
+            width: parent.width
+            foreground: root.foreground
+            placeholderText: "Launch command inside the box"
+            font.pixelSize: Style.font.caption
+            text: root.infoCommand
+            hasCursor: false
+            enabled: root.infoBusy === ""
+            onTextEdited: { root.infoCommand = text; root.infoError = "" }
+            Keys.onEscapePressed: function(event) { root.closeInfoDialog(); event.accepted = true }
+            Keys.onReturnPressed: function(event) { root.submitInfo(); event.accepted = true }
+          }
+
+          Text {
+            visible: root.infoBusy !== ""
+            width: parent.width
+            text: root.infoBusy
+            color: root.selectedText
+            font.family: root.fontFamily; font.pixelSize: Style.font.caption
+          }
+
+          Text {
+            visible: root.infoError !== ""
+            width: parent.width
+            text: root.infoError
+            color: root.urgentColor
+            font.family: root.fontFamily; font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+
+          Item {
+            width: parent.width
+            height: Style.space(32)
+            Text {
+              anchors.left: parent.left
+              anchors.right: infoButtons.left
+              anchors.rightMargin: Style.space(10)
+              anchors.verticalCenter: parent.verticalCenter
+              text: root.infoCanCommand ? "Enter save · Ctrl+Enter in notes · Esc cancel" : "Enter save · Esc cancel"
+              color: root.dim
+              font.family: root.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
+              elide: Text.ElideRight
+            }
+            Row {
+              id: infoButtons
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(8)
+              Button {
+                text: "Cancel"
+                iconText: "Esc"
+                fontFamily: root.fontFamily; fontSize: Style.font.caption
+                foreground: root.foreground; bordered: true
+                onClicked: root.closeInfoDialog()
+              }
+              Button {
+                text: root.infoBusy === "Saving…" ? "Saving…" : "Save"
+                iconText: "Enter"
+                fontFamily: root.fontFamily; fontSize: Style.font.caption
+                foreground: root.selectedText; bordered: true
+                selected: true
+                enabled: root.infoBusy === "" && root.infoName.trim() !== ""
+                onClicked: root.submitInfo()
+              }
+            }
+          }
+        }
+      }
+
+      // -------- settings dialog: profile & resources
+      Rectangle {
+        visible: root.settingsOpen
+        anchors.fill: parent
+        anchors.margins: Style.space(10)
+        radius: root.cornerRadius
+        color: root.background
+        border.width: 2
+        border.color: root.selectedText
+        z: 35
+
+        MouseArea { anchors.fill: parent; onClicked: {} }
+
+        Column {
+          anchors.centerIn: parent
+          width: Math.min(parent.width - Style.space(56), Style.space(560))
+          spacing: Style.space(10)
+
+          Row {
+            width: parent.width
+            spacing: Style.space(11)
+            Rectangle {
+              width: Style.space(40); height: width
+              radius: Style.space(10)
+              anchors.verticalCenter: parent.verticalCenter
+              color: Util.alpha(root.selectedText, 0.14)
+              border.width: 1
+              border.color: Util.alpha(root.selectedText, 0.35)
+              Text {
+                anchors.centerIn: parent
+                text: "⚙"
+                color: root.selectedText
+                font.family: root.fontFamily; font.pixelSize: Style.font.title
+              }
+            }
+            Column {
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: 1
+              Text {
+                text: "Settings"
+                color: root.foreground
+                font.family: root.fontFamily; font.pixelSize: Style.font.title; font.bold: true
+              }
+              Text {
+                text: "Profile & resources"
+                color: root.dim
+                font.family: root.fontFamily; font.pixelSize: Style.font.caption
+              }
+            }
+          }
+
+          Text {
+            width: parent.width
+            text: "Resource limits for the shared hako-agent Incus profile. They apply to every Hako box using it; security isolation settings stay fixed."
+            color: root.dim
+            font.family: root.fontFamily; font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+
+          Text {
+            width: parent.width
+            text: "RAM limit (MiB)"
+            color: root.dim
+            font.family: root.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
+          }
+          TextField {
+            id: settingsMemoryField
+            width: parent.width
+            foreground: root.foreground
+            placeholderText: "4096"
+            font.pixelSize: Style.font.body
+            text: root.settingsMemory
+            hasCursor: true
+            enabled: root.settingsBusy === ""
+            onTextEdited: { root.settingsMemory = text; root.settingsError = "" }
+            Keys.onEscapePressed: function(event) { root.closeSettingsDialog(); event.accepted = true }
+            Keys.onReturnPressed: function(event) { root.submitSettings(); event.accepted = true }
+          }
+
+          Row {
+            width: parent.width
+            spacing: Style.space(10)
+            Column {
+              width: (parent.width - Style.space(10)) / 2
+              spacing: 4
+              Text {
+                text: "CPU cores (0 = unlimited)"
+                color: root.dim
+                font.family: root.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
+              }
+              TextField {
+                id: settingsCpuField
+                width: parent.width
+                foreground: root.foreground
+                placeholderText: "0"
+                font.pixelSize: Style.font.body
+                text: root.settingsCpu
+                hasCursor: false
+                enabled: root.settingsBusy === ""
+                onTextEdited: { root.settingsCpu = text; root.settingsError = "" }
+                Keys.onEscapePressed: function(event) { root.closeSettingsDialog(); event.accepted = true }
+                Keys.onReturnPressed: function(event) { root.submitSettings(); event.accepted = true }
+              }
+            }
+            Column {
+              width: (parent.width - Style.space(10)) / 2
+              spacing: 4
+              Text {
+                text: "Max processes (0 = unlimited)"
+                color: root.dim
+                font.family: root.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
+              }
+              TextField {
+                id: settingsProcessesField
+                width: parent.width
+                foreground: root.foreground
+                placeholderText: "0"
+                font.pixelSize: Style.font.body
+                text: root.settingsProcesses
+                hasCursor: false
+                enabled: root.settingsBusy === ""
+                onTextEdited: { root.settingsProcesses = text; root.settingsError = "" }
+                Keys.onEscapePressed: function(event) { root.closeSettingsDialog(); event.accepted = true }
+                Keys.onReturnPressed: function(event) { root.submitSettings(); event.accepted = true }
+              }
+            }
+          }
+
+          Row {
+            width: parent.width
+            spacing: Style.space(8)
+            Button {
+              width: (parent.width - Style.space(8)) / 2
+              text: "Allow swap: " + (root.settingsSwap ? "On" : "Off")
+              fontFamily: root.fontFamily; fontSize: Style.font.caption
+              foreground: root.settingsSwap ? root.selectedText : root.foreground
+              bordered: true
+              selected: root.settingsSwap
+              enabled: root.settingsBusy === ""
+              onClicked: root.settingsSwap = !root.settingsSwap
+            }
+            Button {
+              width: (parent.width - Style.space(8)) / 2
+              text: "Start on boot: " + (root.settingsAutostart ? "On" : "Off")
+              fontFamily: root.fontFamily; fontSize: Style.font.caption
+              foreground: root.settingsAutostart ? root.selectedText : root.foreground
+              bordered: true
+              selected: root.settingsAutostart
+              enabled: root.settingsBusy === ""
+              onClicked: root.settingsAutostart = !root.settingsAutostart
+            }
+          }
+
+          Text {
+            width: parent.width
+            text: "Host: " + String(root.hostResources.cpus || 1) + " CPU cores · "
+              + root.formatMemory(root.hostResources.memory_mib || 4096) + " RAM. Changes apply live where Incus allows, otherwise on the next box start."
+            color: root.dim
+            font.family: root.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
+            wrapMode: Text.WordWrap
+          }
+
+          Text {
+            visible: root.settingsBusy !== ""
+            width: parent.width
+            text: root.settingsBusy
+            color: root.selectedText
+            font.family: root.fontFamily; font.pixelSize: Style.font.caption
+          }
+
+          Text {
+            visible: root.settingsError !== ""
+            width: parent.width
+            text: root.settingsError
+            color: root.urgentColor
+            font.family: root.fontFamily; font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+
+          Item {
+            width: parent.width
+            height: Style.space(32)
+            Button {
+              anchors.left: parent.left
+              anchors.verticalCenter: parent.verticalCenter
+              text: "Reset defaults"
+              fontFamily: root.fontFamily; fontSize: Style.font.caption
+              foreground: root.foreground; bordered: true
+              enabled: root.settingsBusy === ""
+              onClicked: root.resetSettingsDefaults()
+            }
+            Row {
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(8)
+              Button {
+                text: "Cancel"
+                iconText: "Esc"
+                fontFamily: root.fontFamily; fontSize: Style.font.caption
+                foreground: root.foreground; bordered: true
+                onClicked: root.closeSettingsDialog()
+              }
+              Button {
+                text: root.settingsBusy !== "" ? "Applying…" : "Save"
+                iconText: "Enter"
+                fontFamily: root.fontFamily; fontSize: Style.font.caption
+                foreground: root.selectedText; bordered: true
+                selected: true
+                enabled: root.settingsBusy === ""
+                onClicked: root.submitSettings()
               }
             }
           }

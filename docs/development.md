@@ -77,8 +77,10 @@ All requests: `{"id": "<str>", "method": "<name>", "params": {...}}`.
 | Method | Params | Returns |
 |---|---|---|
 | `ping` | — | `{ok: true}` |
-| `system.status` | — | Incus/tool/profile readiness, `ready`, current `job`; auto-renders/imports profile and refreshes icons |
+| `system.status` | — | Incus/tool/profile readiness, `ready`, current `job`, current `settings`, `settings_defaults` and `host` resources; auto-renders/imports profile and refreshes icons |
 | `system.host_setup` | — | starts `scripts/host-prepare.sh` in a floating terminal |
+| `settings.get` | — | `{settings, defaults, host}` for profile resource limits |
+| `settings.update` | `{memory_mib?, cpu_cores?, max_processes?, swap?, autostart?}` | validates against host, writes settings, re-renders/updates `hako-agent` profile (rolls back on error); returns settings + profile result |
 | `packages.search` | `{query, limit?}` | `{query, results: [{name, repo, version, description, installed}]}` |
 | `agents.list` | — | built-in + custom agent rows |
 | `agent.install` | `{id:"hermes"\|"openclaw"}`, `{id:"empty", name}` or `{id:"custom", package, command?}` | starts background box job |
@@ -92,14 +94,15 @@ All requests: `{"id": "<str>", "method": "<name>", "params": {...}}`.
 | `agent.pick_icon` | `{id}` | Omarchy portal file chooser → validates/converts PNG/SVG/JPG/WebP into a private override PNG; refreshes card/launcher |
 | `agent.set_icon_url` | `{id, url}` | downloads a direct image or auto-discovers a website icon (apple-touch-icon → `/apple-touch-icon.png` → icon links → Google favicon) → validates/converts → private override PNG; refreshes card/launcher |
 | `agent.reset_icon` | `{id}` | removes the icon override and restores the original card/launcher icon |
-| `agent.remove` | `{id}` | removes launcher + container + custom def/runtime/icon/overrides; workspace kept |
+| `agent.update_info` | `{id, name, tagline, description, command?}` | validates display metadata (and app launch command inside the box), updates custom JSON or built-in `meta/<id>.json`, refreshes launcher |
+| `agent.remove` | `{id}` | removes launcher + container + custom def/meta/runtime/icon/overrides; workspace kept |
 | `install.status` | — | job snapshot |
 | `log.tail` | `{lines}` | `{text}` (clamped 1..1500, redacted) |
 
 Agent row fields: `id, name, vendor, tagline, description, builtin, container,
 type, icon, boxed, exists, status, ipv4, configured, gateway, mem_anon,
 mem_file, mem_current, workspace, workspace_exists, snapshots, has_host_config,
-package`. `type` is `tui`, `gui` or `empty`.
+package, command`. `type` is `tui`, `gui` or `empty`.
 
 ## Adding a built-in agent
 
@@ -191,7 +194,7 @@ If the agent has no setup wizard, make sure actions don't offer one and
 
 The single **New box** dialog lives near the end of the `PanelWindow` in
 `App.qml`. Its visible entry point is the `New box` button in the boxes-grid
-header (`n` opens the dialog, `a` opens it directly on Any app); the old
+header (`n` opens the dialog, `a` opens it directly on Single app); the old
 separate add/empty placeholder cards and dialogs were removed. Relevant state:
 `createOpen`, `createMode` (`agent` | `empty` | `app`), `createAgentSel`,
 `createAgentError`, `addPackage`, `addCommand`, `addError`, `emptyName`,
@@ -215,7 +218,7 @@ Keep Enter semantics:
 - **Empty box**: submit the trimmed name; front-end validation mirrors the
   backend (1–32 chars, starts alphanumeric, `^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$`,
   no `..`).
-- **Any app**: install the highlighted suggestion if it starts with the typed
+- **Single app**: install the highlighted suggestion if it starts with the typed
   text or the user moved the highlight; otherwise install the exact typed name
   (so a typo is not silently replaced by an unrelated description match).
 
@@ -258,6 +261,41 @@ container/cloud-init phases.
   `pickIconFile()` hides the overlay for the portal chooser and
   reopens/reselects afterward; `submitIconUrl()` keeps the dialog open with
   `iconBusy` and inline errors. Empty boxes update only their card icon.
+- **Box info / rename:** `agent.update_info` edits display `name`, `tagline`
+  and multi-line `description` (limits 60/140/800 after control-character
+  stripping); app boxes may also update `command` (validated with
+  `_command_valid` inside the box). Custom/Empty definitions update their
+  `CUSTOM_DIR/<id>.json`; built-in Hermes/OpenClaw values are overridden via
+  `META_DIR/<id>.json` (`_apply_meta_override` in `_builtin_def`) and the file is
+  removed when values match `CATALOG` again. The internal id/container/workspace
+  never change; `_wire_agent()` rewrites the launcher and wrapper display name.
+  QML state: `infoOpen`, `infoBoxId`, `infoName`, `infoTagline`,
+  `infoDescription`, `infoCommand`, `infoCanCommand`, `infoError`, `infoBusy`,
+  `infoSeq`; helpers `openInfoDialog()`, `closeInfoDialog()`, `submitInfo()`,
+  `resetInfoDialogState()` (action `info`, key `m`; commit with Enter or
+  Ctrl+Enter in notes).
+- **GUI single-app polish:** `_resolve_package_command()` reads up to 12
+  `.desktop` candidates, scores them with `_desktop_entry_score()` (penalises
+  NoDisplay/Hidden/helper/config entries and prefers matching stem/Exec/Name),
+  stores `startup_wm_class` and safe `workdir` from `Path=`, and launches
+  `_open_gui(container, command, workdir)` with appended output in
+  `/root/.hako/gui.log`. `_write_desktop()` emits `StartupWMClass=` and
+  `GenericName=Single app`.
+- **Profile settings:** `DEFAULT_SETTINGS` = 4096 MiB RAM, unlimited CPU (0),
+  unlimited processes (0), swap on, autostart off. Settings persist privately at
+  `SETTINGS_FILE` (`settings.json`); `_validate_settings()` enforces integer
+  bounds (RAM 512..host MemTotal MiB, CPU 0..host cores, processes 0 or
+  64..65536, booleans), `_render_profile()` emits `limits.memory`,
+  `limits.memory.swap`, optional `limits.cpu`/`limits.processes`, and
+  `boot.autostart`. `settings.update` writes, calls `_prepare_profile(force=True)`,
+  rolls the file back if Incus errors, and clears legacy per-container
+  `boot.autostart` overrides when autostart changes. `App.qml` state:
+  `settingsOpen`, `settingsMemory`, `settingsCpu`, `settingsProcesses`,
+  `settingsSwap`, `settingsAutostart`, `settingsError`, `settingsBusy`,
+  `settingsSeq`, plus `settings`, `settingsDefaults`, `hostResources`; helpers
+  `openSettingsDialog()`, `closeSettingsDialog()`, `resetSettingsDefaults()`,
+  `submitSettings()`, `resetSettingsDialogState()` (key `,` / header Settings
+  button). Detail chips use `root.limitChips`.
 - **URL icon fetching:** `_validate_icon_url()` accepts only http/https
   (bare domains become https), rejects credentials/whitespace/backslashes and
   non-http schemes; redirects are revalidated by `_SafeRedirectHandler`.

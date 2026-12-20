@@ -54,6 +54,19 @@ Inside the box, the agent **can still**:
   commands before writing `.desktop` files. Launchers are only overwritten or
   deleted when they carry Hako's ownership markers (`X-Hako-Managed=true`,
   `Managed by hako`). Hako refuses to delete files it did not create.
+- **Box info edits are validated metadata.** Name/tagline/description are
+  control-character stripped and length-limited (60/140/800); app launch
+  commands are length-limited and checked inside the box before saving. Display
+  names change only card/launcher text; container IDs, workspace paths and
+  mounts never change. Built-in overrides use private JSON under `meta/` and are
+  removed when reset.
+- **Profile settings use a whitelisted schema only.** Settings can change
+  memory MiB (bounded 512..host RAM), CPU cores (0..host CPUs), max processes
+  (0 or 64..65536), memory swap and boot autostart; no arbitrary Incus config
+  keys are accepted. Security settings (`security.privileged=false`, idmap,
+  devices, host mounts) remain fixed in the read-only profile template. Resource
+  limits reduce accidental resource exhaustion but are not an isolation
+  boundary; swap/autostart only affect scheduling/lifecycle.
 - **Container-sourced, user-chosen and URL-fetched icons are copied in.**
   Icons are validated by format magic and size (max 4 MB; SVG scripts,
   entities and external references rejected) before conversion with

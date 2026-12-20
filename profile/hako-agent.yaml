@@ -4,9 +4,10 @@
 #   __UID__ __GID__ __RUNTIME_DIR__ __WAYLAND_DISPLAY__ __X11_SOCKET__
 #
 # Each agent gets its own full system container built from this profile:
-# Arch Linux + Omarchy repo + systemd, with Wayland/X11/Pulse proxies and a
-# 4 GiB memory ceiling. The agent works as root inside the box. Nothing from
-# the host home is mounted except the workspace folder added per container.
+# Arch Linux + Omarchy repo + systemd, with Wayland/X11/Pulse proxies and
+# resource limits from Hako Settings. The agent works as root inside the box.
+# Nothing from the host home is mounted except the workspace folder added per
+# container.
 config:
   cloud-init.vendor-data: |
     #cloud-config
@@ -95,7 +96,10 @@ config:
       - [ pacman, -S, --noconfirm, --needed, yay ]
       - [ sh, -c, "mkdir -p /root/.hako && chmod 700 /root/.hako" ]
   environment.XDG_RUNTIME_DIR: /run/user/1000
-  limits.memory: 4GiB
+  boot.autostart: "__BOOT_AUTOSTART__"
+  limits.memory: __LIMITS_MEMORY__
+  limits.memory.swap: "__LIMITS_SWAP__"
+__LIMITS_EXTRA__
 description: "Hako agent box — Arch + Omarchy repo, systemd, root inside, host sealed; Wayland/X11/Pulse proxies"
 devices:
   gpu:
