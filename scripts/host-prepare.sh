@@ -8,8 +8,51 @@ say() { printf '\n\033[1;36m▣ Hako\033[0m  %s\n' "$*"; }
 ok()  { printf '  \033[32m✓\033[0m %s\n' "$*"; }
 run() { printf '  \033[2m→ %s\033[0m\n' "$*"; "$@"; }
 pause() { read -r -p "Press Enter to close this window…" _ || true; }
+confirm() {
+  local reply
+  printf '  %s [y/N] ' "$1"
+  read -r reply || return 1
+  case "$reply" in
+    y|Y|yes|YES|Yes) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 
 say "Getting this PC ready for boxed AI agents…"
+
+target_user="${USER:-$(id -un)}"
+NEED_RELOGIN=0
+ADD_GROUP=0
+GROUP_FAILED=0
+
+# incus-admin grants full administrative control over the local Incus daemon.
+# Check whether the account already has it (possibly waiting for a fresh login)
+# and get an explicit choice before making any host changes.
+account_in_group=0
+if id -nG "$target_user" 2>/dev/null | tr ' ' '\n' | grep -qx incus-admin; then
+  account_in_group=1
+fi
+session_in_group=0
+if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx incus-admin; then
+  session_in_group=1
+fi
+if [ "$session_in_group" = "1" ]; then
+  :
+elif [ "$account_in_group" = "1" ]; then
+  NEED_RELOGIN=1
+else
+  say "Hako needs your account to be able to talk to the local Incus daemon."
+  say "incus-admin gives your desktop account full administrative control over the local Incus daemon — equivalent to root for its containers, profiles, storage and devices. Hako adds no passwordless sudo rules."
+  say "You can decline and ask an administrator to add $target_user to incus-admin or prepare Incus access for you instead."
+  if confirm "Add $target_user to the incus-admin group now? (you will log out and back in afterward)"; then
+    ADD_GROUP=1
+    NEED_RELOGIN=1
+  else
+    say "Cancelled — no changes were made. Ask an administrator to add $target_user to incus-admin or prepare Incus access, then reopen Hako."
+    pause
+    exit 0
+  fi
+fi
 
 packages=()
 for entry in \
@@ -28,7 +71,13 @@ done
 
 if [ "${#packages[@]}" -gt 0 ]; then
   say "Installing missing host packages (${packages[*]}) — Incus and the tools Hako uses on this PC…"
-  run sudo pacman -Sy --needed --noconfirm "${packages[@]}" || { say "Installing host packages failed. Close this window and check the error above."; pause; exit 1; }
+  if ! command -v omarchy-pkg-add >/dev/null 2>&1; then
+    say "Omarchy's supported package helper 'omarchy-pkg-add' was not found."
+    say "Update Omarchy first, or ask an administrator to install them manually on a fully updated system: sudo pacman -S --needed ${packages[*]}"
+    pause
+    exit 1
+  fi
+  run omarchy-pkg-add "${packages[@]}" || { say "Installing host packages failed. Close this window and check the error above."; pause; exit 1; }
   ok "Host packages installed"
 else
   ok "Incus and host tools already installed"
@@ -65,16 +114,14 @@ if ! systemctl is-enabled --quiet incus.socket 2>/dev/null || ! systemctl is-act
   ok "Incus socket enabled"
 fi
 
-# Group membership only applies to new logins; check both the account database
-# and the groups this shell actually carries.
-if ! id -nG "$USER" | tr ' ' '\n' | grep -qx incus-admin; then
-  say "Adding $USER to the incus-admin group…"
-  if sudo usermod -aG incus-admin "$USER"; then
-    ok "Added $USER to incus-admin"
+if [ "$ADD_GROUP" = "1" ]; then
+  say "Adding $target_user to the incus-admin group…"
+  if sudo usermod -aG incus-admin "$target_user"; then
+    ok "Added $target_user to incus-admin"
+  else
+    GROUP_FAILED=1
+    say "Could not add $target_user to incus-admin. Ask an administrator to add you or prepare Incus access, then reopen Hako."
   fi
-  NEED_RELOGIN=1
-else
-  NEED_RELOGIN=0
 fi
 
 # A fresh Incus install has no storage pool or default profile yet. Initialize
@@ -103,8 +150,14 @@ if command -v ufw >/dev/null 2>&1 && sudo ufw status 2>/dev/null | grep -q '^Sta
   ok "UFW allows incusbr0 (boxes get DHCP, DNS and internet; bridge stays LAN-private)"
 fi
 
+if [ "$GROUP_FAILED" = "1" ]; then
+  say "Incus access still needs an administrator — ask them to add $target_user to incus-admin or prepare Incus access, then reopen Hako."
+  pause
+  exit 1
+fi
+
 if [ "${NEED_RELOGIN:-0}" = "1" ]; then
-  say "Almost there — log out of Omarchy and log back in once so the incus-admin group takes effect."
+  say "Almost there — log out of Omarchy and log back in once so the incus-admin group takes effect in your login session."
   say "Then open Hako again (SUPER + SHIFT + K or the bar widget); the profile imports itself."
   pause
   exit 0

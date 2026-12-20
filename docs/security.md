@@ -87,18 +87,30 @@ Inside the box, the agent **can still**:
 ## Host privileges and setup
 
 - `scripts/host-prepare.sh` uses `sudo` only to:
-  - install missing host packages via signed Arch/Omarchy `pacman` repos:
-    `incus`, `imagemagick`, `librsvg`, `xdg-terminal-exec`,
-    `desktop-file-utils`, `acl`;
+  - install missing host packages through Omarchy's supported
+    `omarchy-pkg-add` workflow (signed Arch/Omarchy repos): `incus`,
+    `imagemagick`, `librsvg`, `xdg-terminal-exec`, `desktop-file-utils`,
+    `acl` — it never runs `pacman -Sy`, avoiding Arch's unsupported partial
+    upgrades;
   - add root's standard subordinate ID range (`root:1000000:1000000000`) to
     `/etc/subuid` and `/etc/subgid` if missing, and restart Incus if it was
     already running, so unprivileged containers have a working idmap;
   - enable/start `incus.socket`;
-  - add you to `incus-admin`;
+  - add you to `incus-admin` **only after explicit y/N consent** (asked before
+    any host changes; declining exits without modifying anything);
   - run `incus admin init --minimal` if Incus has no storage pool yet;
   - when UFW is active, allow traffic on the `incusbr0` bridge only (`ufw
     allow in on incusbr0` and `ufw route allow in/out on incusbr0`) so boxes
     get DHCP/DNS/internet without exposing the bridge to the LAN.
+- **`incus-admin` is an administrative trust boundary.** Membership gives your
+  desktop account full administrative control over the local Incus daemon —
+  equivalent to root for Incus containers, profiles, storage and devices
+  (including mounting host paths). Hako needs this access to manage local
+  boxes, so the setup card states the scope before setup and the script asks
+  for an explicit choice before granting it; users can decline and ask an
+  administrator to prepare Incus access instead. Hako boxes themselves remain
+  unprivileged containers, but this host-side control is separate from the
+  in-box root boundary.
 - Hako adds **no passwordless rules** and no `sudoers` entries.
 - Agent/app package installation happens **inside the box** as container root
   and requires no host privileges.

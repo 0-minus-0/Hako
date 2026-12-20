@@ -1516,6 +1516,21 @@ class QmlSafetyTests(unittest.TestCase):
                          "ufw allow in on incusbr0", "ufw route allow in on incusbr0",
                          "ufw route allow out on incusbr0"):
             self.assertIn(host_fix, script)
+        self.assertIn("omarchy-pkg-add", script)
+        self.assertNotIn("pacman -Sy", script)
+        self.assertIn("full administrative control", script)
+        self.assertIn("usermod -aG incus-admin", script)
+        self.assertLess(script.index('confirm "Add'), script.index("sudo usermod -aG incus-admin"))
+        self.assertIn("no changes were made", script)
+
+    def test_setup_screen_explains_incus_admin_scope_before_setup(self):
+        path = os.path.join(REPO, "ui", "SetupScreen.qml")
+        with open(path, "r", encoding="utf-8") as fh:
+            qml = fh.read()
+        self.assertIn("full administrative control over the local Incus daemon", qml)
+        self.assertIn("omarchy-pkg-add", qml)
+        self.assertIn("asks before adding it", qml)
+        self.assertLess(qml.index("full administrative control"), qml.index('text: "Set up Hako"'))
 
     def test_system_status_requires_host_tools(self):
         patches = [

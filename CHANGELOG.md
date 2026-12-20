@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1 — 2026-12-20
+
+### Fixed
+- **No partial-upgrade package installs**: `scripts/host-prepare.sh` now installs missing host packages through Omarchy's supported `omarchy-pkg-add` workflow instead of running `pacman -Sy`. If that Omarchy helper is missing, setup stops and asks for a fully updated system or administrator-prepared packages instead of risking a partial upgrade.
+- **Explicit `incus-admin` consent with scope**: the setup screen now explains before setup that `incus-admin` gives the desktop account full administrative control over the local Incus daemon — equivalent to root for its containers, profiles, storage and devices — and that Hako adds no passwordless sudo rules. `scripts/host-prepare.sh` asks an explicit y/N question before adding the group and exits without changing anything if declined; existing/administrator-prepared membership is respected and only needs a fresh login when the active session lacks the group.
+
 ## 1.2.0 — 2026-12-20
 
 ### Added

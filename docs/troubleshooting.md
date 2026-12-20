@@ -15,12 +15,17 @@ the `hako-agent` profile to be ready and no required host tools to be missing.
 ## Setup card says "setup needed"
 
 1. Click **Set up Hako** (or press `Enter`/`s`). The terminal script will:
-   - install missing host packages: `incus`, `imagemagick`, `librsvg`,
-     `xdg-terminal-exec`, `desktop-file-utils` and `acl`,
+   - install missing host packages through Omarchy's supported
+     `omarchy-pkg-add` workflow: `incus`, `imagemagick`, `librsvg`,
+     `xdg-terminal-exec`, `desktop-file-utils` and `acl` (never `pacman -Sy`),
    - add `root:1000000:1000000000` to `/etc/subuid` and `/etc/subgid` if missing
      (requires restarting `incus.service` if it was already running),
    - enable `incus.socket`,
-   - add you to `incus-admin`,
+   - ask explicit y/N consent before adding you to `incus-admin` — that group
+     gives your desktop account full administrative control over the local
+     Incus daemon (equivalent to root for its containers, profiles, storage
+     and devices). Declining stops setup without making changes so an
+     administrator can prepare Incus access instead,
    - initialize Incus (`incus admin init --minimal`) if no storage pool exists,
    - add UFW rules for `incusbr0` only (`allow in on incusbr0`, `route allow
      in/out on incusbr0`) when UFW is active.
@@ -44,10 +49,10 @@ the `hako-agent` profile to be ready and no required host tools to be missing.
 ### "Host tools" shows missing tools
 
 Click **Set up Hako** (`s`) and let the setup script install them. To repair
-them manually on the host instead:
+them manually on a fully updated system instead:
 
 ```bash
-sudo pacman -S --needed imagemagick librsvg xdg-terminal-exec desktop-file-utils acl
+omarchy pkg add imagemagick librsvg xdg-terminal-exec desktop-file-utils acl
 ```
 
 `setfacl` is optional; without it workspaces fall back to `0777`. Search

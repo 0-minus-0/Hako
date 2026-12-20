@@ -106,25 +106,33 @@ terminal running:
 bash ~/.config/omarchy/plugins/io.github.0-minus-0.hako/scripts/host-prepare.sh
 ```
 
-The script installs missing signed packages (`incus`, `imagemagick`, `librsvg`,
-`xdg-terminal-exec`, `desktop-file-utils`, `acl`), adds root's standard
-subordinate-ID range `root:1000000:1000000000` to `/etc/subuid` and
-`/etc/subgid` when missing (restarting `incus.service` if already running),
-enables/starts `incus.socket`, adds the user to `incus-admin`, runs
-`incus admin init --minimal` only if no storage pool exists, and when UFW is
-active allows DHCP/DNS/forwarding on `incusbr0` only. After a fresh group add,
-the user must log out of Omarchy and back in once.
+The script installs missing host packages through Omarchy's supported
+`omarchy-pkg-add` workflow (`incus`, `imagemagick`, `librsvg`,
+`xdg-terminal-exec`, `desktop-file-utils`, `acl` — never `pacman -Sy`), adds
+root's standard subordinate-ID range `root:1000000:1000000000` to
+`/etc/subuid` and `/etc/subgid` when missing (restarting `incus.service` if
+already running), enables/starts `incus.socket`, asks explicit y/N consent
+before adding the user to `incus-admin`, runs `incus admin init --minimal`
+only if no storage pool exists, and when UFW is active allows DHCP/DNS/
+forwarding on `incusbr0` only. `incus-admin` gives the desktop account full
+administrative control over the local Incus daemon (equivalent to root for
+Incus containers, profiles, storage and devices), so ask the user to confirm
+the prompt; declining exits without changing anything so an administrator can
+prepare Incus access instead. After a fresh group add, the user must log out
+of Omarchy and back in once.
 
-Manual repair commands (only after checking what is missing; never append
-duplicate subordinate-ID lines):
+Manual repair commands (only after checking what is missing and getting the
+user's explicit consent; never append duplicate subordinate-ID lines or grant
+`incus-admin` without explaining its full local Incus administrative scope):
 
 ```bash
-sudo pacman -S --needed incus imagemagick librsvg xdg-terminal-exec desktop-file-utils acl
+omarchy pkg add incus imagemagick librsvg xdg-terminal-exec desktop-file-utils acl
 printf 'root:1000000:1000000000\n' | sudo tee -a /etc/subuid
 printf 'root:1000000:1000000000\n' | sudo tee -a /etc/subgid
 systemctl is-active --quiet incus.service && sudo systemctl restart incus.service
 sudo systemctl enable --now incus.socket
-sudo usermod -aG incus-admin "$USER"
+# only with explicit user consent after explaining incus-admin scope:
+# sudo usermod -aG incus-admin "$USER"
 incus storage list || sudo incus admin init --minimal
 ```
 

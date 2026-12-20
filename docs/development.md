@@ -87,12 +87,15 @@ entrances. Continuous decorative/infinite loops run only when
 
 **Host readiness:** `system.status.ready` requires Incus reachable, the
 `hako-agent` profile ready and `tools_missing` empty. `scripts/host-prepare.sh`
-installs missing signed host packages (`incus`, `imagemagick`, `librsvg`,
-`xdg-terminal-exec`, `desktop-file-utils`, `acl`), creates root's `/etc/subuid`
-and `/etc/subgid` idmap range (`root:1000000:1000000000`) when missing
-(restarting Incus if running), enables `incus.socket`, adds the user to
-`incus-admin`, runs `incus admin init --minimal` when no storage pool exists,
-and adds UFW rules for `incusbr0` only when UFW is active.
+installs missing host packages (`incus`, `imagemagick`, `librsvg`,
+`xdg-terminal-exec`, `desktop-file-utils`, `acl`) through Omarchy's supported
+`omarchy-pkg-add` workflow (no `pacman -Sy` partial upgrade), creates root's
+`/etc/subuid` and `/etc/subgid` idmap range (`root:1000000:1000000000`) when
+missing (restarting Incus if running), enables `incus.socket`, asks explicit
+y/N consent before adding the user to `incus-admin` (explaining its full local
+Incus daemon administrative scope; declining makes no changes), runs
+`incus admin init --minimal` when no storage pool exists, and adds UFW rules for
+`incusbr0` only when UFW is active.
 
 ## Quick checks
 

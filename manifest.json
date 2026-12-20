@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.0-minus-0.hako",
   "name": "Hako",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "author": "0-minus-0",
   "license": "MIT",
   "description": "Agents & apps, each in its own full Arch Linux machine inside Incus: root inside, host home sealed, snapshots undo mistakes. Per-box RAM/CPU/processes and shared hako-agent defaults in Settings, all Incus profiles visible; one New box flow for Agent (TUI/Web UI), named Empty workbench, or any Arch/Omarchy GUI/TUI package.",

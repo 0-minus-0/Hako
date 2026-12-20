@@ -9,8 +9,10 @@ Omarchy install to your first running box.
 
 - **Omarchy 4.6+** (Arch Linux, Hyprland, Quickshell shell).
 - **Incus** — the container engine. Hako's setup script installs it if missing
-  and initializes it when it has no storage pool yet.
-- **Host tools** (checked and installed by the setup script when missing):
+  through Omarchy's supported `omarchy-pkg-add` workflow and initializes it
+  when it has no storage pool yet.
+- **Host tools** (checked and installed by the setup script via
+  `omarchy-pkg-add` when missing):
   - `incus` — container engine
   - `pacman` — package search on the host
   - `imagemagick` (`magick`) and `librsvg` (`rsvg-convert`) — launcher icon
@@ -62,14 +64,20 @@ and restarts the shell.
    
    Press **Set up Hako** (`Enter` or `s`). A floating terminal runs
    `scripts/host-prepare.sh`, which:
-   - installs missing host packages with signed `pacman` packages: `incus`,
-     `imagemagick`, `librsvg`, `xdg-terminal-exec`, `desktop-file-utils` and
-     `acl`,
+   - installs missing host packages through Omarchy's supported
+     `omarchy-pkg-add` workflow: `incus`, `imagemagick`, `librsvg`,
+     `xdg-terminal-exec`, `desktop-file-utils` and `acl` (no partial
+     `pacman -Sy` upgrade),
    - adds root's standard subordinate ID range to `/etc/subuid` and
      `/etc/subgid` if missing (needed for Incus unprivileged container idmaps)
      and restarts `incus.service` if it was already running,
    - enables/starts `incus.socket`,
-   - adds you to the `incus-admin` group,
+   - before changing anything, checks `incus-admin` membership and — if your
+     account is not already in the group — explains that `incus-admin` gives
+     your desktop account full administrative control over the local Incus
+     daemon (equivalent to root for its containers, profiles, storage and
+     devices) and asks explicit y/N consent before adding you. Declining exits
+     without changes so an administrator can prepare Incus access instead,
    - initializes Incus with `incus admin init --minimal` if it has no storage
      pool yet,
    - when UFW is active, allows DHCP/DNS/forwarding on `incusbr0` only.

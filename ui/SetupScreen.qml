@@ -103,6 +103,31 @@ Item {
       }
     }
 
+    Rectangle {
+      width: parent.width
+      height: adminNotice.implicitHeight + Style.space(18)
+      radius: Style.space(8)
+      color: Util.alpha(app.warningColor, 0.08)
+      border.width: 1
+      border.color: Util.alpha(app.warningColor, 0.38)
+
+      Text {
+        id: adminNotice
+        textFormat: Text.PlainText
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.leftMargin: Style.space(10)
+        anchors.rightMargin: Style.space(10)
+        anchors.topMargin: Style.space(9)
+        text: "If your account is not already in incus-admin, setup asks before adding it. incus-admin gives your desktop account full administrative control over the local Incus daemon — equivalent to root for its containers, profiles, storage and devices. Hako adds no passwordless sudo rules. You can decline and ask an administrator to prepare Incus access instead."
+        color: app.foreground
+        font.family: app.fontFamily
+        font.pixelSize: Style.font.caption
+        wrapMode: Text.WordWrap
+      }
+    }
+
     Row {
       anchors.horizontalCenter: parent.horizontalCenter
       spacing: Style.space(10)
@@ -131,7 +156,7 @@ Item {
       textFormat: Text.PlainText
       width: parent.width
       horizontalAlignment: Text.AlignHCenter
-      text: "The setup script installs Incus and any missing host tools, enables the Incus socket, adds you to incus-admin and initializes Incus if needed, then Hako imports its profile automatically. After a fresh group add, log out and back in once."
+      text: "Setup uses Omarchy's supported omarchy-pkg-add workflow for missing host tools, enables the Incus socket, initializes Incus if needed and imports Hako's profile automatically. If it asks before joining incus-admin, nothing is changed until you confirm; after a fresh group add, log out and back in once."
       color: app.dim
       opacity: 0.8
       font.family: app.fontFamily; font.pixelSize: Style.font.caption
