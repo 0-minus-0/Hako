@@ -28,6 +28,7 @@ scripts/install-local.sh copy plugin into Omarchy plugins dir + restart shell
 scripts/make-icons.sh   regenerate PNG icons from SVG sources
 tests/test_hako.py      portable unit tests (no Incus needed)
 docs/                   documentation
+skills/hako/SKILL.md    agent support skill for operating/diagnosing/fixing Hako
 preview.png / preview.gif marketplace preview assets
 ```
 

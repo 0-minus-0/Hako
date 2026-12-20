@@ -29,7 +29,7 @@ Omarchy install to your first running box.
 ## Install the plugin
 
 ```bash
-omarchy plugin add https://github.com/0-minus-0/hako --enable
+omarchy plugin add https://github.com/0-minus-0/Hako --enable
 ```
 
 The plugin id is `io.github.0-minus-0.hako`. Enable the **Hako** bar widget

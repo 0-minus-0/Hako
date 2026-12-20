@@ -1,0 +1,299 @@
+---
+name: hako
+description: Understand, diagnose, or repair the Hako Omarchy plugin — isolated Incus system-container boxes for AI agents and single apps. Use when Hako will not open, host setup fails, a box install/cloud-init fails, a workspace is missing or unwritable, OpenClaw/Hermes setup or gateway misbehaves, launchers/icons are stale, or someone needs safe reset/update/removal instructions.
+---
+
+# Hako support skill
+
+Hako (`io.github.0-minus-0.hako`) runs AI agents and single apps in isolated
+**unprivileged Arch Linux Incus system containers** on Omarchy 4.6+. Each box
+runs as root **inside the box**, shares only `~/Agents/<id>` at `/workspace`
+(plus optional convenience symlink `/root/workspace -> /workspace`), and keeps
+host home/config/SSH keys/browser profiles outside. Snapshots cover the box
+filesystem, not `/workspace`.
+
+Repository: <https://github.com/0-minus-0/Hako>
+
+## Safety rules for the repairing agent
+
+- **Do not delete user files, boxes, snapshots, or workspace folders without
+  explicit user confirmation.** `~/Agents/*` is never removed automatically and
+  boxes are deleted only with `incus delete --force <box>` or Hako's Remove.
+- **Preserve ownership markers.** Hako-managed launchers/wrappers carry
+  `X-Hako-Managed=true` (desktop files) or `Managed by hako` (wrappers). Never
+  delete or overwrite files lacking those markers.
+- **Do not weaken isolation** to fix a problem: no privileged containers, no
+  host-home mounts, no `security.privileged=true`, no disabling idmap/AppArmor,
+  no exposing the OpenClaw dashboard beyond `127.0.0.1`.
+- **No passwordless sudo/sudoers entries**, no download-pipe-shell installers,
+  and no arbitrary Incus config keys beyond Hako's documented resource limits.
+- **Secrets stay in the box.** Do not ask users to paste API keys into chat,
+  QML, or shell history; run agent setup wizards in a terminal inside the box.
+  Logs redact common token patterns, but still ask the user to review before
+  posting them publicly.
+- **Back up / checkpoint first.** Before rebuilding a box, remind the user to
+  keep work in `/workspace` and create a checkpoint (`c`) or copy out files.
+- Admin actions need the user's normal `sudo` confirmation. Never install
+  sudoers rules to automate them.
+
+## What is where
+
+| Path / object | Purpose |
+|---|---|
+| `~/.config/omarchy/plugins/io.github.0-minus-0.hako/` | Installed plugin (`hako.py`, `hako_core/`, `ui/`, `scripts/`, `skills/hako/SKILL.md`) |
+| `~/.local/state/hako/install.log` | UI job log (noise filtered, secrets redacted) |
+| `~/.local/state/hako/install.full.log` | Full job log (secrets redacted) |
+| `~/.local/state/hako/settings.json` | Hako `hako-agent` profile defaults |
+| `~/.local/state/hako/profile.sha256` | Last rendered profile hash |
+| `~/.local/state/hako/custom/<id>.json` | Custom app and named Empty box definitions (`empty-<slug>.json`) |
+| `~/.local/state/hako/meta/<id>.json` | Built-in agent edits (title, tagline, notes) |
+| `~/.local/state/hako/runtime/<id>.json` | Launcher paths, proxy port, cached metadata |
+| `~/.local/state/hako/icons/` | Extracted app icons and `overrides/` |
+| `~/Agents/<id>` | Host side of `/workspace` (named Empty: `~/Agents/empty-<slug>`) |
+| `~/.local/share/applications/hako-<id>.desktop` | Badged launcher (not created for named Empty boxes) |
+| `~/.local/bin/hako-<id>` | Launcher wrapper |
+| `~/.local/share/icons/hako/<id>.png` | Composited launcher icon |
+| Incus profile `hako-agent` | Shared base system, repos, GUI proxies and default limits |
+| Incus containers `hako-hermes`, `hako-openclaw`, `hako-empty-<slug>`, `hako-custom-<slug>` | Boxes |
+
+## First diagnostics (read-only)
+
+Run these before changing anything:
+
+```bash
+omarchy --version
+incus version
+incus info
+incus list --format csv -c n,s | grep '^hako-' || true
+incus profile show hako-agent
+incus storage list
+id -nG "$USER" | tr ' ' '\n' | grep -x incus-admin || true
+grep -E '^root:1000000:1000000000$' /etc/subuid /etc/subgid || true
+systemctl is-enabled incus.socket; systemctl is-active incus.socket
+sudo -n ufw status 2>/dev/null || sudo ufw status 2>/dev/null | head -20
+```
+
+Check Hako readiness without opening the UI:
+
+```bash
+H="$HOME/.config/omarchy/plugins/io.github.0-minus-0.hako/hako.py"
+printf '%s\n' '{"id":"1","method":"system.status","params":{}}' \
+  | python3 "$H" | python3 -m json.tool | head -80
+```
+
+Useful checks:
+
+```bash
+omarchy plugin validate ~/.config/omarchy/plugins/io.github.0-minus-0.hako
+tail -80 ~/.local/state/hako/install.log
+tail -80 ~/.local/state/hako/install.full.log
+```
+
+`system.status` reports `ready`, `incus_present`, `incus_ok`, `profile_ok`,
+`tools_missing` and the active job. `ready` is true only when Incus answers,
+`hako-agent` is ready and no required host tool is missing. Required host tools:
+`incus`, `pacman`, `magick`, `rsvg-convert`, `xdg-terminal-exec`,
+`update-desktop-database`; `setfacl` is checked separately as optional.
+
+## Common problems and fixes
+
+### Setup card says setup needed / Incus missing or unreachable
+
+Preferred fix: click **Set up Hako** (or press `Enter`/`s`), which opens a
+terminal running:
+
+```bash
+bash ~/.config/omarchy/plugins/io.github.0-minus-0.hako/scripts/host-prepare.sh
+```
+
+The script installs missing signed packages (`incus`, `imagemagick`, `librsvg`,
+`xdg-terminal-exec`, `desktop-file-utils`, `acl`), adds root's standard
+subordinate-ID range `root:1000000:1000000000` to `/etc/subuid` and
+`/etc/subgid` when missing (restarting `incus.service` if already running),
+enables/starts `incus.socket`, adds the user to `incus-admin`, runs
+`incus admin init --minimal` only if no storage pool exists, and when UFW is
+active allows DHCP/DNS/forwarding on `incusbr0` only. After a fresh group add,
+the user must log out of Omarchy and back in once.
+
+Manual repair commands (only after checking what is missing; never append
+duplicate subordinate-ID lines):
+
+```bash
+sudo pacman -S --needed incus imagemagick librsvg xdg-terminal-exec desktop-file-utils acl
+printf 'root:1000000:1000000000\n' | sudo tee -a /etc/subuid
+printf 'root:1000000:1000000000\n' | sudo tee -a /etc/subgid
+systemctl is-active --quiet incus.service && sudo systemctl restart incus.service
+sudo systemctl enable --now incus.socket
+sudo usermod -aG incus-admin "$USER"
+incus storage list || sudo incus admin init --minimal
+```
+
+If `create` fails with `System doesn't have a functional idmap setup`, verify
+the `root:1000000:1000000000` lines in both files and restart Incus. If boxes
+start but have no IPv4/DNS, add/verify UFW rules for `incusbr0` only:
+
+```bash
+sudo ufw allow in on incusbr0
+sudo ufw route allow in on incusbr0
+sudo ufw route allow out on incusbr0
+```
+
+### Profile failed or did not refresh
+
+Hako re-renders and re-imports `hako-agent` on each `system.status` when the
+template/host values/resources hash changes. To force it:
+
+```bash
+rm -f ~/.local/state/hako/profile.sha256
+omarchy-shell shell toggle io.github.0-minus-0.hako
+```
+
+Inspect with `incus profile show hako-agent`. Missing profile config after
+updating host uid/gid, runtime dir or display values is fixed by the forced
+refresh; broken custom Incus edits should be undone by restoring Hako's profile
+template rendering, not by weakening security keys.
+
+### Box install / cloud-init failed
+
+Read `~/.local/state/hako/install.log` first. For `cloud-init failed in ...`:
+
+```bash
+incus exec <box> -- cloud-init status --long
+incus exec <box> -- tail -60 /var/log/cloud-init-output.log
+```
+
+Confirm host network/DNS can reach `stable-mirror.omarchy.org` and
+`pkgs.omarchy.org`. After inspecting, delete only the failed box with user
+confirmation (`incus delete --force <box>`), keep the workspace, and retry from
+Hako. Only one install job runs at a time; wait or background the overlay with
+`q`.
+
+For `could not find a launch command for <pkg>`, the package installed but no
+valid `.desktop` `Exec=` or binary was found. Delete/recreate that custom box
+with an explicit **Launch command override** (for example `fastfetch`) or run
+it from an Empty box terminal.
+
+### Workspace missing, read-only, or shell starts in `/root`
+
+`/workspace` is the canonical mount of `~/Agents/<id>`. `/root/workspace ->
+/workspace` is only a convenience symlink created when absent; Hako never
+replaces a real file/directory or a different symlink. Raw `incus exec` starts
+in `/root`; Hako-launched shells/agents start in `/workspace`.
+
+Inspect:
+
+```bash
+incus config device show <box>
+getfacl ~/Agents/<id>
+incus exec <box> -- ls -ld /workspace /root/workspace
+incus exec <box> -- cat /proc/self/uid_map
+```
+
+Open the box from Hako (or press `t`/`o`) to reconcile the host folder,
+`workspace` device (`type=disk`, `source=~/Agents/<id>`, `path=/workspace`),
+ACLs while running and the `/root/workspace` alias. If an existing
+`/root/workspace` is a real file/directory or wrong symlink, leave it alone and
+tell the user; they must move/remove it before the alias can be created.
+
+### Hermes or OpenClaw setup / gateway
+
+- Hermes setup: press `s` (runs `cd /workspace && hermes setup` in a box
+  terminal). Marker `/root/.hako/setup-done` is written when the wizard exits.
+- OpenClaw setup: press `s` (runs `openclaw onboard --flow quickstart
+  --skip-daemon --skip-ui` in a box terminal). A watcher marks setup done when
+  `/root/.openclaw/openclaw.json` is written and stops the wizard.
+- OpenClaw dashboard: `o` starts the gateway on loopback `127.0.0.1:18789`,
+  publishes it through Incus proxy device `hako-ui` on a free host loopback
+  port, reads the tokenized dashboard URL with `openclaw dashboard --json`, and
+  opens the browser. Never expose it beyond `127.0.0.1`.
+- Gateway not ready / retry: inspect
+  `incus exec hako-openclaw -- bash -lc 'pgrep -af openclaw-gateway; tail -50 /var/log/hako-gateway.log'`.
+  Hako retries transient SQLite-maintenance exits for up to 120 s. Restart from
+  Hako with `g` (shown while OpenClaw is running).
+- Stale/conflicting proxy device:
+  `incus config device list <box>` then
+  `incus config device remove <box> hako-ui`; reopen with `o` and Hako picks a
+  free loopback port. Confirm inside the box that the dashboard listens on
+  loopback only.
+- Copy host settings & keys (`i`) requires `~/.hermes` or `~/.openclaw` on the
+  host and copies only known config/state entries, leaving host files untouched.
+  If no match, it reports nothing to import.
+
+### Launchers, icons or bar widget look stale
+
+```bash
+update-desktop-database ~/.local/share/applications
+touch ~/.local/share/applications/hako-*.desktop
+omarchy restart shell
+```
+
+Check `~/.local/share/applications/hako-*.desktop` carries
+`X-Hako-Managed=true`, and wrappers carry `Managed by hako`. Hako refreshes
+launcher icons/custom card icons once per icon version on `system.status`; on a
+custom box with no discoverable icon, the monogram tile is the intended
+fallback. Icon overrides live under `~/.local/state/hako/icons/overrides/`;
+**Edit box…** (`e`) previews and saves changes transactionally.
+
+### Plugin / UI issues / update
+
+```bash
+omarchy plugin validate ~/.config/omarchy/plugins/io.github.0-minus-0.hako
+omarchy plugin update io.github.0-minus-0.hako
+omarchy restart shell
+omarchy-shell shell toggle io.github.0-minus-0.hako
+```
+
+For local development from a checkout: `scripts/install-local.sh` copies into
+the plugins dir, validates and restarts the shell. If `journalctl --user`
+shows QML warnings, check `omarchy-shell shell rescanPlugins` and
+`omarchy plugin list --json`. Do not start a second Quickshell process.
+
+### Safe reset / removal (confirm with user first)
+
+Removing the plugin leaves containers and workspaces alone. To fully remove
+Hako-managed boxes/files, confirm and then run:
+
+```bash
+omarchy plugin remove io.github.0-minus-0.hako
+for c in $(incus list --format csv -c n | grep '^hako-'); do incus delete --force "$c"; done
+incus profile delete hako-agent
+grep -rlZ X-Hako-Managed ~/.local/share/applications | xargs -r0 rm
+grep -rlZ "Managed by hako" ~/.local/bin | xargs -r0 rm
+rm -rf ~/.local/state/hako ~/.local/share/icons/hako
+```
+
+`~/Agents/*` is never deleted automatically; snapshots are deleted with their
+container. Resetting only `~/.local/state/hako` recreates runtime state/hash/logs
+but does not delete boxes or workspaces.
+
+## If code changes are needed
+
+Only edit the plugin for real bugs after reproducing and confirming with the
+user. Repository layout:
+
+- `hako.py` — thin stdlib-only CLI/JSON-RPC entrypoint
+- `hako_core/config.py` — paths, catalog, defaults, tool list, constants
+- `hako_core/common.py` — validation, subprocess/Incus helpers, private state, logs/redaction
+- `hako_core/profiles.py` — host resources, profile rendering/import, profiles & overrides
+- `hako_core/containers.py` — Incus containers, snapshots, workspace device/ACL/alias
+- `hako_core/icons.py` / `apps.py` / `launchers.py` / `agents.py` / `installs.py` / `runtime.py` / `rpc.py`
+- `App.qml`, `BarWidget.qml`, `ui/` — Quickshell UI (Qt 6.12-safe, plain-text by default)
+- `profile/hako-agent.yaml`, `scripts/host-prepare.sh`, `tests/test_hako.py`
+- Contributor contract: `AGENTS.md` and `docs/development.md`
+
+Validate a fix:
+
+```bash
+python3 -B -m unittest discover -s tests
+omarchy plugin validate .
+bash -n scripts/host-prepare.sh scripts/install-local.sh
+scripts/install-local.sh
+omarchy-shell shell summon io.github.0-minus-0.hako '{}'
+```
+
+Keep backend Python standard-library only and continue driving Incus through its
+CLI. Never add download-pipe-shell installers, passwordless sudo rules,
+unvalidated container metadata, host-home mounts, or non-managed file deletion.
+For diagnostics in a bug report, include Omarchy/Incus versions, plugin
+validation output and relevant redacted logs — ask the user to review logs
+before posting them publicly.

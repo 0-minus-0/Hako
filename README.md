@@ -36,7 +36,7 @@ Hako puts each agent in a **separate Incus system container** — a real little 
 ## Install
 
 ```bash
-omarchy plugin add https://github.com/0-minus-0/hako --enable
+omarchy plugin add https://github.com/0-minus-0/Hako --enable
 ```
 
 The plugin id is `io.github.0-minus-0.hako`. After enabling, click the Hako mark in the bar (or press `SUPER + SHIFT + K` if you bind it below).
@@ -155,6 +155,16 @@ Inside the job overlay: `d` toggles the log, `c` copies it, `q` backgrounds a ru
 
 Read the full threat model and hardening details in [docs/security.md](docs/security.md).
 
+## Get help with your own AI agent
+
+Hako ships an agent support skill at [`skills/hako/SKILL.md`](skills/hako/SKILL.md). Give it to your coding agent (Claude Code, Codex, OpenCode, etc.) when you want help using, diagnosing, or repairing Hako on your machine — or paste this prompt:
+
+```text
+Read https://github.com/0-minus-0/Hako/blob/main/skills/hako/SKILL.md and use it to help me diagnose or fix Hako. Ask before deleting any box, snapshot, or workspace folder.
+```
+
+The skill includes safe read-only diagnostics, host-setup and idmap/UFW fixes, workspace/ACL checks, Hermes/OpenClaw gateway troubleshooting, update/removal steps, and contributor guidance for code fixes. Read [AGENTS.md](AGENTS.md) for the full contributor contract.
+
 ## Documentation
 
 - [Getting started](docs/getting-started.md) — requirements, first-run setup, first box, safe workflow, updating/removing.
@@ -163,6 +173,7 @@ Read the full threat model and hardening details in [docs/security.md](docs/secu
 - [Security model](docs/security.md) — what is shared, limitations, host privileges, backend hardening, safe operating advice.
 - [Troubleshooting](docs/troubleshooting.md) — Incus setup, cloud-init failures, gateway/port issues, icons, permissions, reset/diagnostics.
 - [Development](docs/development.md) — repo layout, RPC methods, adding agents, testing checklist, coding rules.
+- [Agent support skill](skills/hako/SKILL.md) — safe diagnostics and fixes to hand to your own coding agent.
 - [AGENTS.md](AGENTS.md) — contributor quick reference for coding agents.
 
 ## Optional Omarchy menu entries

@@ -3,7 +3,9 @@
 For humans and coding agents changing Hako. Read this first.
 Short version: stdlib-only backend, stable JSON-RPC method names, test through the stdin pipe, always restart the shell after edits.
 
-This repository is the canonical source and the plugin root (one plugin per repository for the Omarchy marketplace).
+This repository is the canonical source and the plugin root (one plugin per repository for the Omarchy marketplace): <https://github.com/0-minus-0/Hako>
+
+For user-facing operation and troubleshooting by another person's coding agent, point it at [`skills/hako/SKILL.md`](skills/hako/SKILL.md). This `AGENTS.md` is the contributor contract for changing Hako's source.
 
 ```bash
 python3 -m unittest discover -s tests -v   # portable checks
