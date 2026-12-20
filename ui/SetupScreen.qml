@@ -1,0 +1,135 @@
+import QtQuick
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+
+Item {
+  property var app
+  visible: !app.systemReady
+  width: parent.width
+  height: parent.height - app.headerHeight - Style.space(28) - app.contentSpacing * 2
+
+  Column {
+    anchors.centerIn: parent
+    width: Math.min(parent.width, Style.space(560))
+    spacing: Style.space(14)
+
+    Image {
+      width: Style.space(70); height: width
+      anchors.horizontalCenter: parent.horizontalCenter
+      fillMode: Image.PreserveAspectFit
+      sourceSize.width: 140; sourceSize.height: 140
+      smooth: true
+      source: String(Qt.resolvedUrl("../assets/badge.png"))
+    }
+
+    Text {
+      width: parent.width
+      horizontalAlignment: Text.AlignHCenter
+      text: "Give your agents their own computer."
+      color: app.foreground
+      font.family: app.fontFamily
+      font.pixelSize: Style.font.title
+      font.bold: true
+      wrapMode: Text.WordWrap
+    }
+
+    Text {
+      width: parent.width
+      horizontalAlignment: Text.AlignHCenter
+      text: "Hako builds each agent its own full Arch Linux machine with Incus — root inside, your home sealed. Incus is the engine; Hako sets it up once."
+      color: app.dim
+      font.family: app.fontFamily
+      font.pixelSize: Style.font.body
+      wrapMode: Text.WordWrap
+    }
+
+    Column {
+      width: parent.width
+      spacing: Style.space(7)
+
+      Repeater {
+        model: [
+          { label: "Incus installed", ok: app.system.incus_present === true,
+            detail: app.system.incus_present === true ? "" : "The container engine — installed once by the setup script" },
+          { label: "Incus reachable", ok: app.system.incus_ok === true,
+            detail: app.system.incus_ok === true ? "" : String(app.system.incus_error || "") },
+          { label: "Machine profile ready", ok: app.system.profile_ok === true,
+            detail: app.system.profile_ok === true ? "Arch + Omarchy repo, systemd, GUI proxies" : String(app.system.profile_error || "Imported automatically when Incus is reachable") },
+          { label: "Host tools", ok: (app.system.tools_missing || []).length === 0,
+            detail: (app.system.tools_missing || []).length === 0 ? "" : "Missing: " + (app.system.tools_missing || []).join(", ") }
+        ]
+        delegate: Row {
+          required property var modelData
+          width: parent.width
+          spacing: Style.space(10)
+          Rectangle {
+            width: Style.space(22); height: width; radius: width / 2
+            anchors.top: parent.top
+            color: modelData.ok ? Util.alpha(app.selectedText, 0.16) : Util.alpha(app.foreground, 0.06)
+            border.width: 1
+            border.color: modelData.ok ? Util.alpha(app.selectedText, 0.5) : app.stroke
+            Text {
+              anchors.centerIn: parent
+              text: modelData.ok ? "󰄬" : "󰄱"
+              color: modelData.ok ? app.selectedText : app.dim
+              font.family: app.fontFamily; font.pixelSize: Style.font.caption
+            }
+          }
+          Column {
+            width: parent.width - Style.space(32)
+            spacing: 1
+            Text {
+              text: modelData.label
+              color: modelData.ok ? app.foreground : app.foreground
+              font.family: app.fontFamily; font.pixelSize: Style.font.body
+              font.bold: !modelData.ok
+            }
+            Text {
+              visible: String(modelData.detail || "") !== ""
+              width: parent.width
+              text: String(modelData.detail || "")
+              color: app.dim
+              font.family: app.fontFamily; font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+          }
+        }
+      }
+    }
+
+    Row {
+      anchors.horizontalCenter: parent.horizontalCenter
+      spacing: Style.space(10)
+      Button {
+        text: "Set up Hako"
+        iconText: "s"
+        fontFamily: app.fontFamily
+        fontSize: Style.font.body
+        foreground: app.selectedText
+        selected: true
+        bordered: true
+        onClicked: app.runHostSetup()
+      }
+      Button {
+        text: "Recheck"
+        iconText: "r"
+        fontFamily: app.fontFamily
+        fontSize: Style.font.body
+        foreground: app.foreground
+        bordered: true
+        onClicked: app.refreshAll()
+      }
+    }
+
+    Text {
+      width: parent.width
+      horizontalAlignment: Text.AlignHCenter
+      text: "The setup script installs or initializes Incus, adds you to incus-admin, then Hako imports its profile automatically. After a fresh group add, log out and back in once."
+      color: app.dim
+      opacity: 0.8
+      font.family: app.fontFamily; font.pixelSize: Style.font.caption
+      wrapMode: Text.WordWrap
+    }
+  }
+}

@@ -18,9 +18,9 @@ Hako puts each agent in a **separate Incus system container** — a real little 
 - **Only one folder is shared.** Every box gets `~/Agents/<agent>` mounted at `/workspace` (writable from both sides with ACLs), and **nothing else from your home**. Your real home is not mounted.
 - **Every agent gets its own machine.** Node 26 here, Python there, Electron, databases, daemons: nothing conflicts with your host or with another agent.
 - **Named Empty boxes when you just need a machine.** **New box → Empty box** asks for a name and builds `hako-empty-<name>` with workspace `~/Agents/empty-<name>` — a clean Arch workbench with `git`, Node.js, npm, Python, pip, `base-devel`, `yay`, OpenSSH and ripgrep. No agent, no wizard: press `t` and use root inside it. Create as many named boxes as you like; checkpoints undo mistakes.
-- **Search, don't guess package names.** **New box → Single app** (or press `a`) and type — Hako searches Arch and Omarchy package names *and* descriptions as you type, with repo/version/description in a keyboard-friendly picker, then installs **just that one package** and adds a badged launcher. GUI apps launch on your desktop through the box's Wayland/X11 proxy (and log to `/root/.hako/gui.log` inside the box). Hermes, OpenClaw and custom boxes each get their own real icon (with the Hako badge on their launcher), and any boxed agent, app or Empty box can use your own image or auto-fetch a website icon via **Change icon…** (`e`).
+- **Search, don't guess package names.** **New box → Single app** (or press `a`) and type — Hako searches Arch and Omarchy package names *and* descriptions as you type, with repo/version/description in a keyboard-friendly picker, then installs **just that one package** and adds a badged launcher. GUI apps launch on your desktop through the box's Wayland/X11 proxy (and log to `/root/.hako/gui.log` inside the box). Every card carries a clear type badge — `Agent · TUI`, `Agent · Web UI`, `GUI app`, `TUI app` or `Empty box` — so you can see at a glance how each box opens. Hermes, OpenClaw and custom boxes each get their own real icon (with the Hako badge on their launcher), and any boxed agent, app or Empty box can use your own image or auto-fetch a website icon via **Change icon…** (`e`).
 - **Rename and annotate any box.** Press `m` (**Edit box info…**) to change the display name, tagline and description/notes (plus the launch command for app boxes). The launcher updates automatically; the internal container and workspace names stay stable.
-- **Tune box resources.** Press `,` or click **Settings** for the shared `hako-agent` profile: RAM limit, CPU cores, max processes, swap and start-on-boot. Security isolation settings stay fixed.
+- **Tune box resources.** Press `,` or click **Settings** for the shared `hako-agent` profile: RAM limit, CPU cores, max processes, swap and start-on-boot. These are **per-box** limits applied to every Hako box (3 GiB means each box gets 3 GiB, not 3 GiB shared total); the dialog explains this and can show the effective profile limits. Security isolation settings stay fixed.
 - **Snapshots undo mistakes.** Press `c` for a checkpoint before letting an agent go wild; `R` restores it in one click. Workspace files are kept. (See it in the demo: wreck the box, restore, everything back.)
 - **One click to use.** Box it → the agent's official setup wizard opens in a terminal *inside the box* → Hako adds a badged launcher to `SUPER + SPACE` and the Omarchy menu. Keys and config never touch your host or Hako's UI.
 - **Works on any Omarchy PC.** Hako's setup card checks Incus and prepares it: installs/initializes it once, adds you to `incus-admin`, imports/updates the `hako-agent` profile automatically (uid/gid and Wayland/X11 sockets templated for that host), then you are done.
@@ -55,7 +55,7 @@ o.bind("SUPER + SHIFT + K", "Hako", "omarchy-shell shell toggle io.github.0-minu
 | **Hermes** | Hermes Agent (`hermes-desktop` + upstream runtime pinned to the package's commit). TUI chat, memory, skills, cron, gateway. `s` runs `hermes setup` inside the box. |
 | **OpenClaw** | OpenClaw gateway + Control UI (`openclaw` package seed, private Node under `/root/.openclaw`). `s` runs the onboarding wizard; `o` starts the gateway and opens the dashboard on `127.0.0.1` through a loopback-only Incus proxy. |
 | **Empty box** | Named clean Arch workbench (`hako-empty-<slug>`, workspace `~/Agents/empty-<slug>`) with `git`, Node.js, npm, Python, pip, `base-devel`, `yay`, OpenSSH and ripgrep. No agent, no wizard: `Enter`/`t` opens a root terminal at `/workspace`. Create multiple named boxes; each is saved in `~/.local/state/hako/custom/`. |
-| **Single app** | **New box → Single app** (or `a`), type a package name or keyword (for example `opencode`, `btop`, `browser`, `editor`). Hako suggests matches from the Arch / Omarchy repos; pick one to build `hako-custom-<name>`, extract its real icon, validate its launch command and add a badged launcher. GUI packages launch directly through the box's Wayland/X11 proxy; terminal apps open in a box terminal. Apps that reject root get their compatibility env automatically (Zed: `ZED_ALLOW_ROOT=true`). |
+| **Single app** | **New box → Single app** (or `a`), type a package name or keyword (for example `opencode`, `btop`, `browser`, `editor`). Hako suggests matches from the Arch / Omarchy repos; pick one to build `hako-custom-<name>`, extract its real icon, validate its launch command and add a badged launcher. GUI packages launch directly through the box's Wayland/X11 proxy; terminal apps open in a box terminal. Apps that reject root get their compatibility env automatically (Zed: `ZED_ALLOW_ROOT=true`). Cards and the detail drawer label the kind: `GUI app`, `TUI app` or `Agent`. |
 
 When a box is created, these launchers appear automatically (except for named Empty boxes):
 
@@ -71,6 +71,8 @@ When a box is created, these launchers appear automatically (except for named Em
 | ![Boxes](assets/screenshots/panel.png) | ![New box chooser](assets/screenshots/newbox.png) |
 | **Live, moving progress** | **Boxed ✓** |
 | ![Progress](assets/screenshots/progress.png) | ![Done](assets/screenshots/result.png) |
+| **Settings — shared profile & resources** | |
+| ![Settings](assets/screenshots/settings.png) | |
 
 ## Keys
 
@@ -93,7 +95,7 @@ Hako is mouse-friendly — every card, action row, snapshot button and dialog is
 | `w` | Open the workspace folder on the host |
 | `e` | Change the selected box icon (reset to default in the dialog) |
 | `m` | Edit the selected box name, tagline, notes and app launch command |
-| `,` | Settings — shared profile resource limits |
+| `,` | Settings — shared profile resource limits (shown per box, with profile preview) |
 | `g` | Start / stop the OpenClaw gateway |
 | `c` | Checkpoint now (Incus snapshot) |
 | `R` | Restore the last checkpoint |
@@ -117,7 +119,7 @@ Inside the job overlay: `d` toggles the log, `c` copies it, `q` backgrounds a ru
                                                              └──────────────────────────────┘
 ```
 
-- `App.qml` (overlay) and `BarWidget.qml` each own a long-lived `hako.py` process over newline-delimited JSON (`lib/rpc.js`). Method names are the contract; see [AGENTS.md](AGENTS.md) and [docs/development.md](docs/development.md).
+- `App.qml` (overlay controller + `ui/` components) and `BarWidget.qml` each own a long-lived `hako.py` process over newline-delimited JSON (`lib/rpc.js`). `hako.py` is the CLI/RPC entrypoint over stdlib-only `hako_core/` modules; `ui/` holds the card, drawer, dialog and overlay components. Method names are the contract; see [AGENTS.md](AGENTS.md) and [docs/development.md](docs/development.md).
 - **Profiles:** `profile/hako-agent.yaml` is rendered by `hako.py` with the host's real uid/gid, `XDG_RUNTIME_DIR`, Wayland display, X11 socket and the resource limits saved in Hako Settings, then created/updated in Incus automatically. It gives each box Arch + the Omarchy repository + keyring, `yay`, systemd, configurable RAM/CPU/process/swap limits (default 4 GiB RAM) and Wayland/X11/Pulse proxy devices.
 - **Containers:** built from `images:archlinux/cloud`, named `hako-<agent>`, with `boot.autostart` from Settings (default off). Everything inside runs as root via `incus exec … -- bash -lc …` (login shell applies `/etc/profile` GUI variables).
 - **Workspace:** `incus config device add <box> workspace disk source=~/Agents/<agent> path=/workspace`, with default ACLs so both the host user and the container's root can read/write the same files.

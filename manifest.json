@@ -17,7 +17,7 @@
   },
   "barWidget": {
     "displayName": "Hako",
-    "description": "Boxed AI agents count with a live dot; opens Hako — your agents, in a box.",
+    "description": "Boxed agents & apps count; opens Hako — your agents, in a box.",
     "category": "AI",
     "aliases": [
       "hako",

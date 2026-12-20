@@ -3,10 +3,23 @@
 ## Repository layout
 
 ```
-App.qml                 overlay UI (main panel, dialogs, overlays)
-BarWidget.qml           bar widget (logo, count, running dot, tooltip)
+App.qml                 overlay controller: state, RPC, keys, header, grid shell, footer, confirm
+ui/*.qml                overlay components (BoxCard, DetailDrawer, SetupScreen, dialogs, overlays)
+BarWidget.qml           bar widget (compact badge, boxed count, tooltip; no dot)
 manifest.json           Omarchy plugin manifest
-hako.py                 stdlib-only JSON-RPC backend
+hako.py                 thin stdlib-only CLI / JSON-RPC entrypoint
+hako_core/              backend modules (stdlib only, no third-party packages)
+  config.py             paths, tool discovery, catalog, defaults, constants
+  common.py             subprocess/Incus helpers, validation, private JSON, logs/jobs
+  profiles.py           host resources, settings validation, profile render/import
+  containers.py         Incus containers, snapshots, workspace ACL sharing
+  icons.py              icon validation/fetch/cache/badge/monogram/overrides
+  apps.py               package search, .desktop parsing, command detection/env
+  launchers.py          wrapper/desktop writers, migrations, icon refresh
+  agents.py             catalog/custom/meta definitions, rows, box-info edits
+  installs.py           Hermes/OpenClaw/app/Empty box install pipeline
+  runtime.py            open/setup/terminal/browser/gateway/GUI launch
+  rpc.py                RPC handlers + _METHODS catalogue
 lib/rpc.js              QML JSON-RPC client
 profile/hako-agent.yaml Incus profile template
 assets/                 Hako mark/badge, agent icons (Hermes, OpenClaw, Empty box), screenshots
@@ -18,10 +31,36 @@ docs/                   documentation
 preview.png / preview.gif marketplace preview assets
 ```
 
+## Backend modules
+
+`hako.py` imports all `hako_core` modules, copies their `__all__` names into
+the module namespace for compatibility, and owns `_handle()` plus the CLI.
+Modules are layered: `config` → `common` → `profiles`/`containers`/`icons`/
+`apps` → `launchers`/`agents` → `installs`/`runtime` → `rpc`. `profiles` only
+imports `containers` inside the two best-effort helper bodies that need it,
+avoiding a cycle with `containers._ensure_container()`. Path constants are read
+through `config.*` at call time so tests and runtime can patch them safely.
+
+## QML components
+
+`App.qml` keeps overlay state, helpers, key routing, RPC bridge, header, the
+boxes grid shell, footer and confirm dialog. Components live in `ui/`:
+
+- `ActionRow.qml`, `FactRow.qml`, `BoxCard.qml`, `DetailDrawer.qml`
+- `SetupScreen.qml`, `ProgressOverlay.qml`, `WorkingOverlay.qml`, `HelpOverlay.qml`
+- `NewBoxDialog.qml`, `SettingsDialog.qml`, `InfoDialog.qml`, `IconDialog.qml`
+
+Each component declares `property var app` and is instantiated with `app: root`
+(inside `DetailDrawer`, children receive `app: detailCard.app`). Components keep
+internal field ids and expose `focusFirstField()`, `focusAdd()`/`focusEmpty()`
+or `editingText` as needed so the root key catcher can stay disabled while
+typing. Dialog/asset paths resolve inside `ui/` with `../assets/...` or through
+`app.*` helpers.
+
 ## Quick checks
 
 ```bash
-python3 -m py_compile hako.py
+python3 -m py_compile hako.py hako_core/*.py
 python3 -m unittest discover -s tests -v
 omarchy plugin validate .
 bash -n scripts/host-prepare.sh
@@ -77,10 +116,10 @@ All requests: `{"id": "<str>", "method": "<name>", "params": {...}}`.
 | Method | Params | Returns |
 |---|---|---|
 | `ping` | — | `{ok: true}` |
-| `system.status` | — | Incus/tool/profile readiness, `ready`, current `job`, current `settings`, `settings_defaults` and `host` resources; auto-renders/imports profile, refreshes icons and migrates terminal/root-GUI commands |
+| `system.status` | — | Incus/tool/profile readiness, `ready`, current `job`, current `settings`, `defaults`, `host` resources and `profile` summary; auto-renders/imports profile, refreshes icons and migrates terminal/root-GUI commands |
 | `system.host_setup` | — | starts `scripts/host-prepare.sh` in a floating terminal |
-| `settings.get` | — | `{settings, defaults, host}` for profile resource limits |
-| `settings.update` | `{memory_mib?, cpu_cores?, max_processes?, swap?, autostart?}` | validates against host, writes settings, re-renders/updates `hako-agent` profile (rolls back on error); returns settings + profile result |
+| `settings.get` | — | `{settings, defaults, host, profile}` for shared profile resource limits |
+| `settings.update` | `{memory_mib?, cpu_cores?, max_processes?, swap?, autostart?}` | validates against host, writes settings, re-renders/updates `hako-agent` profile (rolls back on error); returns `{settings, defaults, host, profile, profile_result}` |
 | `packages.search` | `{query, limit?}` | `{query, results: [{name, repo, version, description, installed}]}` |
 | `agents.list` | — | built-in + custom agent rows |
 | `agent.install` | `{id:"hermes"\|"openclaw"}`, `{id:"empty", name}` or `{id:"custom", package, command?}` | starts background box job |
@@ -100,13 +139,17 @@ All requests: `{"id": "<str>", "method": "<name>", "params": {...}}`.
 | `log.tail` | `{lines}` | `{text}` (clamped 1..1500, redacted) |
 
 Agent row fields: `id, name, vendor, tagline, description, builtin, container,
-type, icon, boxed, exists, status, ipv4, configured, gateway, mem_anon,
-mem_file, mem_current, workspace, workspace_exists, snapshots, has_host_config,
-package, command`. `type` is `tui`, `gui` or `empty`.
+type, kind, kind_label, mode, mode_label, badge_label, icon, boxed, exists,
+status, ipv4, configured, gateway, mem_anon, mem_file, mem_current, workspace,
+workspace_exists, snapshots, has_host_config, package, command`. `type` is
+`tui`, `gui` or `empty`. `_box_kind(defn)` derives `kind` (`agent`, `gui_app`,
+`tui_app`, `empty`), `kind_label` (`Agent`, `GUI app`, `TUI app`, `Empty box`),
+`mode` (`tui`, `gui`, `web`, `shell`), `mode_label` and `badge_label` (`Agent ·
+TUI`, `Agent · Web UI`, `GUI app`, `TUI app`, `Empty box`).
 
 ## Adding a built-in agent
 
-Add an entry to `CATALOG` in `hako.py`:
+Add an entry to `CATALOG` in `hako_core/config.py`:
 
 ```python
 "myagent": {
@@ -178,8 +221,9 @@ If the agent has no setup wizard, make sure actions don't offer one and
   (requires `rsvg-convert`; it also uses ImageMagick for previews). Check at
   512/128/64/48/40/24/22 px on dark and light backgrounds.
 - `App.qml` resolves assets relative to the plugin via `Qt.resolvedUrl(".")`;
-  the plugin folder name is never hard-coded. Main-page logos render
-  `assets/badge.png` directly (colored tile, no tinting).
+  components under `ui/` use `../assets/...` or `app.pluginDir`; the plugin
+  folder name is never hard-coded. Main-page logos render `assets/badge.png`
+  directly (colored tile, no tinting).
 - The bar uses `BarIconButton` with Omarchy's `Style.bar.iconSlot/iconCanvas/
   iconSize` geometry. Its colored `bar-mark.svg` is held at ~10px inside the
   12px visual icon target by a transparent 19px optical anchor; the boxed count
@@ -192,8 +236,8 @@ If the agent has no setup wizard, make sure actions don't offer one and
 
 ## Adding UI strings / dialog behavior
 
-The single **New box** dialog lives near the end of the `PanelWindow` in
-`App.qml`. Its visible entry point is the `New box` button in the boxes-grid
+The single **New box** dialog lives in `ui/NewBoxDialog.qml` (controller state
+and helpers remain in `App.qml`; the dialog receives `app: root`). Its visible entry point is the `New box` button in the boxes-grid
 header (`n` opens the dialog, `a` opens it directly on Single app); the old
 separate add/empty placeholder cards and dialogs were removed. Relevant state:
 `createOpen`, `createMode` (`agent` | `empty` | `app`), `createAgentSel`,
@@ -293,15 +337,21 @@ container/cloud-init phases.
   bounds (RAM 512..host MemTotal MiB, CPU 0..host cores, processes 0 or
   64..65536, booleans), `_render_profile()` emits `limits.memory`,
   `limits.memory.swap`, optional `limits.cpu`/`limits.processes`, and
-  `boot.autostart`. `settings.update` writes, calls `_prepare_profile(force=True)`,
-  rolls the file back if Incus errors, and clears legacy per-container
-  `boot.autostart` overrides when autostart changes. `App.qml` state:
-  `settingsOpen`, `settingsMemory`, `settingsCpu`, `settingsProcesses`,
-  `settingsSwap`, `settingsAutostart`, `settingsError`, `settingsBusy`,
-  `settingsSeq`, plus `settings`, `settingsDefaults`, `hostResources`; helpers
+  `boot.autostart`. `_profile_limit_lines()` builds the read-only Settings
+  preview and `_profile_summary()` returns profile name, usage counts, preview
+  lines and the `incus profile show` hint. `settings.update` writes, calls
+  `_prepare_profile(force=True)`, rolls the file back if Incus errors, and clears
+  legacy per-container `boot.autostart` overrides when autostart changes; its
+  result keeps `profile` as the summary and adds `profile_result` for the
+  prepare result. `App.qml` state: `settingsOpen`, `settingsMemory`,
+  `settingsCpu`, `settingsProcesses`, `settingsSwap`, `settingsAutostart`,
+  `settingsError`, `settingsBusy`, `settingsSeq`, `settingsShowProfile`, plus
+  `settings`, `settingsDefaults`, `hostResources` and `profile`; helpers
   `openSettingsDialog()`, `closeSettingsDialog()`, `resetSettingsDefaults()`,
   `submitSettings()`, `resetSettingsDialogState()` (key `,` / header Settings
-  button). Detail chips use `root.limitChips`.
+  button). `ui/SettingsDialog.qml` explains that limits are shared per-box
+  limits on profile `hako-agent`, labels fields as per box, and shows the
+  expandable profile limits. Detail chips use `root.limitChips`.
 - **URL icon fetching:** `_validate_icon_url()` accepts only http/https
   (bare domains become https), rejects credentials/whitespace/backslashes and
   non-http schemes; redirects are revalidated by `_SafeRedirectHandler`.
@@ -338,7 +388,7 @@ container/cloud-init phases.
 
 ## Testing checklist for changes
 
-1. `python3 -m py_compile hako.py`
+1. `python3 -m py_compile hako.py hako_core/*.py`
 2. `python3 -m unittest discover -s tests -v`
 3. `omarchy plugin validate .`
 4. `scripts/install-local.sh` (restarts the shell; long-lived bridge processes

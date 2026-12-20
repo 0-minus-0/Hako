@@ -141,7 +141,8 @@ its primary action is disabled; use Empty box or Single app.
   background process with `StartupWMClass` recorded and output appended to
   `/root/.hako/gui.log`); otherwise TUI (`--attach`, opened in a terminal). The
   `.desktop` `Path=` working directory is used when it is a safe absolute path,
-  otherwise `/workspace`.
+  otherwise `/workspace`. Cards and detail show the resulting kind indicator:
+  `Agent · TUI`, `Agent · Web UI`, `GUI app`, `TUI app` or `Empty box`.
 - **Icon**: extracted from the box into `~/.local/state/hako/icons/<box>.png`,
   else fetched automatically from the package desktop `URL=` / `pacman -Si`
   homepage (same website icon discovery as **Change icon…**), else a monogram
@@ -215,12 +216,18 @@ snapshots are never renamed.
 
 ### Profile settings & resource limits
 
-Press `,` or click **Settings** in the header. The **Profile & resources**
-dialog edits the shared `hako-agent` Incus profile:
+![Shared profile settings](../assets/screenshots/settings.png)
 
-- **RAM limit (MiB)** — default 4096 (4 GiB), bounded by host RAM.
-- **CPU cores** — `0` = unlimited, or 1..host CPU cores (`limits.cpu`).
-- **Max processes** — `0` = unlimited, or 64..65536 (`limits.processes`).
+Press `,` or click **Settings** in the header. The **Shared profile &
+resources** dialog edits the shared `hako-agent` Incus profile. Every Hako box
+uses the same profile, so the values are **per-box limits applied to all boxes**
+(for example RAM 3072 MiB gives each box its own 3 GiB cap, not 3 GiB shared
+total). Hako has no per-box override UI. The dialog shows the profile name,
+box/running counts and an expandable **Show profile** read-only limits preview.
+
+- **RAM limit per box (MiB)** — default 4096 (4 GiB), 512..host RAM.
+- **CPU cores per box** — `0` = unlimited, or 1..host CPU cores (`limits.cpu`).
+- **Max processes per box** — `0` = unlimited, or 64..65536 (`limits.processes`).
 - **Allow swap** — `limits.memory.swap`.
 - **Start on boot** — `boot.autostart` (default off; legacy per-box overrides
   are cleared so existing boxes inherit the profile value).

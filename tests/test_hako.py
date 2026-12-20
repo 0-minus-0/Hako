@@ -12,6 +12,10 @@ from unittest import mock
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 import hako  # noqa: E402
+from hako_core import agents as hako_agents, apps as hako_apps, common as hako_common  # noqa: E402
+from hako_core import config as hako_config, containers as hako_containers  # noqa: E402
+from hako_core import icons as hako_icons, launchers as hako_launchers  # noqa: E402
+from hako_core import profiles as hako_profiles, rpc as hako_rpc, runtime as hako_runtime  # noqa: E402
 
 
 class ValidationTests(unittest.TestCase):
@@ -109,14 +113,14 @@ class ValidationTests(unittest.TestCase):
 class BoxInfoTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self._saved = (hako.META_DIR, hako.CUSTOM_DIR)
-        hako.META_DIR = os.path.join(self.tmp.name, "meta")
-        hako.CUSTOM_DIR = os.path.join(self.tmp.name, "custom")
-        os.makedirs(hako.META_DIR)
-        os.makedirs(hako.CUSTOM_DIR)
+        self._saved = (hako_config.META_DIR, hako_config.CUSTOM_DIR)
+        hako_config.META_DIR = os.path.join(self.tmp.name, "meta")
+        hako_config.CUSTOM_DIR = os.path.join(self.tmp.name, "custom")
+        os.makedirs(hako_config.META_DIR)
+        os.makedirs(hako_config.CUSTOM_DIR)
 
     def tearDown(self):
-        hako.META_DIR, hako.CUSTOM_DIR = self._saved
+        hako_config.META_DIR, hako_config.CUSTOM_DIR = self._saved
         self.tmp.cleanup()
 
     def test_info_field_validation(self):
@@ -131,7 +135,7 @@ class BoxInfoTests(unittest.TestCase):
 
     def test_builtin_override_roundtrip_and_reset(self):
         base = dict(hako.CATALOG["hermes"])
-        with mock.patch.object(hako, "_wire_agent") as wire:
+        with mock.patch.object(hako_agents, "_wire_agent") as wire:
             updated = hako._update_box_info("hermes", {
                 "name": "My Hermes", "tagline": "My tagline", "description": "Line 1\nLine 2",
             })
@@ -139,16 +143,16 @@ class BoxInfoTests(unittest.TestCase):
         self.assertEqual(updated["name"], "My Hermes")
         self.assertEqual(hako._get_def("hermes")["tagline"], "My tagline")
         self.assertEqual(hako._get_def("hermes")["description"], "Line 1\nLine 2")
-        self.assertTrue(os.path.exists(os.path.join(hako.META_DIR, "hermes.json")))
-        with mock.patch.object(hako, "_wire_agent"):
+        self.assertTrue(os.path.exists(os.path.join(hako_config.META_DIR, "hermes.json")))
+        with mock.patch.object(hako_agents, "_wire_agent"):
             hako._update_box_info("hermes", {
                 "name": base["name"], "tagline": base["tagline"], "description": base["description"],
             })
-        self.assertFalse(os.path.exists(os.path.join(hako.META_DIR, "hermes.json")))
+        self.assertFalse(os.path.exists(os.path.join(hako_config.META_DIR, "hermes.json")))
         self.assertEqual(hako._get_def("hermes")["name"], "Hermes")
 
     def test_custom_app_info_and_launch_command_update(self):
-        path = os.path.join(hako.CUSTOM_DIR, "custom-demo.json")
+        path = os.path.join(hako_config.CUSTOM_DIR, "custom-demo.json")
         defn = {
             "id": "custom-demo", "name": "demo", "tagline": "Boxed package · demo",
             "description": "Demo", "type": "gui", "package": "demo", "command": "demo",
@@ -156,8 +160,8 @@ class BoxInfoTests(unittest.TestCase):
         }
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(defn, fh)
-        with mock.patch.object(hako, "_command_valid", return_value=True) as valid, \
-             mock.patch.object(hako, "_wire_agent") as wire:
+        with mock.patch.object(hako_agents, "_command_valid", return_value=True) as valid, \
+             mock.patch.object(hako_agents, "_wire_agent") as wire:
             updated = hako._update_box_info("custom-demo", {
                 "name": "Demo App", "tagline": "New tag", "description": "New notes",
                 "command": "demo --safe-flag",
@@ -169,7 +173,7 @@ class BoxInfoTests(unittest.TestCase):
         saved = hako._read_json(path, {})
         self.assertEqual(saved["name"], "Demo App")
         self.assertEqual(saved["command"], "demo --safe-flag")
-        with mock.patch.object(hako, "_command_valid", return_value=False):
+        with mock.patch.object(hako_agents, "_command_valid", return_value=False):
             with self.assertRaises(hako.SandboxError):
                 hako._update_box_info("custom-demo", {"name": "Broken", "command": "missing"})
         self.assertEqual(hako._read_json(path, {})["name"], "Demo App")
@@ -199,8 +203,8 @@ class GuiAppTests(unittest.TestCase):
                 return 0, desktops.get(args[-1], ""), ""
             raise AssertionError("unexpected incus call: %r" % (args,))
 
-        with mock.patch.object(hako, "_incus", side_effect=fake_incus), \
-             mock.patch.object(hako, "_command_valid", return_value=True):
+        with mock.patch.object(hako_apps, "_incus", side_effect=fake_incus), \
+             mock.patch.object(hako_apps, "_command_valid", return_value=True):
             command, app_type, meta = hako._resolve_package_command("hako-custom-demo", "demo")
         self.assertEqual(command, "/usr/bin/demo")
         self.assertEqual(app_type, "gui")
@@ -209,7 +213,7 @@ class GuiAppTests(unittest.TestCase):
         self.assertEqual(meta.get("Path"), "/opt/demo")
 
     def test_open_gui_uses_safe_workdir_and_logs(self):
-        with mock.patch.object(hako, "_container_root", return_value=(0, "", "")) as root:
+        with mock.patch.object(hako_runtime, "_container_root", return_value=(0, "", "")) as root:
             hako._open_gui("hako-demo", "demo --flag", "/opt/demo")
         inner = root.call_args.args[1]
         self.assertIn("cd /opt/demo", inner)
@@ -220,7 +224,7 @@ class GuiAppTests(unittest.TestCase):
         self.assertEqual(hako._safe_workdir("relative", "/workspace"), "/workspace")
 
     def test_open_gui_normalizes_leading_env_assignments(self):
-        with mock.patch.object(hako, "_container_root", return_value=(0, "", "")) as root:
+        with mock.patch.object(hako_runtime, "_container_root", return_value=(0, "", "")) as root:
             hako._open_gui("hako-custom-zed", "ZED_ALLOW_ROOT=true zeditor --new")
         self.assertIn("setsid nohup env ZED_ALLOW_ROOT=true zeditor --new", root.call_args.args[1])
 
@@ -233,7 +237,7 @@ class GuiRootCompatTests(unittest.TestCase):
             seen.append(args)
             return 0, "ok\n", ""
 
-        with mock.patch.object(hako, "_incus", side_effect=fake_incus):
+        with mock.patch.object(hako_apps, "_incus", side_effect=fake_incus):
             self.assertTrue(hako._command_valid("hako-demo", "env ZED_ALLOW_ROOT=true zeditor --new"))
             self.assertTrue(hako._command_valid("hako-demo", "ZED_ALLOW_ROOT=true /usr/bin/demo"))
             self.assertFalse(hako._command_valid("hako-demo", "env ZED_ALLOW_ROOT=true"))
@@ -262,8 +266,8 @@ class GuiRootCompatTests(unittest.TestCase):
                 return 0, desktops.get(args[-1], ""), ""
             raise AssertionError("unexpected incus call: %r" % (args,))
 
-        with mock.patch.object(hako, "_incus", side_effect=fake_incus), \
-             mock.patch.object(hako, "_command_valid", return_value=True):
+        with mock.patch.object(hako_apps, "_incus", side_effect=fake_incus), \
+             mock.patch.object(hako_apps, "_command_valid", return_value=True):
             command, app_type, _meta = hako._resolve_package_command("hako-custom-zed", "zed")
         self.assertEqual(command, "env ZED_ALLOW_ROOT=true zeditor")
         self.assertEqual(app_type, "gui")
@@ -281,8 +285,8 @@ class GuiRootCompatTests(unittest.TestCase):
                     "package": "zed", "command": "zeditor", "builtin": False,
                     "container": "hako-custom-zed",
                 }, fh)
-            with mock.patch.object(hako, "CUSTOM_DIR", custom), \
-                 mock.patch.object(hako, "RUNTIME_DIR", runtime):
+            with mock.patch.object(hako_config, "CUSTOM_DIR", custom), \
+                 mock.patch.object(hako_config, "RUNTIME_DIR", runtime):
                 self.assertTrue(hako._migrate_root_gui_commands())
                 self.assertFalse(hako._migrate_root_gui_commands())
             with open(path, encoding="utf-8") as fh:
@@ -303,10 +307,10 @@ class GuiRootCompatTests(unittest.TestCase):
                     "package": "zed", "command": "zeditor", "builtin": False,
                     "container": "hako-custom-zed",
                 }, fh)
-            with mock.patch.object(hako, "CUSTOM_DIR", custom), \
-                 mock.patch.object(hako, "RUNTIME_DIR", os.path.join(tmp, "runtime")), \
-                 mock.patch.object(hako, "_command_valid", return_value=True) as valid, \
-                 mock.patch.object(hako, "_wire_agent"):
+            with mock.patch.object(hako_config, "CUSTOM_DIR", custom), \
+                 mock.patch.object(hako_config, "RUNTIME_DIR", os.path.join(tmp, "runtime")), \
+                 mock.patch.object(hako_agents, "_command_valid", return_value=True) as valid, \
+                 mock.patch.object(hako_agents, "_wire_agent"):
                 updated = hako._update_box_info("custom-zed", {"command": "zeditor --new"})
             valid.assert_called_once_with(
                 "hako-custom-zed", "env ZED_ALLOW_ROOT=true zeditor --new")
@@ -315,7 +319,7 @@ class GuiRootCompatTests(unittest.TestCase):
 
 class ProfileTests(unittest.TestCase):
     def test_render_profile_replaces_every_placeholder(self):
-        with mock.patch.object(hako, "_load_settings", return_value=dict(hako.DEFAULT_SETTINGS)):
+        with mock.patch.object(hako_profiles, "_load_settings", return_value=dict(hako.DEFAULT_SETTINGS)):
             rendered = hako._render_profile()
         for token in ("__UID__", "__GID__", "__RUNTIME_DIR__", "__WAYLAND_DISPLAY__", "__X11_SOCKET__",
                       "__LIMITS_MEMORY__", "__LIMITS_SWAP__", "__LIMITS_EXTRA__", "__BOOT_AUTOSTART__"):
@@ -335,7 +339,7 @@ class ProfileTests(unittest.TestCase):
             "memory_mib": 3072, "cpu_cores": 2, "max_processes": 2048,
             "swap": False, "autostart": True,
         }
-        with mock.patch.object(hako, "_load_settings", return_value=settings):
+        with mock.patch.object(hako_profiles, "_load_settings", return_value=settings):
             rendered = hako._render_profile()
         self.assertIn("limits.memory: 3GiB", rendered)
         self.assertIn('limits.memory.swap: "false"', rendered)
@@ -350,7 +354,7 @@ class ProfileTests(unittest.TestCase):
             "memory_mib": 6144, "cpu_cores": 0, "max_processes": 0,
             "swap": True, "autostart": False,
         }
-        with mock.patch.object(hako, "_load_settings", return_value=settings):
+        with mock.patch.object(hako_profiles, "_load_settings", return_value=settings):
             rendered = hako._render_profile()
         self.assertIn("limits.memory: 6GiB", rendered)
         self.assertNotIn("limits.cpu:", rendered)
@@ -360,14 +364,19 @@ class ProfileTests(unittest.TestCase):
 class SettingsTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self._saved = (hako.SETTINGS_FILE, hako._host_resources, hako._containers_map)
-        hako.SETTINGS_FILE = os.path.join(self.tmp.name, "settings.json")
+        self._saved = (
+            hako_config.SETTINGS_FILE,
+            hako_profiles._host_resources,
+            hako_containers._containers_map,
+        )
+        hako_config.SETTINGS_FILE = os.path.join(self.tmp.name, "settings.json")
         self.host = {"cpus": 16, "memory_bytes": 32 * 1024 ** 3, "memory_mib": 32768}
-        hako._host_resources = lambda: dict(self.host)
-        hako._containers_map = lambda: {}
+        hako_profiles._host_resources = lambda: dict(self.host)
+        hako_containers._containers_map = lambda: {}
 
     def tearDown(self):
-        hako.SETTINGS_FILE, hako._host_resources, hako._containers_map = self._saved
+        (hako_config.SETTINGS_FILE, hako_profiles._host_resources,
+         hako_containers._containers_map) = self._saved
         self.tmp.cleanup()
 
     def test_settings_defaults_and_roundtrip(self):
@@ -380,7 +389,7 @@ class SettingsTests(unittest.TestCase):
             "memory_mib": 8192, "cpu_cores": 4, "max_processes": 2048,
             "swap": False, "autostart": True,
         })
-        hako._write_private(hako.SETTINGS_FILE, json.dumps(values))
+        hako._write_private(hako_config.SETTINGS_FILE, json.dumps(values))
         self.assertEqual(hako._load_settings(), values)
 
     def test_settings_validation_rejects_bad_values(self):
@@ -405,9 +414,9 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(partial["cpu_cores"], 2)
 
     def test_settings_update_applies_profile_and_clears_autostart_override(self):
-        hako._write_private(hako.SETTINGS_FILE, json.dumps(dict(hako.DEFAULT_SETTINGS)))
-        with mock.patch.object(hako, "_prepare_profile", return_value={"ok": True, "updated": True}) as prep, \
-             mock.patch.object(hako, "_clear_launch_autostart_overrides") as clear:
+        hako._write_private(hako_config.SETTINGS_FILE, json.dumps(dict(hako.DEFAULT_SETTINGS)))
+        with mock.patch.object(hako_rpc, "_prepare_profile", return_value={"ok": True, "updated": True}) as prep, \
+             mock.patch.object(hako_rpc, "_clear_launch_autostart_overrides") as clear:
             res = hako.rpc_settings_update({
                 "memory_mib": 2048, "cpu_cores": 1, "max_processes": 1024,
                 "swap": False, "autostart": True,
@@ -428,7 +437,7 @@ class SettingsTests(unittest.TestCase):
             "memory_mib": 3072, "cpu_cores": 2, "max_processes": 2048,
             "swap": False, "autostart": True,
         }
-        with mock.patch.object(hako, "_containers_map", return_value={
+        with mock.patch.object(hako_containers, "_containers_map", return_value={
             "hako-a": {"status": "running"},
             "hako-b": {"status": "stopped"},
         }):
@@ -476,8 +485,8 @@ class SettingsTests(unittest.TestCase):
 
     def test_settings_update_rolls_back_when_profile_update_fails(self):
         previous = dict(hako.DEFAULT_SETTINGS)
-        hako._write_private(hako.SETTINGS_FILE, json.dumps(previous))
-        with mock.patch.object(hako, "_prepare_profile", side_effect=[hako.SandboxError("incus failed"), {"ok": True}]):
+        hako._write_private(hako_config.SETTINGS_FILE, json.dumps(previous))
+        with mock.patch.object(hako_rpc, "_prepare_profile", side_effect=[hako.SandboxError("incus failed"), {"ok": True}]):
             with self.assertRaises(hako.SandboxError):
                 hako.rpc_settings_update({"memory_mib": 2048})
         self.assertEqual(hako._load_settings(), previous)
@@ -602,30 +611,30 @@ class LauncherOwnershipTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         base = self.tmp.name
-        self._saved = (hako.APPS_DIR, hako.BIN_DIR, hako.ICON_DIR)
-        hako.APPS_DIR = os.path.join(base, "applications")
-        hako.BIN_DIR = os.path.join(base, "bin")
-        hako.ICON_DIR = os.path.join(base, "icons")
-        os.makedirs(hako.APPS_DIR)
-        os.makedirs(hako.BIN_DIR)
-        os.makedirs(hako.ICON_DIR)
+        self._saved = (hako_config.APPS_DIR, hako_config.BIN_DIR, hako_config.ICON_DIR)
+        hako_config.APPS_DIR = os.path.join(base, "applications")
+        hako_config.BIN_DIR = os.path.join(base, "bin")
+        hako_config.ICON_DIR = os.path.join(base, "icons")
+        os.makedirs(hako_config.APPS_DIR)
+        os.makedirs(hako_config.BIN_DIR)
+        os.makedirs(hako_config.ICON_DIR)
 
     def tearDown(self):
-        hako.APPS_DIR, hako.BIN_DIR, hako.ICON_DIR = self._saved
+        hako_config.APPS_DIR, hako_config.BIN_DIR, hako_config.ICON_DIR = self._saved
         self.tmp.cleanup()
 
     def test_unowned_desktop_is_not_removed(self):
-        path = os.path.join(hako.APPS_DIR, "hako-hermes.desktop")
+        path = os.path.join(hako_config.APPS_DIR, "hako-hermes.desktop")
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("[Desktop Entry]\nName=Someone else\nExec=/bin/true\n")
         hako._remove_launcher("hermes")
         self.assertTrue(os.path.exists(path))
 
     def test_managed_desktop_is_removed(self):
-        path = os.path.join(hako.APPS_DIR, "hako-hermes.desktop")
+        path = os.path.join(hako_config.APPS_DIR, "hako-hermes.desktop")
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("[Desktop Entry]\nName=Hermes (Hako)\nX-Hako-Managed=true\n")
-        wrapper = os.path.join(hako.BIN_DIR, "hako-hermes")
+        wrapper = os.path.join(hako_config.BIN_DIR, "hako-hermes")
         with open(wrapper, "w", encoding="utf-8") as fh:
             fh.write("#!/bin/bash\n# Managed by hako — test\nexit 0\n")
         removed = hako._remove_launcher("hermes")
@@ -638,7 +647,7 @@ class LauncherOwnershipTests(unittest.TestCase):
             "id": "custom-x", "name": "Evil\nExec=/bin/sh", "tagline": "line1\nline2",
             "type": "gui", "container": "hako-custom-x",
         }
-        icon = os.path.join(hako.ICON_DIR, "custom-x.png")
+        icon = os.path.join(hako_config.ICON_DIR, "custom-x.png")
         open(icon, "w").close()
         path = hako._write_desktop("custom-x", defn, icon)
         with open(path, encoding="utf-8") as fh:
@@ -652,7 +661,7 @@ class LauncherOwnershipTests(unittest.TestCase):
                 self.assertIn("Exec=/bin/sh", line)  # neutralized on the Name line
 
     def test_remove_launcher_ignores_unowned_wrapper(self):
-        wrapper = os.path.join(hako.BIN_DIR, "hako-x")
+        wrapper = os.path.join(hako_config.BIN_DIR, "hako-x")
         with open(wrapper, "w", encoding="utf-8") as fh:
             fh.write("#!/bin/bash\necho user file\n")
         hako._remove_launcher("x")
@@ -663,7 +672,7 @@ class LauncherOwnershipTests(unittest.TestCase):
             "id": "hermes", "name": "Hermes", "tagline": "Test", "type": "tui",
             "container": "hako-hermes",
         }
-        icon = os.path.join(hako.ICON_DIR, "hermes.png")
+        icon = os.path.join(hako_config.ICON_DIR, "hermes.png")
         open(icon, "w").close()
         path = hako._write_desktop("hermes", defn, icon)
         with open(path, encoding="utf-8") as fh:
@@ -676,7 +685,7 @@ class LauncherOwnershipTests(unittest.TestCase):
             "id": "custom-demo", "name": "Demo", "tagline": "Single app", "type": "gui",
             "container": "hako-custom-demo", "startup_wm_class": "Demo",
         }
-        icon = os.path.join(hako.ICON_DIR, "custom-demo.png")
+        icon = os.path.join(hako_config.ICON_DIR, "custom-demo.png")
         open(icon, "w").close()
         path = hako._write_desktop("custom-demo", defn, icon)
         with open(path, encoding="utf-8") as fh:
@@ -691,12 +700,12 @@ class IconOverrideTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         base = self.tmp.name
-        self._saved = hako.ICON_OVERRIDE_DIR
-        hako.ICON_OVERRIDE_DIR = os.path.join(base, "overrides")
-        os.makedirs(hako.ICON_OVERRIDE_DIR)
+        self._saved = hako_config.ICON_OVERRIDE_DIR
+        hako_config.ICON_OVERRIDE_DIR = os.path.join(base, "overrides")
+        os.makedirs(hako_config.ICON_OVERRIDE_DIR)
 
     def tearDown(self):
-        hako.ICON_OVERRIDE_DIR = self._saved
+        hako_config.ICON_OVERRIDE_DIR = self._saved
         self.tmp.cleanup()
 
     def test_icon_payload_validation(self):
@@ -822,7 +831,7 @@ class IconOverrideTests(unittest.TestCase):
         self.assertIn("google.com/s2/favicons", icons[3])
 
     def test_resolve_icon_direct_url(self):
-        with mock.patch.object(hako, "_http_get", return_value=(self.VALID_PNG, "image/png", "https://cdn.example.com/icon.png")):
+        with mock.patch.object(hako_icons, "_http_get", return_value=(self.VALID_PNG, "image/png", "https://cdn.example.com/icon.png")):
             ext, raw, source = hako._resolve_icon_from_url("https://cdn.example.com/icon.png")
         self.assertEqual(ext, "png")
         self.assertEqual(raw, self.VALID_PNG)
@@ -838,7 +847,7 @@ class IconOverrideTests(unittest.TestCase):
                 return self.VALID_PNG, "image/png", url
             raise hako.SandboxError("not found")
 
-        with mock.patch.object(hako, "_http_get", side_effect=fake_get):
+        with mock.patch.object(hako_icons, "_http_get", side_effect=fake_get):
             ext, raw, source = hako._resolve_icon_from_url("https://example.com/page")
         self.assertEqual(ext, "png")
         self.assertEqual(raw, self.VALID_PNG)
@@ -854,7 +863,7 @@ class IconOverrideTests(unittest.TestCase):
                 return self.VALID_PNG, "image/png", url
             raise hako.SandboxError("not found")
 
-        with mock.patch.object(hako, "_http_get", side_effect=fake_get):
+        with mock.patch.object(hako_icons, "_http_get", side_effect=fake_get):
             ext, raw, source = hako._resolve_icon_from_url("https://example.com")
         self.assertEqual(ext, "png")
         self.assertEqual(source, "https://example.com/apple-touch-icon.png")
@@ -867,27 +876,27 @@ class IconOverrideTests(unittest.TestCase):
                 return page, "text/html", "https://example.com/"
             raise hako.SandboxError("not found")
 
-        with mock.patch.object(hako, "_http_get", side_effect=fake_get):
+        with mock.patch.object(hako_icons, "_http_get", side_effect=fake_get):
             with self.assertRaises(hako.SandboxError) as ctx:
                 hako._resolve_icon_from_url("https://example.com")
         self.assertIn("dashboard-icons", str(ctx.exception))
 
     def test_package_icon_fallback_order(self):
-        with mock.patch.object(hako, "_extract_package_icon", return_value="/pkg.png"):
+        with mock.patch.object(hako_icons, "_extract_package_icon", return_value="/pkg.png"):
             self.assertEqual(hako._resolve_package_card_icon("c", "pkg", {}, "id"), "/pkg.png")
-        with mock.patch.object(hako, "_extract_package_icon", return_value=""), \
-             mock.patch.object(hako, "_fetch_package_site_icon", return_value="/site.png"):
+        with mock.patch.object(hako_icons, "_extract_package_icon", return_value=""), \
+             mock.patch.object(hako_icons, "_fetch_package_site_icon", return_value="/site.png"):
             self.assertEqual(hako._resolve_package_card_icon("c", "pkg", {}, "id"), "/site.png")
-        with mock.patch.object(hako, "_extract_package_icon", return_value=""), \
-             mock.patch.object(hako, "_fetch_package_site_icon", return_value=""), \
-             mock.patch.object(hako, "_monogram_icon", return_value="/mono.png"):
+        with mock.patch.object(hako_icons, "_extract_package_icon", return_value=""), \
+             mock.patch.object(hako_icons, "_fetch_package_site_icon", return_value=""), \
+             mock.patch.object(hako_icons, "_monogram_icon", return_value="/mono.png"):
             self.assertEqual(hako._resolve_package_card_icon("c", "pkg", {}, "id"), "/mono.png")
 
     def test_override_lookup_and_reset_cleanup(self):
         defn = {"id": "hermes", "icon": "/default/hermes.png"}
         self.assertEqual(hako._box_icon_effective(defn), "/default/hermes.png")
-        first = os.path.join(hako.ICON_OVERRIDE_DIR, "hermes-aaaa.png")
-        second = os.path.join(hako.ICON_OVERRIDE_DIR, "hermes-bbbb.png")
+        first = os.path.join(hako_config.ICON_OVERRIDE_DIR, "hermes-aaaa.png")
+        second = os.path.join(hako_config.ICON_OVERRIDE_DIR, "hermes-bbbb.png")
         for path in (first, second):
             with open(path, "wb") as fh:
                 fh.write(self.VALID_PNG)

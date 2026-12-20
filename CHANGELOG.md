@@ -3,8 +3,11 @@
 ## 1.2.0 — 2026-12-20
 
 ### Added
+- **Box type badges**: Cards and the detail drawer show `Agent · TUI` (Hermes), `Agent · Web UI` (OpenClaw), `GUI app`, `TUI app` or `Empty box` using new `kind`/`mode`/`badge_label` row fields.
+- **Shared profile clarity in Settings**: the dialog explains that `hako-agent` applies one per-box limit to every box (not a shared pool or a single-box override), labels fields “per box”, shows box usage and an expandable read-only **Show profile** limits preview, and fixes the `defaults` payload binding for Reset defaults.
+- **Split large files for maintainability**: `hako.py` is now a thin CLI/RPC entrypoint over `hako_core/` modules (`config`, `common`, `profiles`, `containers`, `icons`, `apps`, `launchers`, `agents`, `installs`, `runtime`, `rpc`), and `App.qml` renders extracted `ui/` components (cards, detail drawer, setup screen, dialogs, overlays). `scripts/install-local.sh` copies the new directories.
 - **Box rename & info editor**: **Edit box info…** (`m`) dialog for display name, tagline, multi-line description/notes and (for app boxes) validated launch command; built-in overrides stored in `~/.local/state/hako/meta/<id>.json`, custom/empty defs updated in place, launchers rewritten, internal IDs/containers/workspaces unchanged.
-- **Settings → Profile & resources** (`,` key or header button): RAM limit, CPU cores, max processes, swap and boot autostart for the shared `hako-agent` profile, validated/persisted in `settings.json`, applied live where Incus supports it, with Reset defaults and rollback on profile error.
+- **Settings → Shared profile & resources** (`,` key or header button): RAM limit per box, CPU cores, max processes, swap and boot autostart for the shared `hako-agent` profile, validated/persisted in `settings.json`, applied live where Incus supports it, with Reset defaults, rollback on profile error, usage counts and a read-only profile preview.
 - **Single-app polish**: **Any app** is now **Single app**; better `.desktop` selection/scoring, `StartupWMClass` and `Path` support, GUI launch logging to `/root/.hako/gui.log`.
 - **One New box flow**: a single **New box** button in the boxes-grid header (`n`; `a` opens the same dialog directly on Single app) replaces the separate Add and Empty cards/dialogs. The chooser has three tabs:
   - **Agent box** (`1`) — Hermes / OpenClaw rows with icons, taglines and *Already boxed* status; boxes the selected unboxed agent.

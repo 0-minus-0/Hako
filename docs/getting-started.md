@@ -20,7 +20,8 @@ Omarchy install to your first running box.
   - `acl` (`setfacl`) — shared workspace permissions; Hako falls back to `0777`
     if `setfacl` is missing
 - **Disk / memory**: each box starts around 1–2 GiB on disk and defaults to a
-  4 GiB RAM cap (adjustable in **Settings**, `,`). A box is built from
+  4 GiB per-box RAM cap (adjustable in **Settings**, `,`; the shared profile
+  applies the same per-box limit to every box). A box is built from
   `images:archlinux/cloud` in about 30–90 seconds on a normal connection
   (Hermes adds a few minutes for its runtime).
 
@@ -99,9 +100,11 @@ and restarts the shell.
   highlighted/exact package, or double-click a suggestion. Hako creates
   `hako-custom-<package>`, installs just that package, detects a launch command
   and icon, and adds a badged launcher. GUI apps open through the box's
-  Wayland/X11 proxy; terminal apps open in a box terminal. Because boxes run
-  apps as root, Hako automatically adds documented root overrides for apps that
-  need them (Zed uses `ZED_ALLOW_ROOT=true`).
+  Wayland/X11 proxy; terminal apps open in a box terminal. Cards and the detail
+  drawer label the box kind (`Agent · TUI`, `Agent · Web UI`, `GUI app`,
+  `TUI app`, `Empty box`). Because boxes run apps as root, Hako automatically
+  adds documented root overrides for apps that need them (Zed uses
+  `ZED_ALLOW_ROOT=true`).
 
 The install progress overlay shows every stage, a live detail line and log,
 and a progress bar that keeps moving — a solid fill for measured steps plus a

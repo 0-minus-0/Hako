@@ -1,0 +1,464 @@
+"""Hako backend: rpc."""
+
+import hashlib
+import html
+import json
+import os
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from . import config
+from .config import SandboxError
+from .common import *  # noqa: F401,F403
+from .profiles import *  # noqa: F401,F403
+from .containers import *  # noqa: F401,F403
+from .icons import *  # noqa: F401,F403
+from .apps import *  # noqa: F401,F403
+from .agents import *  # noqa: F401,F403
+from .launchers import *  # noqa: F401,F403
+from .installs import *  # noqa: F401,F403
+from .runtime import *  # noqa: F401,F403
+
+
+def rpc_ping(params):
+    return {"ok": True}
+
+
+def _settings_payload():
+    host = _host_resources()
+    settings = _load_settings()
+    return {
+        "settings": settings,
+        "defaults": dict(config.DEFAULT_SETTINGS),
+        "host": host,
+        "profile": _profile_summary(settings),
+    }
+
+
+def rpc_settings_get(params):
+    return _settings_payload()
+
+
+def rpc_settings_update(params):
+    previous = _load_settings()
+    updated = _validate_settings(params if isinstance(params, dict) else {}, base=previous)
+    _write_private(config.SETTINGS_FILE, json.dumps(updated, indent=2))
+    try:
+        prepared = _prepare_profile(force=True)
+    except Exception:
+        try:
+            _write_private(config.SETTINGS_FILE, json.dumps(previous, indent=2))
+            _prepare_profile(force=True)
+        except Exception:  # noqa: BLE001 — best-effort rollback
+            pass
+        raise
+    if updated.get("autostart") != previous.get("autostart"):
+        _clear_launch_autostart_overrides()
+    payload = _settings_payload()
+    payload["profile_result"] = prepared
+    return payload
+
+
+def rpc_system_status(params):
+    have_bin = bool(shutil.which("incus"))
+    incus_ok, incus_err = _incus_available() if have_bin else (False, "incus is not installed")
+    info = {
+        "incus_present": have_bin,
+        "incus_ok": incus_ok,
+        "incus_error": incus_err,
+        "tools_missing": _missing_tools(),
+        "uid": os.getuid(),
+        "profile": config.PROFILE,
+        "profile_ok": False,
+        "profile_updated": False,
+        "profile_error": "",
+        "ready": False,
+        "job": _job_snapshot(),
+    }
+    info.update(_settings_payload())
+    if incus_ok:
+        try:
+            prepared = _prepare_profile()
+            info["profile_ok"] = bool(prepared.get("ok"))
+            info["profile_updated"] = bool(prepared.get("updated"))
+        except Exception as exc:  # noqa: BLE001
+            info["profile_error"] = str(exc)
+        try:
+            info["icons_refreshed"] = _refresh_icons_if_needed()
+        except Exception:  # noqa: BLE001 — icon refresh is best-effort
+            info["icons_refreshed"] = False
+        try:
+            info["launchers_migrated"] = _migrate_terminal_launchers()
+        except Exception:  # noqa: BLE001 — launcher migration is best-effort
+            info["launchers_migrated"] = False
+        try:
+            info["root_gui_env_migrated"] = _migrate_root_gui_commands()
+        except Exception:  # noqa: BLE001 — command migration is best-effort
+            info["root_gui_env_migrated"] = False
+    info["ready"] = bool(info["incus_ok"] and info["profile_ok"])
+    return info
+
+
+def rpc_system_host_setup(params):
+    script = os.path.join(config.PLUGIN_DIR, "scripts", "host-prepare.sh")
+    if not os.path.exists(script):
+        raise SandboxError("host setup script missing")
+    _spawn_terminal("TUI.hako.hostsetup", "Hako · Incus setup", ["bash", script])
+    return {"started": True}
+
+
+def rpc_agents_list(params):
+    containers = _containers_map()
+    rows = []
+    for defn in _all_defs():
+        try:
+            rows.append(_agent_row(defn, containers))
+        except Exception:  # noqa: BLE001
+            continue
+    return rows
+
+
+def _begin_job(agent_id, name, container, empty=False):
+    """Seed the job synchronously so the UI can show progress immediately."""
+    install_step = "Installing base tools" if empty else "Installing " + str(name)
+    final_step = "Wiring workspace" if empty else "Wiring launcher"
+    _log_reset()
+    _set_job(
+        running=True, agent=agent_id, name=str(name), container=container, phase="prepare",
+        steps=_steps(["Preparing", "Container: " + container, install_step, final_step]),
+        step="Preparing", progress=0.0, success=None, message="",
+        detail="Checking Incus profile %s…" % config.PROFILE,
+        started=int(time.time()), finished=0,
+    )
+
+
+def rpc_agent_install(params):
+    agent_id = str(params.get("id", "")).strip()
+    if agent_id == "empty":
+        raw_name = str(params.get("name", "")).strip()
+        if not _valid_empty_name(raw_name):
+            raise SandboxError("Empty box name must be 1–32 characters: letters, numbers, spaces or . _ -")
+        defn = _empty_def_for_name(raw_name)
+        if (os.path.exists(os.path.join(config.CUSTOM_DIR, "%s.json" % defn["id"]))
+                or _container_state(defn["container"])["exists"]):
+            raise SandboxError("an empty box named \"%s\" already exists" % defn["name"])
+        if _job_snapshot()["running"]:
+            raise SandboxError("another box job is already running")
+        _begin_job(defn["id"], defn["name"], defn["container"], empty=True)
+        threading.Thread(target=_do_install, args=("empty", {
+            "empty": True, "name": raw_name,
+        }), daemon=True).start()
+        return {"started": True, "id": defn["id"]}
+    if agent_id == "custom":
+        package = str(params.get("package", "")).strip()
+        if not _valid_pkg(package):
+            raise SandboxError("package name must be a valid Arch package (lowercase, no spaces)")
+        if not _job_snapshot()["running"]:
+            custom_id = "custom-" + _slug_for(package)
+            _begin_job(custom_id, package, config.PREFIX + custom_id)
+            threading.Thread(target=_do_install, args=("custom", {
+                "custom": True, "package": package,
+                "command": str(params.get("command", "")).strip(),
+            }), daemon=True).start()
+            return {"started": True, "id": custom_id}
+        raise SandboxError("another box job is already running")
+    defn = _get_def(agent_id)
+    if _container_state(defn["container"])["exists"]:
+        raise SandboxError("%s is already boxed" % defn["name"])
+    if _job_snapshot()["running"]:
+        raise SandboxError("another box job is already running")
+    _begin_job(agent_id, defn["name"], defn["container"], empty=defn.get("type") == "empty")
+    threading.Thread(target=_do_install, args=(agent_id, {}), daemon=True).start()
+    return {"started": True, "id": agent_id}
+
+
+def rpc_agent_setup(params):
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    if not defn.get("setup_cmd"):
+        raise SandboxError("%s has no setup wizard" % defn.get("name", agent_id))
+    _ensure_started(defn["container"])
+    _ensure_clipboard_tools_async(defn["container"])
+    _spawn_setup_terminal(agent_id, defn)
+    return {"started": True, "id": agent_id}
+
+
+def rpc_agent_open(params):
+    agent_id = str(params.get("id", "")).strip()
+    return _open_rpc(agent_id)
+
+
+def rpc_agent_open_cli(params):
+    return _open_rpc(str(params.get("id", "")).strip())
+
+
+def rpc_agent_shell(params):
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    container = defn["container"]
+    _ensure_started(container)
+    _ensure_clipboard_tools_async(container)
+    name = _clean_meta(defn.get("name", agent_id), 60)
+    _spawn_terminal(
+        "TUI.hako.shell",
+        "%s · box shell" % name,
+        [config.INCUS, "exec", container, "--", "bash", "-lc", "cd /workspace && exec bash"],
+    )
+    return {"started": True}
+
+
+def rpc_agent_workspace(params):
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    path = _workspace_path(agent_id)
+    os.makedirs(path, exist_ok=True)
+    _spawn_detached([config.XDG_OPEN, path])
+    return {"path": path}
+
+
+def rpc_packages_search(params):
+    query = str(params.get("query", "")).strip().lower()
+    if len(query) < 2:
+        return {"query": query, "results": []}
+    if not _valid_search(query):
+        raise SandboxError("search needs 2+ lowercase letters, digits or . _ + -")
+    try:
+        limit = int(params.get("limit", 6))
+    except (TypeError, ValueError):
+        limit = 6
+    limit = max(1, min(limit, 12))
+    return {"query": query, "results": _pacman_search(query, limit)}
+
+
+def rpc_agent_gateway(params):
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    action = str(params.get("action", "status")).strip()
+    container = defn["container"]
+    _ensure_started(container)
+    if action == "start":
+        _ensure_gateway(container)
+    elif action == "stop":
+        _container_root(container, "pkill -f 'openclaw-gatewa[y]' || true", timeout=20)
+        time.sleep(1)
+    return {"gateway": _gateway_running(container)}
+
+
+def rpc_agent_snapshot(params):
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    container = defn["container"]
+    action = str(params.get("action", "list")).strip()
+    name = str(params.get("name", "")).strip()
+    if not _container_state(container)["exists"]:
+        raise SandboxError("box does not exist")
+    if action == "list":
+        return {"snapshots": _snapshots(container)}
+    if action == "create":
+        if not name:
+            name = "checkpoint-" + time.strftime("%Y%m%d-%H%M%S")
+        if not _valid_snapshot(name):
+            raise SandboxError("invalid checkpoint name")
+        rc, out, err = _incus(["snapshot", "create", container, name], timeout=300)
+        if rc != 0:
+            raise SandboxError("checkpoint failed: %s" % (err or out).strip())
+        return {"snapshots": _snapshots(container), "created": name}
+    if not _valid_snapshot(name):
+        raise SandboxError("invalid checkpoint name")
+    if action == "delete":
+        rc, out, err = _incus(["snapshot", "delete", container, name], timeout=120)
+        if rc != 0:
+            raise SandboxError("delete checkpoint failed: %s" % (err or out).strip())
+        return {"snapshots": _snapshots(container)}
+    if action == "restore":
+        state = _container_state(container)
+        was_running = state["status"] == "running"
+        if was_running:
+            rc, out, err = _incus(["stop", container], timeout=180)
+            if rc != 0:
+                raise SandboxError("stop before restore failed: %s" % (err or out).strip())
+        rc, out, err = _incus(["snapshot", "restore", container, name], timeout=600)
+        if rc != 0:
+            if was_running:
+                _incus(["start", container], timeout=180)
+            raise SandboxError("restore failed: %s" % (err or out).strip())
+        if was_running:
+            _incus(["start", container], timeout=180)
+        return {"snapshots": _snapshots(container), "restored": name}
+    raise SandboxError("unknown snapshot action: %s" % action)
+
+
+def rpc_agent_import_host(params):
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    container = defn["container"]
+    _ensure_started(container)
+    rel = defn.get("host_config") or ""
+    if not rel or agent_id not in ("hermes", "openclaw"):
+        raise SandboxError("%s has no host config to import" % defn.get("name", agent_id))
+    src = os.path.join(config.HOME, rel)
+    if not os.path.isdir(src):
+        raise SandboxError("no %s folder on this PC" % rel)
+    if agent_id == "hermes":
+        names = ["config.yaml", ".env", "SOUL.md", "USER.md", "MEMORY.md", "memories",
+                 "skills", "cron", "plugins", "sessions", "state.db", "projects.db"]
+    else:
+        names = ["openclaw.json", "credentials", "credentials.json", "agents", "memory",
+                 "workspace", "devices", "identity", "skills"]
+    members = ["%s/%s" % (rel, name) for name in names if os.path.exists(os.path.join(src, name))]
+    if not members:
+        raise SandboxError("nothing to import from ~/%s" % rel)
+    excludes = ["--exclude=node_modules", "--exclude=logs", "--exclude=cache",
+                "--exclude=browser", "--exclude=*.log"]
+    tar = subprocess.Popen(["tar", "-C", config.HOME] + excludes + ["-cf", "-"] + members,
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    inc = subprocess.Popen([config.INCUS, "exec", container, "--", "tar", "-xf", "-", "-C", "/root"],
+                           stdin=tar.stdout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if tar.stdout:
+        tar.stdout.close()
+    inc_rc = inc.wait()
+    tar.wait()
+    if inc_rc != 0:
+        raise SandboxError("importing host config failed")
+    _container_root(container, "mkdir -p /root/.hako && touch %s" % config.SETUP_MARKER, timeout=20)
+    if agent_id == "openclaw":
+        _ensure_gateway(container)
+    return {"imported": True, "from": src}
+
+
+def _icon_rpc_target(params):
+    agent_id = str((params or {}).get("id", "")).strip()
+    defn = _get_def(agent_id)
+    if not _container_state(defn["container"])["exists"]:
+        raise SandboxError("box does not exist")
+    return agent_id, defn
+
+
+def rpc_agent_pick_icon(params):
+    agent_id, defn = _icon_rpc_target(params)
+    title = "Choose an icon for %s" % _clean_meta(defn.get("name", agent_id), 60)
+    src = _pick_image_file(title)
+    if not src:
+        return {"id": agent_id, "canceled": True}
+    _apply_custom_icon(agent_id, defn, src)
+    result = _refresh_box_icon(defn)
+    result.update({"id": agent_id, "canceled": False})
+    return result
+
+
+def rpc_agent_set_icon_url(params):
+    agent_id, defn = _icon_rpc_target(params)
+    value = str((params or {}).get("url", "")).strip()
+    if not value:
+        raise SandboxError("enter an icon URL or website URL")
+    ext, raw, source = _resolve_icon_from_url(value)
+    _apply_custom_icon_bytes(agent_id, defn, ext, raw)
+    result = _refresh_box_icon(defn)
+    result.update({"id": agent_id, "source": source})
+    return result
+
+
+def rpc_agent_update_info(params):
+    params = params if isinstance(params, dict) else {}
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    if not _container_state(defn["container"])["exists"]:
+        raise SandboxError("box does not exist")
+    updated = _update_box_info(agent_id, params)
+    return {
+        "id": agent_id,
+        "name": updated.get("name", agent_id),
+        "tagline": updated.get("tagline", ""),
+        "description": updated.get("description", ""),
+        "command": updated.get("command", ""),
+    }
+
+
+def rpc_agent_reset_icon(params):
+    agent_id, defn = _icon_rpc_target(params)
+    _remove_override_icons(agent_id)
+    result = _refresh_box_icon(defn)
+    result.update({"id": agent_id})
+    return result
+
+
+def rpc_agent_remove(params):
+    agent_id = str(params.get("id", "")).strip()
+    if not _valid_id(agent_id):
+        raise SandboxError("invalid agent id")
+    defn = _get_def(agent_id)
+    container = defn["container"]
+    removed = []
+    removed += _remove_launcher(agent_id)
+    if _container_state(container)["exists"]:
+        rc, out, err = _incus(["delete", container, "-f"], timeout=600)
+        if rc != 0:
+            raise SandboxError("delete box failed: %s" % (err or out).strip())
+        removed.append(container)
+    for path in [
+        os.path.join(config.RUNTIME_DIR, "%s.json" % agent_id),
+        os.path.join(config.CUSTOM_DIR, "%s.json" % agent_id),
+        os.path.join(config.META_DIR, "%s.json" % agent_id),
+        os.path.join(config.ICONS_DIR, "%s.png" % agent_id),
+    ] + _override_icon_files(agent_id):
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError:
+            pass
+    return {"removed": removed, "workspace_kept": _workspace_path(agent_id)}
+
+
+def rpc_install_status(params):
+    return _job_snapshot()
+
+
+def rpc_log_tail(params):
+    try:
+        lines = int(params.get("lines", 200))
+    except (TypeError, ValueError):
+        lines = 200
+    lines = max(1, min(lines, 1500))
+    if not os.path.exists(config.LOG):
+        return {"text": ""}
+    with open(config.LOG, "r", encoding="utf-8", errors="replace") as fh:
+        content = fh.readlines()
+    return {"text": "".join(content[-lines:])}
+
+
+_METHODS = {
+    "ping": rpc_ping,
+    "system.status": rpc_system_status,
+    "system.host_setup": rpc_system_host_setup,
+    "settings.get": rpc_settings_get,
+    "settings.update": rpc_settings_update,
+    "agents.list": rpc_agents_list,
+    "agent.install": rpc_agent_install,
+    "agent.setup": rpc_agent_setup,
+    "agent.open": rpc_agent_open,
+    "agent.shell": rpc_agent_shell,
+    "agent.workspace": rpc_agent_workspace,
+    "agent.gateway": rpc_agent_gateway,
+    "agent.snapshot": rpc_agent_snapshot,
+    "agent.import_host": rpc_agent_import_host,
+    "agent.pick_icon": rpc_agent_pick_icon,
+    "agent.set_icon_url": rpc_agent_set_icon_url,
+    "agent.reset_icon": rpc_agent_reset_icon,
+    "agent.update_info": rpc_agent_update_info,
+    "agent.remove": rpc_agent_remove,
+    "packages.search": rpc_packages_search,
+    "install.status": rpc_install_status,
+    "log.tail": rpc_log_tail,
+}
+
+
+__all__ = ['rpc_ping', '_settings_payload', 'rpc_settings_get', 'rpc_settings_update', 'rpc_system_status', 'rpc_system_host_setup', 'rpc_agents_list', '_begin_job', 'rpc_agent_install', 'rpc_agent_setup', 'rpc_agent_open', 'rpc_agent_open_cli', 'rpc_agent_shell', 'rpc_agent_workspace', 'rpc_packages_search', 'rpc_agent_gateway', 'rpc_agent_snapshot', 'rpc_agent_import_host', '_icon_rpc_target', 'rpc_agent_pick_icon', 'rpc_agent_set_icon_url', 'rpc_agent_update_info', 'rpc_agent_reset_icon', 'rpc_agent_remove', 'rpc_install_status', 'rpc_log_tail', '_METHODS']

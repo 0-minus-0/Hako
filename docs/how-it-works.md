@@ -21,10 +21,12 @@ Incus through its CLI.
 | File | Role |
 |---|---|
 | `manifest.json` | Marketplace manifest (`io.github.0-minus-0.hako`, `bar-widget` + `overlay`) |
-| `App.qml` | Overlay: setup card, card grid with one **New box** button, detail drawer, unified New box chooser (Agent box / Empty box / Single app), box info editor, Settings profile limits, live progress overlay, help, confirm dialogs |
-| `BarWidget.qml` | Hako mark, boxed count, pulsing dot when any box runs; click toggles the overlay |
+| `App.qml` | Overlay controller: state, RPC, keyboard routing, header, grid shell, footer, confirm; renders `ui/` components |
+| `ui/*.qml` | Cards, detail drawer, setup screen, New box / Settings / box-info / icon dialogs, progress / working / help overlays (each gets `app: root`) |
+| `BarWidget.qml` | Compact colored Hako mark + boxed count (no dot); click toggles the overlay |
 | `lib/rpc.js` | QML side of the JSON-RPC bridge (one bridge process per component) |
-| `hako.py` | Backend: validation, Incus calls, jobs, package search, icons, launchers, snapshots |
+| `hako.py` | Thin CLI/RPC entrypoint (`_handle`, `--attach`/`--open`, stdin loop); re-exports backend helpers |
+| `hako_core/` | Backend modules: `config`, `common`, `profiles`, `containers`, `icons`, `apps`, `launchers`, `agents`, `installs`, `runtime`, `rpc` |
 | `profile/hako-agent.yaml` | Incus profile template rendered for the current host |
 | `assets/` | Hako mark/badge (open crate + box spirit peeking), agent icons (Hermes, OpenClaw, amber Empty box crate), screenshots |
 | `scripts/` | Host setup, local install, icon generation |
@@ -73,8 +75,11 @@ The profile gives every container:
   is installed from the Omarchy repository after the keyring is trusted.
 - **Services**: systemd; pacman-init is disabled after bootstrapping.
 - **Resources**: `limits.memory` (default `4GiB`), `limits.memory.swap`,
-  optional `limits.cpu` / `limits.processes` and `boot.autostart` — editable in
-  **Settings** (`settings.update` → `_render_profile` → profile edit).
+  optional `limits.cpu` / `limits.processes` and `boot.autostart` — one shared
+  per-box limit for every container using the profile. Edit them in
+  **Settings** (`settings.update` → `_render_profile` → profile edit); the
+  dialog shows the shared profile name, box usage and a read-only **Show
+  profile** limits preview.
 - **GUI / audio proxies** (bound to the current user, never the network):
   - Wayland socket → `/mnt/wayland`
   - X11 socket → `/mnt/X0`
@@ -188,6 +193,9 @@ definition JSON.
    Hako boxes run apps as root, so GUI apps that reject root get a launch env
    prefix automatically (Zed: `env ZED_ALLOW_ROOT=true zeditor`); existing
    custom boxes are migrated on the next status check.
+   Each row also carries `kind` / `kind_label`, `mode` / `mode_label` and a
+   card `badge_label`: `Agent · TUI` (Hermes), `Agent · Web UI` (OpenClaw),
+   `GUI app` (custom GUI), `TUI app` (custom terminal) or `Empty box`.
 4. Icon: copies the package's icon out of the box (desktop `Icon=` or icon
    theme lookup in hicolor/Adwaita/pixmaps), converts it to a 256×256 PNG in
    `~/.local/state/hako/icons/<agent>.png`; if none exists, fetches the icon
@@ -260,7 +268,11 @@ For every non-empty box Hako writes:
 - **Profile resource limits:** **Settings** (`,` or header button) edits the
   shared `hako-agent` profile: RAM MiB (512..host RAM, default 4096), CPU cores
   (0 = unlimited), max processes (0 or 64..65536), swap allowed and start on
-  boot. Changes are validated, saved to `settings.json`, applied through
+  boot. The profile applies the same **per-box** limit to every box using it
+  (for example 3 GiB means each box gets a 3 GiB cap, not 3 GiB shared total);
+  Hako has no per-box override UI. The dialog states this, shows profile usage,
+  and can display the effective profile limits read-only. Changes are
+  validated, saved to `settings.json`, applied through
   `_prepare_profile(force=True)` and inherited live by existing boxes where
   Incus supports it. Security isolation settings are not editable.
 - Terminal windows (box shell, agent TUI, setup and host setup) use

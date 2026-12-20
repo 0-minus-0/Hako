@@ -18,13 +18,16 @@ mkdir -p "$dest/lib" "$dest/assets/agents" "$dest/profile" "$dest/scripts"
 for f in manifest.json App.qml BarWidget.qml hako.py; do
   cp -f "$repo/$f" "$dest/$f"
 done
+rm -rf "$dest/hako_core" "$dest/ui"
+cp -R "$repo/hako_core" "$dest/hako_core"
+cp -R "$repo/ui" "$dest/ui"
 cp -f "$repo/lib/rpc.js" "$dest/lib/"
 cp -f "$repo"/assets/*.png "$repo"/assets/*.svg "$dest/assets/"
 cp -f "$repo"/assets/agents/*.png "$repo"/assets/agents/*.svg "$dest/assets/agents/"
 cp -f "$repo"/profile/hako-agent.yaml "$dest/profile/"
 cp -f "$repo"/scripts/host-prepare.sh "$dest/scripts/"
 
-rm -rf "$dest/__pycache__"
+rm -rf "$dest/__pycache__" "$dest/hako_core/__pycache__"
 
 if command -v omarchy >/dev/null 2>&1; then
   omarchy plugin validate "$dest"

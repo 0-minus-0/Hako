@@ -284,10 +284,14 @@ first line).
 - **Profile resource limits** — press `,` or click **Settings**. RAM (MiB),
   CPU cores (`0` = unlimited), max processes (`0` = unlimited), swap and start
   on boot are saved in `~/.local/state/hako/settings.json` and applied to
-  `incus profile show hako-agent`. Memory, CPU affinity and process limits apply
-  live to running boxes; **Reset defaults** restores 4 GiB RAM, unlimited
-  CPU/processes, swap on and autostart off. Invalid values show an inline error
-  and leave the profile unchanged. Security isolation keys are not editable.
+  `incus profile show hako-agent`. The settings are shared **per-box limits**:
+  each box using the profile gets the same cap (a 3 GiB setting means 3 GiB per
+  box, not a shared 3 GiB pool), and Hako has no per-box override UI. Expand
+  **Show profile** to inspect the current limit keys. Memory, CPU affinity and
+  process limits apply live to running boxes; **Reset defaults** restores
+  4 GiB RAM, unlimited CPU/processes, swap on and autostart off. Invalid values
+  show an inline error and leave the profile unchanged. Security isolation keys
+  are not editable.
 - **Single GUI app does not appear** — open its launcher again, then inspect
   output inside the box:
   `incus exec <box> -- cat /root/.hako/gui.log`. Edit its launch command via
