@@ -216,10 +216,13 @@ For every non-empty box Hako writes:
   box-spirit tile) composited in the bottom right with ImageMagick.
 - The Hako mark itself is an open mint crate with its cream lid hinged ajar and
   a small box spirit peeking over the front rim: `assets/badge.svg` →
-  `badge.png` is the colored tile, `assets/logo.svg` → `logo.png` is the
-  matching monochrome silhouette for theme-tinted bar/header use. Named Empty
-  boxes keep the amber crate-with-prompt icon (`assets/agents/empty.png`) so
-  they stay visually distinct from the Hako mark.
+  `badge.png` is the colored tile shown on the main page and composited on
+  launchers, while `assets/bar-mark.svg` is the compact bold colored badge for
+  the bar icon slot (a chunky tile, tilted lid, mint wall and two eye notches,
+  sized with `BarIconButton` at ~10px; boxed count in `Style.font.bodySmall`;
+  no blinking dot). Named Empty boxes keep the amber crate-with-prompt icon
+  (`assets/agents/empty.png`) so they stay visually distinct from the Hako
+  mark.
 
 Hako only deletes desktop files/wrappers that contain its ownership markers.
 On plugin updates the icon version file (`~/.local/state/hako/icons.version`)

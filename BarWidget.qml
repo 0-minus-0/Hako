@@ -1,10 +1,8 @@
 import QtQuick
-import QtQuick.Effects
 import Quickshell
 import Quickshell.Io
 import qs.Ui
 import qs.Commons
-import qs.Commons as Commons
 import "lib/rpc.js" as Rpc
 
 BarWidget {
@@ -26,7 +24,6 @@ BarWidget {
     for (var i = 0; i < agents.length; i++) if (agents[i].status === "running") n++
     return n
   }
-  readonly property color tint: root.bar ? root.bar.barForeground : Commons.Color.foreground
 
   function refresh() {
     Rpc.call("agents.list", {}, function(err, res) {
@@ -61,74 +58,51 @@ BarWidget {
     onExited: function(code, status) { Rpc.onExited(code) }
   }
 
-  implicitWidth: row.implicitWidth + Style.space(12)
-  implicitHeight: root.barSize
+  implicitWidth: button.implicitWidth
+  implicitHeight: button.implicitHeight
   visible: true
 
-  Row {
-    id: row
-    anchors.centerIn: parent
-    spacing: 4
+  // Same bar geometry and slot sizing as Omarchy's built-in widgets. The
+  // compact colored badge mark is held slightly under Style.bar.iconSize so
+  // its bold tile sits comfortably beside neighboring bar icons.
+  BarIconButton {
+    id: button
+    anchors.fill: parent
+    bar: root.bar
+    labelText: root.boxedCount > 0 ? String(root.boxedCount) : ""
+    fontSize: Style.font.bodySmall
+    tooltipText: "Hako: " + root.boxedCount + " boxed · " + root.runningCount + " running"
 
-    Item {
-      width: Math.round(Style.font.body * 1.2)
-      height: width
-      anchors.verticalCenter: parent.verticalCenter
+    iconComponent: Component {
+      Item {
+        width: Style.bar.iconCanvas
+        height: Style.bar.iconCanvas
 
-      Image {
-        id: logoImage
-        anchors.fill: parent
-        fillMode: Image.PreserveAspectFit
-        sourceSize.width: Math.round(width * Screen.devicePixelRatio)
-        sourceSize.height: Math.round(height * Screen.devicePixelRatio)
-        source: String(Qt.resolvedUrl("assets/logo.png"))
-        visible: false
-        layer.enabled: true
-      }
-      MultiEffect {
-        anchors.fill: logoImage
-        source: logoImage
-        colorization: 1.0
-        colorizationColor: root.tint
-      }
-      Rectangle {
-        visible: root.runningCount > 0
-        width: 5; height: 5; radius: 2.5
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.rightMargin: -1
-        anchors.bottomMargin: -1
-        color: root.bar ? root.bar.barForeground : Commons.Color.accent
-        SequentialAnimation on opacity {
-          running: root.runningCount > 0
-          loops: Animation.Infinite
-          NumberAnimation { to: 0.3; duration: 1000; easing.type: Easing.InOutSine }
-          NumberAnimation { to: 1.0; duration: 1000; easing.type: Easing.InOutSine }
+        // Transparent optical anchor keeps the 16px image at ~10px inside
+        // BarIconContent's standard 12px visual icon target.
+        Rectangle {
+          anchors.centerIn: parent
+          width: 19
+          height: 19
+          color: "transparent"
+        }
+
+        Image {
+          anchors.centerIn: parent
+          width: Style.bar.iconCanvas
+          height: Style.bar.iconCanvas
+          fillMode: Image.PreserveAspectFit
+          sourceSize.width: Math.max(1, Math.round(width * Screen.devicePixelRatio))
+          sourceSize.height: Math.max(1, Math.round(height * Screen.devicePixelRatio))
+          smooth: true
+          source: root.pluginDir + "/assets/bar-mark.svg"
         }
       }
     }
 
-    Text {
-      text: String(root.boxedCount)
-      color: root.tint
-      font.family: root.bar ? root.bar.fontFamily : Style.font.family
-      font.pixelSize: Style.font.caption
-      font.bold: true
-      anchors.verticalCenter: parent.verticalCenter
-      visible: root.boxedCount > 0
+    onPressed: function(buttonCode) {
+      if (!root.bar) return
+      root.bar.run("omarchy-shell shell toggle io.github.0-minus-0.hako")
     }
-  }
-
-  MouseArea {
-    anchors.fill: parent
-    hoverEnabled: true
-    cursorShape: Qt.PointingHandCursor
-    onClicked: {
-      if (root.bar) root.bar.run("omarchy-shell shell toggle io.github.0-minus-0.hako")
-    }
-    onEntered: {
-      if (root.bar) root.bar.showTooltip(root, "Hako: " + root.boxedCount + " boxed · " + root.runningCount + " running")
-    }
-    onExited: if (root.bar) root.bar.hideTooltip(root)
   }
 }

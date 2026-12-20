@@ -2,7 +2,6 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import QtQuick
-import QtQuick.Effects
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -1113,31 +1112,15 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             spacing: Style.space(11)
 
-            Rectangle {
+            Image {
               width: Math.round(root.headerHeight * 0.78)
               height: width
-              radius: Style.space(10)
-              color: Util.alpha(root.selectedText, 0.14)
-              border.width: 1
-              border.color: Util.alpha(root.selectedText, 0.32)
               anchors.verticalCenter: parent.verticalCenter
-              Image {
-                id: headerLogo
-                anchors.fill: parent
-                anchors.margins: Style.space(7)
-                fillMode: Image.PreserveAspectFit
-                sourceSize.width: 96
-                sourceSize.height: 96
-                source: String(Qt.resolvedUrl("assets/logo.png"))
-                visible: false
-                layer.enabled: true
-              }
-              MultiEffect {
-                anchors.fill: headerLogo
-                source: headerLogo
-                colorization: 1.0
-                colorizationColor: root.selectedText
-              }
+              fillMode: Image.PreserveAspectFit
+              sourceSize.width: 128
+              sourceSize.height: 128
+              smooth: true
+              source: String(Qt.resolvedUrl("assets/badge.png"))
             }
 
             Column {
@@ -1220,23 +1203,13 @@ Item {
             width: Math.min(parent.width, Style.space(560))
             spacing: Style.space(14)
 
-            Rectangle {
-              width: Style.space(70); height: width; radius: Style.space(20)
+            Image {
+              width: Style.space(70); height: width
               anchors.horizontalCenter: parent.horizontalCenter
-              color: Util.alpha(root.selectedText, 0.14)
-              border.width: 1; border.color: Util.alpha(root.selectedText, 0.35)
-              Image {
-                id: setupLogo
-                anchors.fill: parent; anchors.margins: Style.space(14)
-                fillMode: Image.PreserveAspectFit
-                sourceSize.width: 128; sourceSize.height: 128
-                source: String(Qt.resolvedUrl("assets/logo.png"))
-                visible: false; layer.enabled: true
-              }
-              MultiEffect {
-                anchors.fill: setupLogo; source: setupLogo
-                colorization: 1.0; colorizationColor: root.selectedText
-              }
+              fillMode: Image.PreserveAspectFit
+              sourceSize.width: 140; sourceSize.height: 140
+              smooth: true
+              source: String(Qt.resolvedUrl("assets/badge.png"))
             }
 
             Text {
@@ -2649,23 +2622,13 @@ Item {
         Column {
           anchors.centerIn: parent
           spacing: Style.space(10)
-          Item {
+          Image {
             anchors.horizontalCenter: parent.horizontalCenter
             width: Style.space(46); height: width
-            Image {
-              id: workingLogo
-              anchors.fill: parent
-              fillMode: Image.PreserveAspectFit
-              sourceSize.width: 92; sourceSize.height: 92
-              source: String(Qt.resolvedUrl("assets/logo.png"))
-              visible: false; layer.enabled: true
-            }
-            MultiEffect {
-              anchors.fill: workingLogo
-              source: workingLogo
-              colorization: 1.0
-              colorizationColor: root.selectedText
-            }
+            fillMode: Image.PreserveAspectFit
+            sourceSize.width: 92; sourceSize.height: 92
+            smooth: true
+            source: String(Qt.resolvedUrl("assets/badge.png"))
           }
           Text {
             anchors.horizontalCenter: parent.horizontalCenter

@@ -22,7 +22,8 @@ An Omarchy shell plugin (`io.github.0-minus-0.hako`, kinds `bar-widget` + `overl
 - Image: `images:archlinux/cloud`.
 - Workspace: `~/Agents/<agent>` ↔ `/workspace`, shared with ACLs (`_prepare_workspace`).
 - State: `~/.local/state/hako/` (`install.log`, `install.full.log`, `profile.sha256`, `icons.version`, `custom/<id>.json`, `runtime/<id>.json`, `icons/<id>.png`).
-- Icons: `assets/logo.svg` (monochrome open-crate box-spirit mark for theme-tinted bar/header), `assets/badge.svg` → `badge.png` (colored tile), `assets/agents/{hermes,openclaw,empty}.png` (Empty box = amber crate + `>_`). Regenerate with `scripts/make-icons.sh`; launcher/custom icon refresh is versioned by `ICON_VERSION = "4"`.
+- Icons: `assets/badge.svg` → `badge.png` (colored teal box-spirit tile used on the main page, setup/working overlay and launcher composites), `assets/bar-mark.svg` (compact bold colored badge mark for the ~10px bar slot), `assets/logo.svg` → `logo.png`/`icon.png` (monochrome master mark), `assets/agents/{hermes,openclaw,empty}.png` (Empty box = amber crate + `>_`). Regenerate rasters with `scripts/make-icons.sh`; launcher/custom icon refresh is versioned by `ICON_VERSION = "4"`.
+- Bar widget: `BarWidget.qml` uses `BarIconButton` with Omarchy's `Style.bar.*` icon slot/canvas/size tokens, shows the boxed count with `fontSize: Style.font.bodySmall`, and does not draw a running-dot animation.
 
 ## 2. Data flow
 

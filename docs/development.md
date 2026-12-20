@@ -162,18 +162,22 @@ If the agent has no setup wizard, make sure actions don't offer one and
 
 ## Icons and QML assets
 
-- Icon sources are `assets/logo.svg` (monochrome Hako mark: open mint crate,
-  cream lid hinged ajar, two eyes peeking over the rim — used theme-tinted in
-  the bar/header), `assets/badge.svg` (colored rounded teal tile with the box
-  spirit, composited on launchers), and `assets/agents/empty.svg` (amber crate
-  with a `>_` terminal prompt for Empty box cards). Run
-  `scripts/make-icons.sh` after changing them (requires `rsvg-convert`; it also
-  uses ImageMagick for previews). Check at 512/128/64/48/40/20 px on dark and
-  light bars, header tint and launcher composites.
+- Icon sources are `assets/badge.svg` (colored rounded teal tile with the box
+  spirit — `badge.png` on the main-page header, setup screen, working overlay,
+  New box dialog and launcher composites), `assets/bar-mark.svg` (compact bold
+  colored badge mark with chunky tile/lid/mint wall/eye notches for the bar),
+  `assets/logo.svg` (`logo.png`/`icon.png` monochrome master mark), and
+  `assets/agents/empty.svg` (amber crate with a `>_` terminal prompt for Empty
+  box cards). Run `scripts/make-icons.sh` after changing rasterized sources
+  (requires `rsvg-convert`; it also uses ImageMagick for previews). Check at
+  512/128/64/48/40/24/22 px on dark and light backgrounds.
 - `App.qml` resolves assets relative to the plugin via `Qt.resolvedUrl(".")`;
-  the plugin folder name is never hard-coded.
-- Bar/header logos are tinted with `MultiEffect` colorization using
-  `root.selectedText` / bar foreground, so the mark follows the Omarchy theme.
+  the plugin folder name is never hard-coded. Main-page logos render
+  `assets/badge.png` directly (colored tile, no tinting).
+- The bar uses `BarIconButton` with Omarchy's `Style.bar.iconSlot/iconCanvas/
+  iconSize` geometry. Its colored `bar-mark.svg` is held at ~10px inside the
+  12px visual icon target by a transparent 19px optical anchor; the boxed count
+  uses `Style.font.bodySmall`, and there is no pulsing running dot.
 - Theme tokens are always qualified: `Commons.Color.menu.*`,
   `Commons.Color.urgent`, `Commons.Color.warning`, `Style.*`,
   `Util.alpha(...)`. Do not use unqualified `Color.*` (Qt 6.12 shadows it).

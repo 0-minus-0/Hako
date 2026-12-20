@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 2 60 60" width="60" height="60">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1C414A"/>
+      <stop offset="1" stop-color="#0A1D25"/>
+    </linearGradient>
+    <linearGradient id="mint" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8DEBDD"/>
+      <stop offset="1" stop-color="#5ACFC1"/>
+    </linearGradient>
+  </defs>
+  <!-- Bold colored Hako bar mark: compact teal badge tile, thick tilted cream
+       lid, solid mint crate front and two large eye notches. Only chunky
+       shapes so it stays legible at bar sizes. -->
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#tile)"/>
+  <rect x="10" y="10" width="45" height="11" rx="5.5" fill="#F6E3B9" transform="rotate(-11 15 18)"/>
+  <path d="M15 23 H49 Q54 23 54 28 V47 Q54 57 44 57 H20 Q10 57 10 47 V28 Q10 23 15 23 Z" fill="url(#mint)"/>
+  <ellipse cx="23.5" cy="25.5" rx="5.5" ry="7" fill="#08171D"/>
+  <ellipse cx="40.5" cy="25.5" rx="5.5" ry="7" fill="#08171D"/>
+</svg>

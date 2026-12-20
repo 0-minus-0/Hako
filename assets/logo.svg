@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- Hako monochrome mark for theme-tinted bar/header use: open crate, hinged lid and peeking eyes. -->
+  <!-- Hako monochrome master mark: open crate, hinged lid and peeking eyes. -->
   <defs>
     <mask id="cut">
       <rect width="512" height="512" fill="#000"/>
