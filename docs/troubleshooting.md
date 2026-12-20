@@ -214,17 +214,30 @@ first line).
 ## Changing a box icon
 
 - **Change icon…** (`e`) is available only on boxed cards (boxed Hermes,
-  OpenClaw, custom apps and named Empty boxes). It opens Omarchy's file chooser
-  (`omarchy-file-select`) for PNG, SVG, JPG or WebP files up to 4 MB.
-- If the picker does not open, check that `omarchy-file-select` and the
-  desktop portal are available:
+  OpenClaw, custom apps and named Empty boxes). The dialog accepts a local
+  PNG/SVG/JPG/WebP file (max 4 MB) or a URL.
+- For a **website URL** Hako fetches the page and tries:
+  1. `<link rel="apple-touch-icon">`
+  2. `<origin>/apple-touch-icon.png`
+  3. `<link rel="icon">` links
+  4. `https://www.google.com/s2/favicons?domain=<host>&sz=256`
+
+  If none produces a supported PNG/SVG/JPG/WebP, paste a direct image URL.
+  [Homarr Labs Dashboard Icons](https://github.com/homarr-labs/dashboard-icons)
+  is a good source; use the CDN form
+  `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/<name>.png`
+  (for example `notion.png`, `github.png`).
+- Package boxes with no shipped icon also try their desktop `URL=` / package
+  homepage icon automatically before falling back to a monogram tile.
+- If **Choose image file…** does not open, check that `omarchy-file-select` and
+  the desktop portal are available:
   `command -v omarchy-file-select; systemctl --user status xdg-desktop-portal`.
-- **Reset icon to default** (`E`) removes the override file from
-  `~/.local/state/hako/icons/overrides/`. If the launcher icon looks stale,
-  refresh the desktop database and restart the shell:
+- **Reset icon to default** (`E` or the dialog button) removes the override
+  file from `~/.local/state/hako/icons/overrides/`. If the launcher icon looks
+  stale, refresh the desktop database and restart the shell:
   `update-desktop-database ~/.local/share/applications && omarchy restart shell`.
-- Invalid or corrupted images show a banner error in Hako and leave the
-  previous icon untouched.
+- Invalid URLs, downloads over 4 MB, unsupported images or unreachable sites
+  show an inline error in the dialog and leave the previous icon untouched.
 
 ## Plugin / UI issues
 

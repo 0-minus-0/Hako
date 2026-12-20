@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
@@ -79,11 +80,13 @@ class ValidationTests(unittest.TestCase):
     def test_desktop_parser_only_reads_desktop_entry(self):
         text = (
             "[Desktop Entry]\nName=Good\nExec=/usr/bin/good %U\nTerminal=false\n"
+            "URL=https://example.com/app\n"
             "[Desktop Action evil]\nName=Evil\nExec=/bin/evil\n"
         )
         meta = hako._parse_desktop_meta(text)
         self.assertEqual(meta["Name"], "Good")
         self.assertEqual(meta["Exec"], "/usr/bin/good %U")
+        self.assertEqual(meta["URL"], "https://example.com/app")
         self.assertEqual(hako._clean_exec_line(meta["Exec"]), "/usr/bin/good")
 
     def test_clean_exec_line(self):
@@ -331,6 +334,95 @@ class IconOverrideTests(unittest.TestCase):
         os.symlink(good, link)
         with self.assertRaises(hako.SandboxError):
             hako._load_icon_source(link)
+
+    def test_validate_icon_url(self):
+        self.assertEqual(hako._validate_icon_url("notion.so"), "https://notion.so")
+        self.assertEqual(hako._validate_icon_url("//cdn.example.com/a.png"), "https://cdn.example.com/a.png")
+        self.assertEqual(hako._validate_icon_url("http://example.com/a"), "http://example.com/a")
+        for bad in ("", "file:///etc/passwd", "javascript:alert(1)", "http://user:pw@example.com/a", "https://example.com/a b"):
+            with self.assertRaises(hako.SandboxError):
+                hako._validate_icon_url(bad)
+
+    def test_detect_image_ext(self):
+        self.assertEqual(hako._detect_image_ext(self.VALID_PNG), "png")
+        self.assertEqual(hako._detect_image_ext(b"\xff\xd8\xff" + b"0" * 10), "jpg")
+        self.assertEqual(hako._detect_image_ext(b"RIFF\x00\x00\x00\x00WEBP" + b"0" * 10), "webp")
+        self.assertEqual(hako._detect_image_ext(b'<svg xmlns="http://www.w3.org/2000/svg"></svg>'), "svg")
+        self.assertEqual(hako._detect_image_ext(b"<!DOCTYPE html><html><svg></svg></html>"), "")
+        self.assertEqual(hako._detect_image_ext(b"\x00\x01\x02"), "")
+
+    def test_discover_site_icons_order_and_resolution(self):
+        page = (
+            b'<html><head><link rel="apple-touch-icon" href="//cdn.example.com/touch.png">'
+            b'<link rel="icon" href="/favicon.svg"></head></html>'
+        )
+        icons = hako._discover_site_icons(page, "https://example.com/app?x=1")
+        self.assertEqual(icons[0], "https://cdn.example.com/touch.png")
+        self.assertEqual(icons[1], "https://example.com/apple-touch-icon.png")
+        self.assertEqual(icons[2], "https://example.com/favicon.svg")
+        self.assertIn("google.com/s2/favicons", icons[3])
+
+    def test_resolve_icon_direct_url(self):
+        with mock.patch.object(hako, "_http_get", return_value=(self.VALID_PNG, "image/png", "https://cdn.example.com/icon.png")):
+            ext, raw, source = hako._resolve_icon_from_url("https://cdn.example.com/icon.png")
+        self.assertEqual(ext, "png")
+        self.assertEqual(raw, self.VALID_PNG)
+        self.assertEqual(source, "https://cdn.example.com/icon.png")
+
+    def test_resolve_icon_from_page_uses_apple_touch_icon(self):
+        page = b'<html><head><link rel="apple-touch-icon" href="/touch.png"></head></html>'
+
+        def fake_get(url, max_bytes=0, timeout=10):
+            if url == "https://example.com/page":
+                return page, "text/html", "https://example.com/page"
+            if url == "https://example.com/touch.png":
+                return self.VALID_PNG, "image/png", url
+            raise hako.SandboxError("not found")
+
+        with mock.patch.object(hako, "_http_get", side_effect=fake_get):
+            ext, raw, source = hako._resolve_icon_from_url("https://example.com/page")
+        self.assertEqual(ext, "png")
+        self.assertEqual(raw, self.VALID_PNG)
+        self.assertEqual(source, "https://example.com/touch.png")
+
+    def test_resolve_icon_from_page_falls_back_to_well_known_path(self):
+        page = b"<!doctype html><html><head><title>No link</title></head></html>"
+
+        def fake_get(url, max_bytes=0, timeout=10):
+            if url in ("https://example.com", "https://example.com/"):
+                return page, "text/html", "https://example.com/"
+            if url == "https://example.com/apple-touch-icon.png":
+                return self.VALID_PNG, "image/png", url
+            raise hako.SandboxError("not found")
+
+        with mock.patch.object(hako, "_http_get", side_effect=fake_get):
+            ext, raw, source = hako._resolve_icon_from_url("https://example.com")
+        self.assertEqual(ext, "png")
+        self.assertEqual(source, "https://example.com/apple-touch-icon.png")
+
+    def test_resolve_icon_from_page_reports_failure(self):
+        page = b"<!doctype html><html><head><title>No icon</title></head></html>"
+
+        def fake_get(url, max_bytes=0, timeout=10):
+            if url in ("https://example.com", "https://example.com/"):
+                return page, "text/html", "https://example.com/"
+            raise hako.SandboxError("not found")
+
+        with mock.patch.object(hako, "_http_get", side_effect=fake_get):
+            with self.assertRaises(hako.SandboxError) as ctx:
+                hako._resolve_icon_from_url("https://example.com")
+        self.assertIn("dashboard-icons", str(ctx.exception))
+
+    def test_package_icon_fallback_order(self):
+        with mock.patch.object(hako, "_extract_package_icon", return_value="/pkg.png"):
+            self.assertEqual(hako._resolve_package_card_icon("c", "pkg", {}, "id"), "/pkg.png")
+        with mock.patch.object(hako, "_extract_package_icon", return_value=""), \
+             mock.patch.object(hako, "_fetch_package_site_icon", return_value="/site.png"):
+            self.assertEqual(hako._resolve_package_card_icon("c", "pkg", {}, "id"), "/site.png")
+        with mock.patch.object(hako, "_extract_package_icon", return_value=""), \
+             mock.patch.object(hako, "_fetch_package_site_icon", return_value=""), \
+             mock.patch.object(hako, "_monogram_icon", return_value="/mono.png"):
+            self.assertEqual(hako._resolve_package_card_icon("c", "pkg", {}, "id"), "/mono.png")
 
     def test_override_lookup_and_reset_cleanup(self):
         defn = {"id": "hermes", "icon": "/default/hermes.png"}

@@ -25,6 +25,7 @@ No third-party Python. Only subprocess + the standard library.
 """
 
 import hashlib
+import html
 import json
 import os
 import re
@@ -36,6 +37,9 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 # ---------------------------------------------------------------- constants
@@ -640,6 +644,159 @@ def _load_icon_source(path):
     return ext, data
 
 
+def _validate_icon_url(value):
+    raw = str(value or "").strip()
+    if not raw or len(raw) > 2048:
+        raise SandboxError("enter a valid http(s) URL")
+    if any(ch.isspace() or ord(ch) < 32 for ch in raw) or "\\" in raw:
+        raise SandboxError("URL must not contain spaces or backslashes")
+    if raw.startswith("//"):
+        raw = "https:" + raw
+    elif re.match(r"^https?://", raw, re.I):
+        pass
+    elif re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", raw) and not re.match(r"^[A-Za-z0-9.-]+:\d+(?:/|$)", raw):
+        raise SandboxError("URL must be an http:// or https:// address")
+    else:
+        raw = "https://" + raw
+    try:
+        parts = urllib.parse.urlsplit(raw)
+    except ValueError as exc:
+        raise SandboxError("invalid URL") from exc
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        raise SandboxError("URL must be an http:// or https:// address")
+    if parts.username or parts.password:
+        raise SandboxError("URL must not contain credentials")
+    return raw
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        safe = _validate_icon_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, safe)
+
+
+def _http_get(url, max_bytes=MAX_ICON_SOURCE_BYTES, timeout=10):
+    safe = _validate_icon_url(url)
+    opener = urllib.request.build_opener(_SafeRedirectHandler)
+    req = urllib.request.Request(safe, headers={
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Hako/1.2",
+        "Accept": "*/*",
+    })
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            final_url = _validate_icon_url(resp.geturl())
+            ctype = (resp.headers.get_content_type() or "").lower()
+            data = resp.read(max_bytes + 1)
+    except SandboxError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — network/HTTP errors become a clean message
+        detail = getattr(exc, "reason", "") or str(exc) or exc.__class__.__name__
+        raise SandboxError("could not download %s (%s)" % (url, str(detail)[:120])) from exc
+    if len(data) > max_bytes:
+        raise SandboxError("downloaded icon is too large (max 4 MB)")
+    return bytes(data), ctype, final_url
+
+
+def _detect_image_ext(data):
+    raw = bytes(data or b"")
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if raw.startswith(b"\xff\xd8"):
+        return "jpg"
+    if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "webp"
+    head = raw[:1024].lstrip().lower()
+    if b"<svg" in head and b"<html" not in head and not head.startswith(b"<!doctype html"):
+        if head.startswith((b"<svg", b"<?xml", b"<!--", b"<!doctype svg")):
+            return "svg"
+    return ""
+
+
+def _looks_like_html(data, ctype=""):
+    ct = str(ctype or "").lower()
+    if ct.startswith("text/html") or ct in ("application/xhtml+xml",):
+        return True
+    head = bytes(data or b"")[:4096].lstrip().lower()
+    return head.startswith((b"<!doctype html", b"<html")) or b"<html" in head[:512]
+
+
+def _html_attr(tag, name):
+    match = re.search(
+        r"\b%s\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))" % re.escape(name),
+        tag, re.I,
+    )
+    if not match:
+        return ""
+    value = next((g for g in match.groups() if g is not None), "")
+    return html.unescape(value).strip()
+
+
+def _discover_site_icons(page, base_url):
+    text = bytes(page or b"")[:200000].decode("utf-8", "replace")
+    base = _validate_icon_url(base_url)
+    apples = []
+    icons = []
+    for tag in re.findall(r"<link\b[^>]*>", text, re.I | re.S):
+        rel = _html_attr(tag, "rel").lower()
+        href = _html_attr(tag, "href")
+        if not href:
+            continue
+        resolved = urllib.parse.urljoin(base, href)
+        try:
+            if urllib.parse.urlsplit(resolved).scheme.lower() not in ("http", "https"):
+                continue
+        except ValueError:
+            continue
+        if "apple-touch-icon" in rel:
+            apples.append(resolved)
+        elif "icon" in rel.split():
+            icons.append(resolved)
+    out = []
+    def add(url):
+        if url and url not in out:
+            out.append(url)
+    for url in apples:
+        add(url)
+    add(urllib.parse.urljoin(base, "/apple-touch-icon.png"))
+    for url in icons:
+        add(url)
+    host = urllib.parse.urlsplit(base).hostname or ""
+    if host:
+        add("https://www.google.com/s2/favicons?domain=%s&sz=256" % urllib.parse.quote(host))
+    return out
+
+
+def _download_icon_candidate(url):
+    try:
+        data, _, _ = _http_get(url, MAX_ICON_SOURCE_BYTES, timeout=10)
+    except SandboxError:
+        return None
+    ext = _detect_image_ext(data)
+    if not ext or not _valid_icon_payload(ext, data):
+        return None
+    return ext, data
+
+
+def _resolve_icon_from_url(value):
+    url = _validate_icon_url(value)
+    data, ctype, final_url = _http_get(url, MAX_ICON_SOURCE_BYTES, timeout=10)
+    ext = _detect_image_ext(data)
+    if ext and _valid_icon_payload(ext, data):
+        return ext, data, url
+    if str(ctype or "").startswith("image/"):
+        raise SandboxError("image must be PNG, SVG, JPG or WebP")
+    if not _looks_like_html(data, ctype):
+        raise SandboxError("URL did not return an image or web page")
+    for candidate in _discover_site_icons(data, final_url):
+        got = _download_icon_candidate(candidate)
+        if got:
+            return got[0], got[1], candidate
+    raise SandboxError(
+        "could not find a site icon — paste a direct PNG/SVG/JPG/WebP URL "
+        "(for example from homarr-labs/dashboard-icons)"
+    )
+
+
 def _override_icon_files(agent_id):
     if not _valid_id(agent_id) or not os.path.isdir(ICON_OVERRIDE_DIR):
         return []
@@ -676,15 +833,13 @@ def _box_icon_effective(defn, agent_id=None):
     return defn.get("icon") or os.path.join(ASSETS_DIR, "badge.png")
 
 
-def _apply_custom_icon(agent_id, defn, src_path):
-    ext, raw = _load_icon_source(src_path)
-    if not os.path.exists(MAGICK):
-        raise SandboxError("ImageMagick is required to convert icons")
-    if ext == "svg" and not os.path.exists(RSVG):
-        raise SandboxError("SVG icon conversion requires rsvg-convert")
-    _ensure_state_dirs()
-    os.makedirs(ICON_OVERRIDE_DIR, exist_ok=True)
-    tmpdir = tempfile.mkdtemp(prefix=".icon-pick-", dir=STATE_DIR)
+def _convert_icon_bytes_to_png(ext, raw, size=512, allow_magick_svg=False):
+    ext = str(ext or "").lower()
+    if ext not in ICON_SOURCE_EXTS or not _valid_icon_payload(ext, raw):
+        raise SandboxError("file is not a valid %s image" % ext.upper())
+    raw = bytes(raw)
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmpdir = tempfile.mkdtemp(prefix=".icon-conv-", dir=STATE_DIR)
     try:
         src = os.path.join(tmpdir, "source.%s" % ext)
         with open(src, "wb") as fh:
@@ -694,16 +849,30 @@ def _apply_custom_icon(agent_id, defn, src_path):
         except OSError:
             pass
         out = os.path.join(tmpdir, "icon.png")
-        if ext == "svg":
-            rc, _, _ = _run([RSVG, "-w", "512", "-h", "512", src, "-o", out], timeout=60)
+        ok = False
+        if ext == "svg" and os.path.exists(RSVG):
+            rc, _, _ = _run([RSVG, "-w", str(size), "-h", str(size), src, "-o", out], timeout=60)
             ok = rc == 0 and os.path.exists(out) and os.path.getsize(out) > 0
-        else:
+        elif ext != "svg" and os.path.exists(MAGICK):
             rc, _, _ = _run([
-                MAGICK, src, "-background", "none", "-resize", "512x512",
-                "-gravity", "center", "-extent", "512x512", "-strip", out,
+                MAGICK, src, "-background", "none", "-resize", "%dx%d" % (size, size),
+                "-gravity", "center", "-extent", "%dx%d" % (size, size), "-strip", out,
             ], timeout=60)
             ok = rc == 0 and os.path.exists(out) and os.path.getsize(out) > 0
+        if not ok and ext == "svg" and allow_magick_svg and os.path.exists(MAGICK):
+            rc, _, _ = _run([
+                MAGICK, src, "-background", "none", "-resize", "%dx%d" % (size, size),
+                "-gravity", "center", "-extent", "%dx%d" % (size, size), out,
+            ], timeout=60)
+            ok = rc == 0 and os.path.exists(out) and os.path.getsize(out) > 0
+        if not ok and ext == "png" and allow_magick_svg and not os.path.exists(MAGICK):
+            shutil.copyfile(src, out)
+            ok = os.path.exists(out) and os.path.getsize(out) > 0
         if not ok:
+            if ext == "svg" and not os.path.exists(RSVG) and not allow_magick_svg:
+                raise SandboxError("SVG icon conversion requires rsvg-convert")
+            if ext != "svg" and not os.path.exists(MAGICK):
+                raise SandboxError("ImageMagick is required to convert icons")
             raise SandboxError("could not convert icon image")
         try:
             if os.path.getsize(out) > MAX_ICON_OUTPUT_BYTES:
@@ -714,25 +883,37 @@ def _apply_custom_icon(agent_id, defn, src_path):
             raise SandboxError("could not read converted icon") from exc
         if not png.startswith(b"\x89PNG\r\n\x1a\n"):
             raise SandboxError("converted icon is not a PNG image")
-        digest = hashlib.sha256(png).hexdigest()[:16]
-        dest = os.path.join(ICON_OVERRIDE_DIR, "%s-%s.png" % (agent_id, digest))
-        for old in _override_icon_files(agent_id):
-            if os.path.abspath(old) != os.path.abspath(dest):
-                try:
-                    os.remove(old)
-                except OSError:
-                    pass
-        tmpdest = dest + ".tmp.%d" % os.getpid()
-        with open(tmpdest, "wb") as fh:
-            fh.write(png)
-        try:
-            os.chmod(tmpdest, 0o600)
-        except OSError:
-            pass
-        os.replace(tmpdest, dest)
-        return dest
+        return png
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _apply_custom_icon_bytes(agent_id, defn, ext, raw):
+    png = _convert_icon_bytes_to_png(ext, raw, 512)
+    _ensure_state_dirs()
+    os.makedirs(ICON_OVERRIDE_DIR, exist_ok=True)
+    digest = hashlib.sha256(png).hexdigest()[:16]
+    dest = os.path.join(ICON_OVERRIDE_DIR, "%s-%s.png" % (agent_id, digest))
+    for old in _override_icon_files(agent_id):
+        if os.path.abspath(old) != os.path.abspath(dest):
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+    tmpdest = dest + ".tmp.%d" % os.getpid()
+    with open(tmpdest, "wb") as fh:
+        fh.write(png)
+    try:
+        os.chmod(tmpdest, 0o600)
+    except OSError:
+        pass
+    os.replace(tmpdest, dest)
+    return dest
+
+
+def _apply_custom_icon(agent_id, defn, src_path):
+    ext, raw = _load_icon_source(src_path)
+    return _apply_custom_icon_bytes(agent_id, defn, ext, raw)
 
 
 def _refresh_box_icon(defn):
@@ -866,6 +1047,22 @@ def _monogram_icon(agent_id, label):
     return ""
 
 
+def _store_state_icon(agent_id, ext, raw, size=256, allow_magick_svg=False):
+    png = _convert_icon_bytes_to_png(ext, raw, size, allow_magick_svg=allow_magick_svg)
+    _ensure_state_dirs()
+    os.makedirs(ICONS_DIR, exist_ok=True)
+    dest = os.path.join(ICONS_DIR, "%s.png" % agent_id)
+    tmpdest = dest + ".tmp.%d" % os.getpid()
+    with open(tmpdest, "wb") as fh:
+        fh.write(png)
+    try:
+        os.chmod(tmpdest, 0o600)
+    except OSError:
+        pass
+    os.replace(tmpdest, dest)
+    return dest
+
+
 def _extract_package_icon(container, package, meta, agent_id):
     """Copy an installed package's icon out of its box into Hako state."""
     if not _valid_id(agent_id) or not _valid_pkg(package):
@@ -885,60 +1082,66 @@ def _extract_package_icon(container, package, meta, agent_id):
             names.append(package[:-len(suffix)])
     icon_path = _find_icon_in_container(container, names)
     if not icon_path:
-        return _monogram_icon(agent_id, package)
+        return ""
     ext = os.path.splitext(icon_path)[1].lower().lstrip(".")
-    if ext not in ("png", "svg", "jpg", "jpeg", "webp"):
-        return _monogram_icon(agent_id, package)
+    if ext not in ICON_SOURCE_EXTS:
+        return ""
     try:
         rc, data, _ = _incus(["exec", container, "--", "bash", "-lc",
                               "cat %s" % shlex.quote(icon_path)], timeout=30, binary=True)
     except SandboxError:
-        return _monogram_icon(agent_id, package)
+        return ""
     if rc != 0 or not isinstance(data, (bytes, bytearray)) or not (32 <= len(data) <= 400000):
-        return _monogram_icon(agent_id, package)
+        return ""
     raw = bytes(data)
-    if ext == "png" and not raw.startswith(b"\x89PNG\r\n\x1a\n"):
-        return _monogram_icon(agent_id, package)
-    if ext == "svg" and b"<svg" not in raw[:800].lower():
-        return _monogram_icon(agent_id, package)
-    if ext in ("jpg", "jpeg") and not raw.startswith(b"\xff\xd8"):
-        return _monogram_icon(agent_id, package)
-    if ext == "webp" and not (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"):
-        return _monogram_icon(agent_id, package)
-    os.makedirs(ICONS_DIR, exist_ok=True)
-    dest = os.path.join(ICONS_DIR, "%s.png" % agent_id)
-    tmpdir = tempfile.mkdtemp(prefix=".icon-", dir=STATE_DIR)
+    if not _valid_icon_payload(ext, raw):
+        return ""
     try:
-        src = os.path.join(tmpdir, "icon.%s" % ext)
-        with open(src, "wb") as fh:
-            fh.write(raw)
-        try:
-            os.chmod(src, 0o600)
-        except OSError:
-            pass
-        ok = False
-        if ext == "svg" and os.path.exists(RSVG):
-            rc, _, _ = _run([RSVG, "-w", "256", "-h", "256", src, "-o", dest], timeout=30)
-            ok = rc == 0 and os.path.exists(dest) and os.path.getsize(dest) > 0
-        if not ok and os.path.exists(MAGICK):
-            rc, _, _ = _run([
-                MAGICK, src, "-background", "none", "-resize", "256x256",
-                "-gravity", "center", "-extent", "256x256", dest,
-            ], timeout=30)
-            ok = rc == 0 and os.path.exists(dest) and os.path.getsize(dest) > 0
-        if not ok and ext == "png":
-            shutil.copyfile(src, dest)
-            ok = os.path.exists(dest) and os.path.getsize(dest) > 0
-        if ok:
-            try:
-                os.chmod(dest, 0o600)
-            except OSError:
-                pass
-            return dest
+        return _store_state_icon(agent_id, ext, raw, size=256, allow_magick_svg=True)
     except (OSError, SandboxError):
+        return ""
+
+
+def _package_homepage_url(container, package, meta):
+    url = str((meta or {}).get("URL") or "").strip()
+    if re.match(r"^https?://", url, re.I):
+        return url
+    try:
+        rc, out, _ = _incus([
+            "exec", container, "--", "bash", "-lc",
+            "LC_ALL=C pacman -Si %s 2>/dev/null | awk -F': ' '/^URL[[:space:]]*:/{print $2; exit}'"
+            % shlex.quote(package),
+        ], timeout=30)
+        if rc == 0:
+            for line in (out or "").splitlines():
+                candidate = line.strip()
+                if re.match(r"^https?://", candidate, re.I):
+                    return candidate
+    except SandboxError:
         pass
-    finally:
-        shutil.rmtree(tmpdir, ignore_errors=True)
+    return ""
+
+
+def _fetch_package_site_icon(container, package, meta, agent_id):
+    if not _valid_id(agent_id) or not _valid_pkg(package):
+        return ""
+    homepage = _package_homepage_url(container, package, meta)
+    if not homepage:
+        return ""
+    try:
+        ext, raw, _ = _resolve_icon_from_url(homepage)
+        return _store_state_icon(agent_id, ext, raw, size=256)
+    except (OSError, SandboxError):
+        return ""
+
+
+def _resolve_package_card_icon(container, package, meta, agent_id):
+    icon = _extract_package_icon(container, package, meta, agent_id)
+    if icon:
+        return icon
+    fetched = _fetch_package_site_icon(container, package, meta, agent_id)
+    if fetched:
+        return fetched
     return _monogram_icon(agent_id, package)
 
 
@@ -970,7 +1173,7 @@ def _refresh_icons_if_needed():
             have_icon = bool(defn.get("icon_extracted")) and os.path.exists(src_icon)
             if not have_icon:
                 if state.get("status") == "running":
-                    extracted = _extract_package_icon(container, defn.get("package", ""), {}, aid)
+                    extracted = _resolve_package_card_icon(container, defn.get("package", ""), {}, aid)
                     if extracted:
                         defn["icon"] = extracted
                         defn["icon_extracted"] = True
@@ -1559,7 +1762,7 @@ def _install_openclaw(container):
 
 def _parse_desktop_meta(text):
     data = {"Name": "", "GenericName": "", "Comment": "", "Exec": "", "Icon": "",
-            "Categories": "", "Keywords": "", "Terminal": ""}
+            "Categories": "", "Keywords": "", "Terminal": "", "URL": ""}
     in_entry = False
     seen_section = False
     for line in text.splitlines():
@@ -1768,7 +1971,7 @@ def _do_install(agent_id, params=None):
                 defn["name"] = _clean_meta(meta["Name"], 60)
             if meta.get("Comment"):
                 defn["tagline"] = _clean_meta(meta["Comment"], 120)
-            icon_path = _extract_package_icon(container, package, meta, agent_id)
+            icon_path = _resolve_package_card_icon(container, package, meta, agent_id)
             if icon_path:
                 defn["icon"] = icon_path
                 defn["icon_extracted"] = True
@@ -2456,6 +2659,21 @@ def rpc_agent_pick_icon(params):
     return result
 
 
+def rpc_agent_set_icon_url(params):
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    if not _container_state(defn["container"])["exists"]:
+        raise SandboxError("box does not exist")
+    value = str(params.get("url", "")).strip()
+    if not value:
+        raise SandboxError("enter an icon URL or website URL")
+    ext, raw, source = _resolve_icon_from_url(value)
+    _apply_custom_icon_bytes(agent_id, defn, ext, raw)
+    result = _refresh_box_icon(defn)
+    result.update({"id": agent_id, "source": source})
+    return result
+
+
 def rpc_agent_reset_icon(params):
     agent_id = str(params.get("id", "")).strip()
     defn = _get_def(agent_id)
@@ -2528,6 +2746,7 @@ _METHODS = {
     "agent.snapshot": rpc_agent_snapshot,
     "agent.import_host": rpc_agent_import_host,
     "agent.pick_icon": rpc_agent_pick_icon,
+    "agent.set_icon_url": rpc_agent_set_icon_url,
     "agent.reset_icon": rpc_agent_reset_icon,
     "agent.remove": rpc_agent_remove,
     "packages.search": rpc_packages_search,

@@ -54,11 +54,14 @@ Inside the box, the agent **can still**:
   commands before writing `.desktop` files. Launchers are only overwritten or
   deleted when they carry Hako's ownership markers (`X-Hako-Managed=true`,
   `Managed by hako`). Hako refuses to delete files it did not create.
-- **Container-sourced and user-chosen icons are copied in.** Icons are
-  validated by format magic and size (regular non-symlink file, max 4 MB; SVG
-  scripts, entities and external references rejected) before conversion with
+- **Container-sourced, user-chosen and URL-fetched icons are copied in.**
+  Icons are validated by format magic and size (max 4 MB; SVG scripts,
+  entities and external references rejected) before conversion with
   `rsvg-convert` / ImageMagick into `~/.local/state/hako/icons/` or the private
-  `overrides/` folder (mode 0600).
+  `overrides/` folder (mode 0600). Local files must be regular non-symlink
+  files. Icon URLs accept only http/https (bare domains become https), reject
+  credentials/whitespace and revalidate redirects; downloads have 10 s timeouts
+  and 4 MB caps. Only HTML pages and images are accepted from icon fetches.
 
 ## Host privileges and setup
 

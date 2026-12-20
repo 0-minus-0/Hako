@@ -134,10 +134,12 @@ its primary action is disabled; use Empty box or Any app.
   clear error instead of guessing.
 - **Type**: desktop entry without `Terminal=true` or a validated `.desktop`
   `Exec` → GUI (`--open`); otherwise TUI (`--attach`, opened in a terminal).
-- **Icon**: extracted from the box into `~/.local/state/hako/icons/<box>.png`
-  (or a monogram tile if none exists). The card uses this custom override if
-  one is set, otherwise this extracted icon; the app-menu launcher uses the
-  effective icon with the Hako badge.
+- **Icon**: extracted from the box into `~/.local/state/hako/icons/<box>.png`,
+  else fetched automatically from the package desktop `URL=` / `pacman -Si`
+  homepage (same website icon discovery as **Change icon…**), else a monogram
+  tile. The card uses this custom override if one is set, otherwise this
+  extracted/site icon; the app-menu launcher uses the effective icon with the
+  Hako badge.
 - **Launcher**: `<Name> (Hako)` with `.desktop` metadata and wrapper.
 - **Definition**: saved to `~/.local/state/hako/custom/<box>.json`.
 
@@ -164,9 +166,19 @@ the workspace first.
 ### Changing a box icon
 
 Select any boxed agent, custom app or Empty box and press `e` (**Change
-icon…**) — or choose the action in the detail drawer. The Hako overlay hides
-while Omarchy's file chooser opens; pick a PNG, SVG, JPG/JPEG or WebP image (max
-4 MB). Hako validates and converts it into a private PNG under
+icon…**) — or choose the action in the detail drawer. The dialog offers:
+
+- **Choose image file…** — opens Omarchy's file chooser for a PNG, SVG, JPG/JPEG
+  or WebP image (max 4 MB).
+- **Icon URL or website URL** — paste a direct image URL (for example
+  `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/notion.png`) or
+  a website such as `https://notion.so`. For a website Hako tries the page's
+  `<link rel="apple-touch-icon">`, then `/apple-touch-icon.png`, then icon links,
+  then the Google favicon service (256 px). If none yields a valid image, paste
+  a direct PNG/SVG/JPG/WebP URL.
+- **Reset to default** — shown when an override exists.
+
+Hako validates and converts the icon into a private PNG under
 `~/.local/state/hako/icons/overrides/<box>-<hash>.png`, updates the card and
 (for agent/app boxes) rebuilds the launcher icon with the Hako badge. Empty
 boxes only update their card icon because they have no launcher. Press `E`

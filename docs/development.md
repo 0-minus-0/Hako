@@ -90,6 +90,7 @@ All requests: `{"id": "<str>", "method": "<name>", "params": {...}}`.
 | `agent.snapshot` | `{id, action: list\|create\|restore\|delete, name?}` | `{snapshots: [...]}` |
 | `agent.import_host` | `{id}` | copies host Hermes/OpenClaw config into the box |
 | `agent.pick_icon` | `{id}` | Omarchy portal file chooser → validates/converts PNG/SVG/JPG/WebP into a private override PNG; refreshes card/launcher |
+| `agent.set_icon_url` | `{id, url}` | downloads a direct image or auto-discovers a website icon (apple-touch-icon → `/apple-touch-icon.png` → icon links → Google favicon) → validates/converts → private override PNG; refreshes card/launcher |
 | `agent.reset_icon` | `{id}` | removes the icon override and restores the original card/launcher icon |
 | `agent.remove` | `{id}` | removes launcher + container + custom def/runtime/icon/overrides; workspace kept |
 | `install.status` | — | job snapshot |
@@ -246,9 +247,29 @@ container/cloud-init phases.
   composites it with the Hako badge for launchers. `agent.reset_icon` removes
   override files and rewires the launcher; removing a box also deletes them.
   The row carries `custom_icon: true`; QML actions are `icon` (`e`, label
-  “Change icon…”) and `reset_icon` (`E`), implemented by `changeIcon()` /
-  `resetIcon()` in `App.qml` (hide overlay before the portal chooser, reopen and
-  reselect the box afterward). Empty boxes update only their card icon.
+  “Change icon…”) and `reset_icon` (`E`). In `App.qml` the change-icon dialog
+  state is `iconOpen`, `iconBoxId`, `iconBoxName`, `iconPreview`, `iconUrl`,
+  `iconError`, `iconBusy`, `iconHasCustom`, `iconSeq`; helpers are
+  `openIconDialog()` / `closeIconDialog()` / `resetIconDialogState()` /
+  `submitIconUrl()` / `pickIconFile()` / `resetIconFromDialog()` /
+  `finishedIconUpdate()`. `pickIconFile()` hides the overlay for the portal
+  chooser and reopens/reselects afterward; `submitIconUrl()` keeps the dialog
+  open with `iconBusy` and inline errors. Empty boxes update only their card
+  icon.
+- **URL icon fetching:** `_validate_icon_url()` accepts only http/https
+  (bare domains become https), rejects credentials/whitespace/backslashes and
+  non-http schemes; redirects are revalidated by `_SafeRedirectHandler`.
+  `_http_get()` caps downloads at 4 MB with a 10 s timeout. `_resolve_icon_from_url()`
+  accepts a direct image or parses HTML with `_discover_site_icons()`:
+  apple-touch-icon links → `/apple-touch-icon.png` → icon links → Google favicon
+  `sz=256`; every candidate is re-fetched and validated with
+  `_detect_image_ext()` / `_valid_icon_payload()`. Downloaded bytes go through
+  `_convert_icon_bytes_to_png()` → `_apply_custom_icon_bytes()`.
+- **Default custom-box icon fallback:** `_resolve_package_card_icon()` tries
+  `_extract_package_icon()` (real package icon), then
+  `_fetch_package_site_icon()` (desktop `URL=` or `pacman -Si` homepage fetched
+  with the same website discovery), then `_monogram_icon()`. `_parse_desktop_meta`
+  now keeps `URL`.
 - `_refresh_icons_if_needed()` runs on `system.status` when the stored icon
   version differs (`ICON_VERSION = "4"` in this release); it refreshes
   launcher composites and custom card icons while respecting overrides. Named

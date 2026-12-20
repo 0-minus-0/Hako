@@ -179,9 +179,11 @@ definition JSON.
    validated before use.
 4. Icon: copies the package's icon out of the box (desktop `Icon=` or icon
    theme lookup in hicolor/Adwaita/pixmaps), converts it to a 256×256 PNG in
-   `~/.local/state/hako/icons/<agent>.png`, or falls back to a monogram tile.
-   The card shows the app icon; the launcher icon is that icon with the Hako
-   badge composited on top.
+   `~/.local/state/hako/icons/<agent>.png`; if none exists, fetches the icon
+   from the desktop `URL=` / package homepage with the same website discovery
+   as Change icon…, and only then falls back to a monogram tile. The card shows
+   the app icon; the launcher icon is that icon with the Hako badge composited
+   on top.
 5. Custom definition: `~/.local/state/hako/custom/<agent>.json` holds id, name,
    command, type (`tui`/`gui`), icon and package (named Empty boxes use the
    same folder as `empty-<slug>.json`). Removing the box deletes the
@@ -223,13 +225,18 @@ For every non-empty box Hako writes:
   no blinking dot). Named Empty boxes keep the amber crate-with-prompt icon
   (`assets/agents/empty.png`) so they stay visually distinct from the Hako
   mark.
-- Users can override any boxed card's icon: **Change icon…** (`e`) opens
-  Omarchy's file chooser, validates/converts the chosen image into a private
-  PNG override under `~/.local/state/hako/icons/overrides/<id>-<hash>.png`, and
-  refreshes the card plus the badged launcher icon for agent/app boxes.
-  **Reset icon to default** (`E`) removes the override and restores the
-  original icon. Named Empty boxes have no launcher, so only their card icon
-  changes.
+- Users can override any boxed card's icon: **Change icon…** (`e`) opens a
+  dialog where you can choose a local PNG/SVG/JPG/WebP file or paste an image
+  URL / website URL. Hako downloads and validates/converts the image (for a
+  website it tries apple-touch-icon, `/apple-touch-icon.png`, icon links and the
+  Google favicon service), stores a private PNG override under
+  `~/.local/state/hako/icons/overrides/<id>-<hash>.png`, and refreshes the card
+  plus the badged launcher icon for agent/app boxes. **Reset icon to default**
+  (`E`) removes the override and restores the original icon. Named Empty boxes
+  have no launcher, so only their card icon changes.
+- Custom app boxes without a shipped package icon try their package homepage
+  icon automatically with the same website discovery, then fall back to a
+  monogram tile.
 - Terminal windows (box shell, agent TUI, setup and host setup) use
   `TUI.hako.*` app IDs so Hyprland tags them `terminal` and Omarchy's
   `SUPER+C/V` universal clipboard sends terminal copy/paste chords. The

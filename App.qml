@@ -44,6 +44,15 @@ Item {
   property string addError: ""
   property string emptyName: ""
   property string emptyError: ""
+  property bool iconOpen: false
+  property string iconBoxId: ""
+  property string iconBoxName: ""
+  property string iconPreview: ""
+  property string iconUrl: ""
+  property string iconError: ""
+  property string iconBusy: ""
+  property bool iconHasCustom: false
+  property int iconSeq: 0
   property string pendingSelectId: ""
   property var pkgResults: []
   property bool pkgSearching: false
@@ -75,7 +84,7 @@ Item {
   readonly property bool jobRunning: job && job.running === true
   readonly property bool overlayOpen: jobRunning || showResult
   readonly property bool systemReady: system && system.ready === true
-  readonly property bool modalOpen: helpOpen || createOpen || confirmOpen || overlayOpen || working !== ""
+  readonly property bool modalOpen: helpOpen || createOpen || iconOpen || confirmOpen || overlayOpen || working !== ""
   readonly property var jobSteps: (job && job.steps) ? job.steps : []
 
   // theme tokens (Omarchy 4.6: qualified qs.Commons palette)
@@ -132,6 +141,7 @@ Item {
     root.addPackage = ""
     root.addCommand = ""
     root.confirmMessage = ""
+    root.resetIconDialogState()
     root.working = ""
     root.refreshAll()
     armFocus.restart()
@@ -149,6 +159,7 @@ Item {
     root.addCommand = ""
     root.confirmMessage = ""
     root.confirmAction = null
+    root.resetIconDialogState()
   }
 
   function dismiss() {
@@ -462,15 +473,90 @@ Item {
     })
   }
 
-  function changeIcon(a) {
+  function resetIconDialogState() {
+    root.iconSeq += 1
+    root.iconOpen = false
+    root.iconBoxId = ""
+    root.iconBoxName = ""
+    root.iconPreview = ""
+    root.iconUrl = ""
+    root.iconError = ""
+    root.iconBusy = ""
+    root.iconHasCustom = false
+  }
+
+  function openIconDialog(a) {
     if (!a || a.newBox === true || !a.boxed) return
-    var id = a.id
+    root.iconSeq += 1
+    root.iconBoxId = a.id
+    root.iconBoxName = String(a.name || a.id)
+    root.iconPreview = String(a.icon || "")
+    root.iconHasCustom = a.custom_icon === true
+    root.iconUrl = ""
+    root.iconError = ""
+    root.iconBusy = ""
+    root.iconOpen = true
+    root.banner = ""
+    Qt.callLater(function() { if (root.iconOpen) iconField.forceActiveFocus() })
+  }
+
+  function closeIconDialog() {
+    root.resetIconDialogState()
+    Qt.callLater(function() { if (root.opened && !root.modalOpen) keyCatcher.forceActiveFocus() })
+  }
+
+  function finishedIconUpdate(id) {
+    root.resetIconDialogState()
+    root.pendingSelectId = id
+    root.refreshAgents()
+    Qt.callLater(function() { if (root.opened && !root.modalOpen) keyCatcher.forceActiveFocus() })
+  }
+
+  function changeIcon(a) { root.openIconDialog(a) }
+
+  function submitIconUrl() {
+    if (root.iconBusy !== "") return
+    var value = root.iconUrl.trim()
+    if (value === "") { root.iconError = "Paste an icon URL or a website URL"; return }
+    var id = root.iconBoxId
+    if (id === "") return
+    var seq = root.iconSeq + 1
+    root.iconSeq = seq
+    root.iconError = ""
+    root.iconBusy = "Fetching icon…"
+    Rpc.call("agent.set_icon_url", { id: id, url: value }, function(err, res) {
+      if (seq !== root.iconSeq) return
+      root.iconBusy = ""
+      if (err) { root.iconError = String(err); return }
+      root.finishedIconUpdate(id)
+    })
+  }
+
+  function pickIconFile() {
+    if (root.iconBusy !== "" || root.iconBoxId === "") return
+    var id = root.iconBoxId
+    root.resetIconDialogState()
     root.banner = ""
     root.backgroundWindow()
     Rpc.call("agent.pick_icon", { id: id }, function(err, res) {
       root.open("{}")
       root.pendingSelectId = id
       if (err) root.banner = String(err)
+    })
+  }
+
+  function resetIconFromDialog() {
+    if (root.iconBusy !== "" || root.iconBoxId === "") return
+    var id = root.iconBoxId
+    var seq = root.iconSeq + 1
+    root.iconSeq = seq
+    root.iconError = ""
+    root.iconBusy = "Resetting icon…"
+    Rpc.call("agent.reset_icon", { id: id }, function(err, res) {
+      if (seq !== root.iconSeq) return
+      root.iconBusy = ""
+      if (err) { root.iconError = String(err); return }
+      root.finishedIconUpdate(id)
     })
   }
 
@@ -939,6 +1025,11 @@ Item {
       }
       return true
     }
+    if (root.iconOpen) {
+      if (k === Qt.Key_Escape) { root.closeIconDialog(); return true }
+      if (k === Qt.Key_Return || k === Qt.Key_Enter) { root.submitIconUrl(); return true }
+      return true
+    }
     if (root.createOpen) {
       if (k === Qt.Key_Escape) { root.closeCreate(); return true }
       if (ch === "1") { root.setCreateMode("agent"); return true }
@@ -1065,7 +1156,9 @@ Item {
     foreground: root.foreground
     accent: root.selectedText
     hasCursor: root.focusSection === "detail" && root.detailIndex === root.actionIndex(ar.actionId)
-    onHasCursorChanged: if (hasCursor) Qt.callLater(function() { root.ensureActionVisible(ar) })
+    onHasCursorChanged: if (hasCursor) Qt.callLater(function() {
+      if (ar && root && typeof root.ensureActionVisible === "function") root.ensureActionVisible(ar)
+    })
 
     Button {
       anchors.fill: parent
@@ -1139,7 +1232,7 @@ Item {
         anchors.fill: parent
         focus: true
         Keys.priority: Keys.BeforeItem
-        Keys.enabled: !addField.activeFocus && !addCmdField.activeFocus && !emptyField.activeFocus
+        Keys.enabled: !addField.activeFocus && !addCmdField.activeFocus && !emptyField.activeFocus && !iconField.activeFocus
         Keys.onPressed: function(event) { if (root.handleKey(event)) event.accepted = true }
       }
 
@@ -2787,6 +2880,155 @@ Item {
             text: "Esc or ? to close"
             color: root.selectedText
             font.family: root.fontFamily; font.pixelSize: Style.font.caption
+          }
+        }
+      }
+
+      // -------- change icon dialog
+      Rectangle {
+        visible: root.iconOpen
+        anchors.fill: parent
+        anchors.margins: Style.space(10)
+        radius: root.cornerRadius
+        color: root.background
+        border.width: 2
+        border.color: root.selectedText
+        z: 35
+
+        MouseArea { anchors.fill: parent; onClicked: {} }
+
+        Column {
+          anchors.centerIn: parent
+          width: Math.min(parent.width - Style.space(56), Style.space(560))
+          spacing: Style.space(10)
+
+          Row {
+            width: parent.width
+            spacing: Style.space(11)
+            Rectangle {
+              width: Style.space(40); height: width
+              radius: Style.space(10)
+              anchors.verticalCenter: parent.verticalCenter
+              color: Util.alpha(root.selectedText, 0.14)
+              border.width: 1
+              border.color: Util.alpha(root.selectedText, 0.35)
+              Image {
+                anchors.fill: parent
+                anchors.margins: Style.space(6)
+                source: root.iconSource(root.iconPreview)
+                fillMode: Image.PreserveAspectFit
+                sourceSize.width: 80; sourceSize.height: 80
+                smooth: true
+              }
+            }
+            Column {
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: 1
+              Text {
+                text: "Change icon"
+                color: root.foreground
+                font.family: root.fontFamily; font.pixelSize: Style.font.title; font.bold: true
+              }
+              Text {
+                text: root.iconBoxName
+                color: root.dim
+                font.family: root.fontFamily; font.pixelSize: Style.font.caption
+              }
+            }
+          }
+
+          Text {
+            width: parent.width
+            text: "Choose an image from this PC, or paste an icon URL or website URL. For a website Hako tries its apple-touch-icon, /apple-touch-icon.png, icon links and favicon automatically."
+            color: root.dim
+            font.family: root.fontFamily; font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+
+          TextField {
+            id: iconField
+            width: parent.width
+            foreground: root.foreground
+            placeholderText: "https://notion.so or https://.../icon.png"
+            font.pixelSize: Style.font.body
+            text: root.iconUrl
+            hasCursor: true
+            enabled: root.iconBusy === ""
+            onTextEdited: { root.iconUrl = text; root.iconError = "" }
+            Keys.onEscapePressed: function(event) { root.closeIconDialog(); event.accepted = true }
+            Keys.onReturnPressed: function(event) { root.submitIconUrl(); event.accepted = true }
+          }
+
+          Text {
+            width: parent.width
+            text: "PNG, SVG, JPG or WebP · max 4 MB · e.g. https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/notion.png"
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Math.max(9, Style.font.caption - 1)
+            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+          }
+
+          Text {
+            visible: root.iconBusy !== ""
+            width: parent.width
+            text: root.iconBusy
+            color: root.selectedText
+            font.family: root.fontFamily; font.pixelSize: Style.font.caption
+          }
+
+          Text {
+            visible: root.iconError !== ""
+            width: parent.width
+            text: root.iconError
+            color: root.urgentColor
+            font.family: root.fontFamily; font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+
+          Item {
+            width: parent.width
+            height: Style.space(32)
+
+            Button {
+              anchors.left: parent.left
+              anchors.verticalCenter: parent.verticalCenter
+              text: "Choose image file…"
+              fontFamily: root.fontFamily; fontSize: Style.font.caption
+              foreground: root.foreground; bordered: true
+              enabled: root.iconBusy === ""
+              onClicked: root.pickIconFile()
+            }
+
+            Row {
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(8)
+
+              Button {
+                visible: root.iconHasCustom
+                text: "Reset to default"
+                fontFamily: root.fontFamily; fontSize: Style.font.caption
+                foreground: root.foreground; bordered: true
+                enabled: root.iconBusy === ""
+                onClicked: root.resetIconFromDialog()
+              }
+              Button {
+                text: "Cancel"
+                iconText: "Esc"
+                fontFamily: root.fontFamily; fontSize: Style.font.caption
+                foreground: root.foreground; bordered: true
+                onClicked: root.closeIconDialog()
+              }
+              Button {
+                text: root.iconBusy === "Fetching icon…" ? "Fetching…" : "Fetch icon"
+                iconText: "Enter"
+                fontFamily: root.fontFamily; fontSize: Style.font.caption
+                foreground: root.selectedText; bordered: true
+                selected: root.iconUrl.trim() !== ""
+                enabled: root.iconBusy === "" && root.iconUrl.trim() !== ""
+                onClicked: root.submitIconUrl()
+              }
+            }
           }
         }
       }
