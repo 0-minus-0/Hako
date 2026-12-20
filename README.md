@@ -73,9 +73,9 @@ When a box is created, these launchers appear automatically (except for named Em
 
 ## Screenshots
 
-| Your boxes | One New box flow |
+| Your boxes | One New box flow — search & box a single app |
 |---|---|
-| ![Boxes](assets/screenshots/panel.png) | ![New box chooser](assets/screenshots/newbox.png) |
+| ![Boxes](assets/screenshots/panel.png) | ![New box — search any app](assets/screenshots/newbox.png) |
 | **Live, moving progress** | **Boxed ✓** |
 | ![Progress](assets/screenshots/progress.png) | ![Done](assets/screenshots/result.png) |
 | **One Edit box: icon, title, notes & type info** | **Settings — per-box overrides & inherited sources** |
@@ -198,6 +198,10 @@ rm -rf ~/.local/state/hako ~/.local/share/icons/hako
 ```
 
 That removes Hako's managed desktop launchers, wrapper scripts, icons, logs, runtime state, custom box definitions and the `hako-agent` profile. Your workspace folders in `~/Agents/` are never removed automatically.
+
+## Credits
+
+Hermes Agent ([NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent), MIT) and OpenClaw ([openclaw/openclaw](https://github.com/openclaw/openclaw), MIT) icons identify those agents inside Hako; their packages ship those assets. Hako's own mark, badge and Empty-box artwork are original to this repository under its MIT license.
 
 ## License
 
