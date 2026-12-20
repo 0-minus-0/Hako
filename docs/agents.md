@@ -170,20 +170,22 @@ icon…**) — or choose the action in the detail drawer. The dialog offers:
 
 - **Choose image file…** — opens Omarchy's file chooser for a PNG, SVG, JPG/JPEG
   or WebP image (max 4 MB).
-- **Icon URL or website URL** — paste a direct image URL (for example
-  `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/notion.png`) or
-  a website such as `https://notion.so`. For a website Hako tries the page's
+- **Full image link or website URL** — paste a full direct image URL (for example
+  `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/notion.png`) or a
+  website such as `https://notion.so`. Find icons and copy a full PNG/SVG link
+  from the dialog's clickable [dashboardicons.com](https://dashboardicons.com/)
+  link (it opens in your browser). For a website Hako tries the page's
   `<link rel="apple-touch-icon">`, then `/apple-touch-icon.png`, then icon links,
   then the Google favicon service (256 px). If none yields a valid image, paste
   a direct PNG/SVG/JPG/WebP URL.
-- **Reset to default** — shown when an override exists.
+- **Reset to default** — shown in the dialog when an override exists; removes
+  the override and restores the original icon. There is no separate `E` shortcut.
 
 Hako validates and converts the icon into a private PNG under
 `~/.local/state/hako/icons/overrides/<box>-<hash>.png`, updates the card and
 (for agent/app boxes) rebuilds the launcher icon with the Hako badge. Empty
-boxes only update their card icon because they have no launcher. Press `E`
-(**Reset icon to default**) to remove the override and restore the original
-agent/app/default icon. Removing a box also cleans up its override.
+boxes only update their card icon because they have no launcher. Removing a box
+also cleans up its override.
 
 ### Checkpoints
 

@@ -215,7 +215,9 @@ first line).
 
 - **Change icon…** (`e`) is available only on boxed cards (boxed Hermes,
   OpenClaw, custom apps and named Empty boxes). The dialog accepts a local
-  PNG/SVG/JPG/WebP file (max 4 MB) or a URL.
+  PNG/SVG/JPG/WebP file (max 4 MB) or a full image URL / website URL. Use its
+  clickable [dashboardicons.com](https://dashboardicons.com/) link to open the
+  icon library in your browser and copy a PNG or SVG link.
 - For a **website URL** Hako fetches the page and tries:
   1. `<link rel="apple-touch-icon">`
   2. `<origin>/apple-touch-icon.png`
@@ -223,18 +225,19 @@ first line).
   4. `https://www.google.com/s2/favicons?domain=<host>&sz=256`
 
   If none produces a supported PNG/SVG/JPG/WebP, paste a direct image URL.
-  [Homarr Labs Dashboard Icons](https://github.com/homarr-labs/dashboard-icons)
-  is a good source; use the CDN form
+  [Dashboard Icons](https://dashboardicons.com/) is the easiest source; copy a
+  CDN form such as
   `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/<name>.png`
-  (for example `notion.png`, `github.png`).
+  (for example `notion.png`, `pi-coding-agent.png`). Transient CDN 403/429/5xx
+  responses are retried once automatically.
 - Package boxes with no shipped icon also try their desktop `URL=` / package
   homepage icon automatically before falling back to a monogram tile.
 - If **Choose image file…** does not open, check that `omarchy-file-select` and
   the desktop portal are available:
   `command -v omarchy-file-select; systemctl --user status xdg-desktop-portal`.
-- **Reset icon to default** (`E` or the dialog button) removes the override
-  file from `~/.local/state/hako/icons/overrides/`. If the launcher icon looks
-  stale, refresh the desktop database and restart the shell:
+- **Reset to default** in the dialog removes the override file from
+  `~/.local/state/hako/icons/overrides/` and restores the original icon. If the
+  launcher icon looks stale, refresh the desktop database and restart the shell:
   `update-desktop-database ~/.local/share/applications && omarchy restart shell`.
 - Invalid URLs, downloads over 4 MB, unsupported images or unreachable sites
   show an inline error in the dialog and leave the previous icon untouched.

@@ -226,14 +226,17 @@ For every non-empty box Hako writes:
   (`assets/agents/empty.png`) so they stay visually distinct from the Hako
   mark.
 - Users can override any boxed card's icon: **Change icon…** (`e`) opens a
-  dialog where you can choose a local PNG/SVG/JPG/WebP file or paste an image
-  URL / website URL. Hako downloads and validates/converts the image (for a
-  website it tries apple-touch-icon, `/apple-touch-icon.png`, icon links and the
-  Google favicon service), stores a private PNG override under
+  dialog where you can choose a local PNG/SVG/JPG/WebP file or paste a full
+  image URL / website URL. The dialog links to
+  [dashboardicons.com](https://dashboardicons.com/) (opens in your browser) to
+  find and copy full PNG/SVG links. Hako downloads and validates/converts the
+  image (for a website it tries apple-touch-icon, `/apple-touch-icon.png`, icon
+  links and the Google favicon service), stores a private PNG override under
   `~/.local/state/hako/icons/overrides/<id>-<hash>.png`, and refreshes the card
-  plus the badged launcher icon for agent/app boxes. **Reset icon to default**
-  (`E`) removes the override and restores the original icon. Named Empty boxes
-  have no launcher, so only their card icon changes.
+  plus the badged launcher icon for agent/app boxes. **Reset to default** inside
+  the dialog removes the override and restores the original icon; there is no
+  separate `E` shortcut. Named Empty boxes have no launcher, so only their card
+  icon changes.
 - Custom app boxes without a shipped package icon try their package homepage
   icon automatically with the same website discovery, then fall back to a
   monogram tile.

@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -343,6 +344,76 @@ class IconOverrideTests(unittest.TestCase):
             with self.assertRaises(hako.SandboxError):
                 hako._validate_icon_url(bad)
 
+    def test_http_get_retries_transient_http_error_once(self):
+        png_data = self.VALID_PNG
+
+        class Resp:
+            def __init__(self):
+                self.headers = mock.Mock()
+                self.headers.get_content_type.return_value = "image/png"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def geturl(self):
+                return "https://cdn.example.com/icon.png"
+
+            def read(self, n=-1):
+                return png_data
+
+        class Opener:
+            calls = 0
+
+            def open(self, req, timeout=10):
+                Opener.calls += 1
+                if Opener.calls == 1:
+                    raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)
+                return Resp()
+
+        with mock.patch.object(hako.urllib.request, "build_opener", return_value=Opener()), \
+             mock.patch.object(hako.time, "sleep") as sleep:
+            data, ctype, final = hako._http_get("https://cdn.example.com/icon.png")
+        self.assertEqual(Opener.calls, 2)
+        sleep.assert_called_once_with(0.75)
+        self.assertEqual(data, self.VALID_PNG)
+        self.assertEqual(ctype, "image/png")
+        self.assertEqual(final, "https://cdn.example.com/icon.png")
+
+    def test_http_get_does_not_retry_non_transient_errors(self):
+        class Opener:
+            calls = 0
+
+            def open(self, req, timeout=10):
+                Opener.calls += 1
+                raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+
+        with mock.patch.object(hako.urllib.request, "build_opener", return_value=Opener()), \
+             mock.patch.object(hako.time, "sleep") as sleep:
+            with self.assertRaises(hako.SandboxError) as ctx:
+                hako._http_get("https://cdn.example.com/missing.png")
+        self.assertEqual(Opener.calls, 1)
+        sleep.assert_not_called()
+        self.assertIn("Not Found", str(ctx.exception))
+
+    def test_http_get_retries_403_only_once(self):
+        class Opener:
+            calls = 0
+
+            def open(self, req, timeout=10):
+                Opener.calls += 1
+                raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)
+
+        with mock.patch.object(hako.urllib.request, "build_opener", return_value=Opener()), \
+             mock.patch.object(hako.time, "sleep") as sleep:
+            with self.assertRaises(hako.SandboxError) as ctx:
+                hako._http_get("https://cdn.example.com/blocked.png")
+        self.assertEqual(Opener.calls, 2)
+        sleep.assert_called_once_with(0.75)
+        self.assertIn("Forbidden", str(ctx.exception))
+
     def test_detect_image_ext(self):
         self.assertEqual(hako._detect_image_ext(self.VALID_PNG), "png")
         self.assertEqual(hako._detect_image_ext(b"\xff\xd8\xff" + b"0" * 10), "jpg")
@@ -428,10 +499,15 @@ class IconOverrideTests(unittest.TestCase):
         defn = {"id": "hermes", "icon": "/default/hermes.png"}
         self.assertEqual(hako._box_icon_effective(defn), "/default/hermes.png")
         first = os.path.join(hako.ICON_OVERRIDE_DIR, "hermes-aaaa.png")
-        with open(first, "wb") as fh:
-            fh.write(self.VALID_PNG)
-        self.assertEqual(hako._box_icon_effective(defn), first)
+        second = os.path.join(hako.ICON_OVERRIDE_DIR, "hermes-bbbb.png")
+        for path in (first, second):
+            with open(path, "wb") as fh:
+                fh.write(self.VALID_PNG)
+        self.assertEqual(hako._override_icon_files("hermes"), [first, second])
+        hako._remove_override_icons("hermes", keep=first)
         self.assertEqual(hako._override_icon_files("hermes"), [first])
+        hako._remove_override_icons("hermes")
+        self.assertEqual(hako._override_icon_files("hermes"), [])
         self.assertEqual(hako._override_icon_files("hermes-extra"), [])
 
 

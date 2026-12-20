@@ -285,32 +285,23 @@ Item {
     if (a.type === "empty") {
       out.push({ id: "shell", label: "Open box terminal (root)", key: "t", primary: true })
       out.push({ id: "workspace", label: "Open workspace folder", key: "w" })
-      out.push({ id: "icon", label: "Change icon…", key: "e" })
-      if (a.custom_icon === true)
-        out.push({ id: "reset_icon", label: "Reset icon to default", key: "E" })
-      out.push({ id: "checkpoint", label: "Checkpoint now", key: "c" })
-      if (a.snapshots && a.snapshots.length > 0)
-        out.push({ id: "restore", label: "Restore last checkpoint", key: "R", sub: a.snapshots[0].name })
-      out.push({ id: "remove", label: "Remove box (keeps workspace)", key: "d", destructive: true })
-      return out
-    }
-    if ((a.id === "hermes" || a.id === "openclaw") && !a.configured) {
-      out.push({ id: "setup", label: "Run setup wizard", key: "s", primary: true })
-      out.push({ id: "open", label: a.id === "openclaw" ? "Open dashboard anyway" : "Open " + a.name + " anyway", key: "o" })
     } else {
-      var openLabel = a.id === "openclaw" ? "Open dashboard"
-        : (a.type === "gui" ? "Open " + a.name : "Open " + a.name + " in terminal")
-      out.push({ id: "open", label: openLabel, key: "o", primary: true })
-      if (a.builtin) out.push({ id: "setup", label: "Re-run setup wizard", key: "s" })
+      if ((a.id === "hermes" || a.id === "openclaw") && !a.configured) {
+        out.push({ id: "setup", label: "Run setup wizard", key: "s", primary: true })
+        out.push({ id: "open", label: a.id === "openclaw" ? "Open dashboard anyway" : "Open " + a.name + " anyway", key: "o" })
+      } else {
+        var openLabel = a.id === "openclaw" ? "Open dashboard"
+          : (a.type === "gui" ? "Open " + a.name : "Open " + a.name + " in terminal")
+        out.push({ id: "open", label: openLabel, key: "o", primary: true })
+        if (a.builtin) out.push({ id: "setup", label: "Re-run setup wizard", key: "s" })
+      }
+      if (a.has_host_config && (a.id === "hermes" || a.id === "openclaw"))
+        out.push({ id: "import", label: "Copy host " + a.name + " settings & keys", key: "i" })
+      out.push({ id: "shell", label: "Open box terminal (root)", key: "t" })
+      out.push({ id: "workspace", label: "Open workspace folder", key: "w" })
     }
-    if (a.has_host_config && (a.id === "hermes" || a.id === "openclaw"))
-      out.push({ id: "import", label: "Copy host " + a.name + " settings & keys", key: "i" })
-    out.push({ id: "shell", label: "Open box terminal (root)", key: "t" })
-    out.push({ id: "workspace", label: "Open workspace folder", key: "w" })
     out.push({ id: "icon", label: "Change icon…", key: "e" })
-    if (a.custom_icon === true)
-      out.push({ id: "reset_icon", label: "Reset icon to default", key: "E" })
-    if (a.id === "openclaw" && a.status === "running")
+    if (a.type !== "empty" && a.id === "openclaw" && a.status === "running")
       out.push({ id: "gateway", label: a.gateway ? "Gateway running — stop" : "Gateway stopped — start", key: "g" })
     out.push({ id: "checkpoint", label: "Checkpoint now", key: "c" })
     if (a.snapshots && a.snapshots.length > 0)
@@ -487,14 +478,11 @@ Item {
 
   function openIconDialog(a) {
     if (!a || a.newBox === true || !a.boxed) return
-    root.iconSeq += 1
+    root.resetIconDialogState()
     root.iconBoxId = a.id
     root.iconBoxName = String(a.name || a.id)
     root.iconPreview = String(a.icon || "")
     root.iconHasCustom = a.custom_icon === true
-    root.iconUrl = ""
-    root.iconError = ""
-    root.iconBusy = ""
     root.iconOpen = true
     root.banner = ""
     Qt.callLater(function() { if (root.iconOpen) iconField.forceActiveFocus() })
@@ -511,8 +499,6 @@ Item {
     root.refreshAgents()
     Qt.callLater(function() { if (root.opened && !root.modalOpen) keyCatcher.forceActiveFocus() })
   }
-
-  function changeIcon(a) { root.openIconDialog(a) }
 
   function submitIconUrl() {
     if (root.iconBusy !== "") return
@@ -557,16 +543,6 @@ Item {
       root.iconBusy = ""
       if (err) { root.iconError = String(err); return }
       root.finishedIconUpdate(id)
-    })
-  }
-
-  function resetIcon(a) {
-    if (!a || a.newBox === true || !a.boxed) return
-    root.banner = ""
-    Rpc.call("agent.reset_icon", { id: a.id }, function(err, res) {
-      if (err) { root.banner = String(err); return }
-      root.pendingSelectId = a.id
-      root.refreshAgents()
     })
   }
 
@@ -908,8 +884,7 @@ Item {
     if (id === "import") { root.importHost(a); return }
     if (id === "shell") { root.openShell(a); return }
     if (id === "workspace") { root.openWorkspace(a); return }
-    if (id === "icon") { root.changeIcon(a); return }
-    if (id === "reset_icon") { root.resetIcon(a); return }
+    if (id === "icon") { root.openIconDialog(a); return }
     if (id === "gateway") { root.toggleGateway(a); return }
     if (id === "checkpoint") { root.createCheckpoint(a); return }
     if (id === "restore") { root.restoreCheckpoint(a); return }
@@ -2842,7 +2817,6 @@ Item {
                   { key: "t", name: "Open box terminal (root)" },
                   { key: "w", name: "Open workspace folder on host" },
                   { key: "e", name: "Change selected box icon" },
-                  { key: "E", name: "Reset box icon to default" },
                   { key: "g", name: "Start / stop OpenClaw gateway" },
                   { key: "c", name: "Checkpoint now (Incus snapshot)" },
                   { key: "R", name: "Restore last checkpoint" },
@@ -2939,10 +2913,23 @@ Item {
 
           Text {
             width: parent.width
-            text: "Choose an image from this PC, or paste an icon URL or website URL. For a website Hako tries its apple-touch-icon, /apple-touch-icon.png, icon links and favicon automatically."
+            text: "Choose an image from this PC, or paste a full image link or website URL. For a website Hako tries its apple-touch-icon, /apple-touch-icon.png, icon links and favicon automatically."
             color: root.dim
             font.family: root.fontFamily; font.pixelSize: Style.font.caption
             wrapMode: Text.WordWrap
+          }
+
+          Text {
+            width: parent.width
+            textFormat: Text.StyledText
+            text: "Find icons at <a href=\"https://dashboardicons.com/\">dashboardicons.com</a> — copy a PNG or SVG link and paste it below."
+            color: root.dim
+            linkColor: root.selectedText
+            font.family: root.fontFamily; font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+            onLinkActivated: function(url) {
+              if (url === "https://dashboardicons.com/") Qt.openUrlExternally(url)
+            }
           }
 
           TextField {

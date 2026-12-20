@@ -246,25 +246,30 @@ container/cloud-init phases.
   `_box_icon_effective()` prefers the override for cards and `_wire_agent()`
   composites it with the Hako badge for launchers. `agent.reset_icon` removes
   override files and rewires the launcher; removing a box also deletes them.
-  The row carries `custom_icon: true`; QML actions are `icon` (`e`, label
-  “Change icon…”) and `reset_icon` (`E`). In `App.qml` the change-icon dialog
-  state is `iconOpen`, `iconBoxId`, `iconBoxName`, `iconPreview`, `iconUrl`,
-  `iconError`, `iconBusy`, `iconHasCustom`, `iconSeq`; helpers are
+  The row carries `custom_icon: true`; the only QML action is `icon` (`e`,
+  label “Change icon…”); reset is available inside the dialog through
+  `resetIconFromDialog()` (`agent.reset_icon`). In `App.qml` the change-icon
+  dialog state is `iconOpen`, `iconBoxId`, `iconBoxName`, `iconPreview`,
+  `iconUrl`, `iconError`, `iconBusy`, `iconHasCustom`, `iconSeq`; helpers are
   `openIconDialog()` / `closeIconDialog()` / `resetIconDialogState()` /
   `submitIconUrl()` / `pickIconFile()` / `resetIconFromDialog()` /
-  `finishedIconUpdate()`. `pickIconFile()` hides the overlay for the portal
-  chooser and reopens/reselects afterward; `submitIconUrl()` keeps the dialog
-  open with `iconBusy` and inline errors. Empty boxes update only their card
-  icon.
+  `finishedIconUpdate()`. The dialog's `dashboardicons.com` text link opens
+  `https://dashboardicons.com/` via `Qt.openUrlExternally`.
+  `pickIconFile()` hides the overlay for the portal chooser and
+  reopens/reselects afterward; `submitIconUrl()` keeps the dialog open with
+  `iconBusy` and inline errors. Empty boxes update only their card icon.
 - **URL icon fetching:** `_validate_icon_url()` accepts only http/https
   (bare domains become https), rejects credentials/whitespace/backslashes and
   non-http schemes; redirects are revalidated by `_SafeRedirectHandler`.
-  `_http_get()` caps downloads at 4 MB with a 10 s timeout. `_resolve_icon_from_url()`
+  `_http_get()` caps downloads at 4 MB with a 10 s timeout and retries transient
+  HTTP 403/429/5xx responses once after a short delay. `_resolve_icon_from_url()`
   accepts a direct image or parses HTML with `_discover_site_icons()`:
   apple-touch-icon links → `/apple-touch-icon.png` → icon links → Google favicon
   `sz=256`; every candidate is re-fetched and validated with
   `_detect_image_ext()` / `_valid_icon_payload()`. Downloaded bytes go through
   `_convert_icon_bytes_to_png()` → `_apply_custom_icon_bytes()`.
+  The three icon RPCs share `_icon_rpc_target()` for id/container validation and
+  `_remove_override_icons()` for override cleanup.
 - **Default custom-box icon fallback:** `_resolve_package_card_icon()` tries
   `_extract_package_icon()` (real package icon), then
   `_fetch_package_site_icon()` (desktop `URL=` or `pacman -Si` homepage fetched

@@ -675,23 +675,34 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, safe)
 
 
+_RETRY_HTTP_CODES = frozenset((403, 429, 500, 502, 503, 504))
+
+
 def _http_get(url, max_bytes=MAX_ICON_SOURCE_BYTES, timeout=10):
     safe = _validate_icon_url(url)
     opener = urllib.request.build_opener(_SafeRedirectHandler)
-    req = urllib.request.Request(safe, headers={
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Hako/1.2",
-        "Accept": "*/*",
-    })
-    try:
-        with opener.open(req, timeout=timeout) as resp:
-            final_url = _validate_icon_url(resp.geturl())
-            ctype = (resp.headers.get_content_type() or "").lower()
-            data = resp.read(max_bytes + 1)
-    except SandboxError:
-        raise
-    except Exception as exc:  # noqa: BLE001 — network/HTTP errors become a clean message
-        detail = getattr(exc, "reason", "") or str(exc) or exc.__class__.__name__
-        raise SandboxError("could not download %s (%s)" % (url, str(detail)[:120])) from exc
+    for attempt in range(2):
+        req = urllib.request.Request(safe, headers={
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Hako/1.2",
+            "Accept": "*/*",
+        })
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                final_url = _validate_icon_url(resp.geturl())
+                ctype = (resp.headers.get_content_type() or "").lower()
+                data = resp.read(max_bytes + 1)
+            break
+        except SandboxError:
+            raise
+        except urllib.error.HTTPError as exc:
+            if attempt == 0 and exc.code in _RETRY_HTTP_CODES:
+                time.sleep(0.75)
+                continue
+            detail = getattr(exc, "reason", "") or str(exc) or exc.__class__.__name__
+            raise SandboxError("could not download %s (%s)" % (url, str(detail)[:120])) from exc
+        except Exception as exc:  # noqa: BLE001 — network/HTTP errors become a clean message
+            detail = getattr(exc, "reason", "") or str(exc) or exc.__class__.__name__
+            raise SandboxError("could not download %s (%s)" % (url, str(detail)[:120])) from exc
     if len(data) > max_bytes:
         raise SandboxError("downloaded icon is too large (max 4 MB)")
     return bytes(data), ctype, final_url
@@ -815,6 +826,17 @@ def _override_icon_files(agent_id):
     return out
 
 
+def _remove_override_icons(agent_id, keep=None):
+    keep_abs = os.path.abspath(keep) if keep else ""
+    for old in _override_icon_files(agent_id):
+        if keep_abs and os.path.abspath(old) == keep_abs:
+            continue
+        try:
+            os.remove(old)
+        except OSError:
+            pass
+
+
 def _box_icon_override(agent_id):
     files = _override_icon_files(agent_id)
     if not files:
@@ -894,12 +916,7 @@ def _apply_custom_icon_bytes(agent_id, defn, ext, raw):
     os.makedirs(ICON_OVERRIDE_DIR, exist_ok=True)
     digest = hashlib.sha256(png).hexdigest()[:16]
     dest = os.path.join(ICON_OVERRIDE_DIR, "%s-%s.png" % (agent_id, digest))
-    for old in _override_icon_files(agent_id):
-        if os.path.abspath(old) != os.path.abspath(dest):
-            try:
-                os.remove(old)
-            except OSError:
-                pass
+    _remove_override_icons(agent_id, keep=dest)
     tmpdest = dest + ".tmp.%d" % os.getpid()
     with open(tmpdest, "wb") as fh:
         fh.write(png)
@@ -2644,11 +2661,16 @@ def rpc_agent_import_host(params):
     return {"imported": True, "from": src}
 
 
-def rpc_agent_pick_icon(params):
-    agent_id = str(params.get("id", "")).strip()
+def _icon_rpc_target(params):
+    agent_id = str((params or {}).get("id", "")).strip()
     defn = _get_def(agent_id)
     if not _container_state(defn["container"])["exists"]:
         raise SandboxError("box does not exist")
+    return agent_id, defn
+
+
+def rpc_agent_pick_icon(params):
+    agent_id, defn = _icon_rpc_target(params)
     title = "Choose an icon for %s" % _clean_meta(defn.get("name", agent_id), 60)
     src = _pick_image_file(title)
     if not src:
@@ -2660,11 +2682,8 @@ def rpc_agent_pick_icon(params):
 
 
 def rpc_agent_set_icon_url(params):
-    agent_id = str(params.get("id", "")).strip()
-    defn = _get_def(agent_id)
-    if not _container_state(defn["container"])["exists"]:
-        raise SandboxError("box does not exist")
-    value = str(params.get("url", "")).strip()
+    agent_id, defn = _icon_rpc_target(params)
+    value = str((params or {}).get("url", "")).strip()
     if not value:
         raise SandboxError("enter an icon URL or website URL")
     ext, raw, source = _resolve_icon_from_url(value)
@@ -2675,15 +2694,8 @@ def rpc_agent_set_icon_url(params):
 
 
 def rpc_agent_reset_icon(params):
-    agent_id = str(params.get("id", "")).strip()
-    defn = _get_def(agent_id)
-    if not _container_state(defn["container"])["exists"]:
-        raise SandboxError("box does not exist")
-    for old in _override_icon_files(agent_id):
-        try:
-            os.remove(old)
-        except OSError:
-            pass
+    agent_id, defn = _icon_rpc_target(params)
+    _remove_override_icons(agent_id)
     result = _refresh_box_icon(defn)
     result.update({"id": agent_id})
     return result
