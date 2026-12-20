@@ -317,7 +317,10 @@ For every non-empty box Hako writes:
   **Incus profiles** (all profiles, usage, config/devices and the selected
   box's profile chain). Changes are validated, per-box overrides applied as
   local Incus config with rollback, profile defaults rendered and rolled back
-  on Incus failure, and security/isolation keys remain fixed.
+  on Incus failure, and security/isolation keys remain fixed. Keyboard:
+  `←`/`→` switch sections, `↑`/`↓`/`Tab`/`Shift+Tab` move controls, `↑`/`↓`
+  select profiles in **Incus profiles**, `PageUp`/`PageDown` scroll, and `Esc`
+  closes from any control.
 - Terminal windows (box shell, agent TUI, setup and host setup) use
   `TUI.hako.*` app IDs so Hyprland tags them `terminal` and Omarchy's
   `SUPER+C/V` universal clipboard sends terminal copy/paste chords. The

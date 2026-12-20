@@ -12,11 +12,312 @@ Rectangle {
   readonly property bool editingText: boxMemoryField.activeFocus || boxCpuField.activeFocus
     || boxProcessesField.activeFocus || profileMemoryField.activeFocus
     || profileCpuField.activeFocus || profileProcessesField.activeFocus
-  function focusFirstField() {
-    if (!app.settingsOpen) return
-    if (app.settingsTab === "defaults") profileMemoryField.forceActiveFocus()
-    else if (app.settingsTab === "box" && boxInfo !== null) boxMemoryField.forceActiveFocus()
+  readonly property var tabOrder: ["box", "defaults", "profiles"]
+
+  function tabButtonFor(tab) {
+    if (tab === "defaults") return defaultsTabButton
+    if (tab === "profiles") return profilesTabButton
+    return boxTabButton
   }
+
+  function itemFor(id) {
+    switch (id) {
+    case "boxMemory": return boxMemoryField
+    case "boxMemoryReset": return ramReset
+    case "boxCpu": return boxCpuField
+    case "boxCpuReset": return cpuReset
+    case "boxProcesses": return boxProcessesField
+    case "boxProcessesReset": return procReset
+    case "boxSwap": return boxSwapButton
+    case "boxSwapReset": return swapReset
+    case "boxAutostart": return boxAutostartButton
+    case "boxAutostartReset": return autostartReset
+    case "boxResetAll": return boxResetAllButton
+    case "profileMemory": return profileMemoryField
+    case "profileCpu": return profileCpuField
+    case "profileProcesses": return profileProcessesField
+    case "profileSwap": return profileSwapButton
+    case "profileAutostart": return profileAutostartButton
+    case "profileResetDefaults": return profileResetButton
+    case "profiles": return profileListCol
+    case "cancel": return cancelButton
+    case "boxSave": return boxSaveButton
+    case "defaultsSave": return defaultsSaveButton
+    case "profilesClose": return profilesCloseButton
+    }
+    return null
+  }
+
+  function allControlIds() {
+    return [
+      "boxMemory", "boxMemoryReset", "boxCpu", "boxCpuReset",
+      "boxProcesses", "boxProcessesReset", "boxSwap", "boxSwapReset",
+      "boxAutostart", "boxAutostartReset", "boxResetAll",
+      "profileMemory", "profileCpu", "profileProcesses",
+      "profileSwap", "profileAutostart", "profileResetDefaults",
+      "profiles", "cancel", "boxSave",
+      "defaultsSave", "profilesClose"
+    ]
+  }
+
+  function activeFocusId() {
+    if (boxTabButton.activeFocus || defaultsTabButton.activeFocus || profilesTabButton.activeFocus)
+      return "tab"
+    var ids = allControlIds()
+    for (var i = 0; i < ids.length; i++) {
+      var it = itemFor(ids[i])
+      if (it && it.activeFocus) return ids[i]
+    }
+    return ""
+  }
+
+  function usableControl(id) {
+    var it = itemFor(id)
+    return !!(it && it.visible !== false && it.enabled !== false)
+  }
+
+  function contentOrder() {
+    var raw = []
+    if (app.settingsTab === "box" && boxInfo !== null) {
+      raw = [
+        "boxMemory", "boxMemoryReset", "boxCpu", "boxCpuReset",
+        "boxProcesses", "boxProcessesReset", "boxSwap", "boxSwapReset",
+        "boxAutostart", "boxAutostartReset", "boxResetAll"
+      ]
+    } else if (app.settingsTab === "defaults") {
+      raw = [
+        "profileMemory", "profileCpu", "profileProcesses",
+        "profileSwap", "profileAutostart", "profileResetDefaults"
+      ]
+    } else if (app.settingsTab === "profiles") {
+      raw = ["profiles"]
+    }
+    var out = []
+    for (var i = 0; i < raw.length; i++) {
+      if (usableControl(raw[i])) out.push(raw[i])
+    }
+    return out
+  }
+
+  function footerOrder() {
+    var raw = []
+    if (app.settingsTab === "box") raw = ["cancel", "boxSave"]
+    else if (app.settingsTab === "defaults") raw = ["cancel", "defaultsSave"]
+    else raw = ["profilesClose"]
+    var out = []
+    for (var i = 0; i < raw.length; i++) {
+      if (usableControl(raw[i])) out.push(raw[i])
+    }
+    return out
+  }
+
+  function maxSettingsScroll() {
+    return Math.max(0, settingsFlick.contentHeight - settingsFlick.height)
+  }
+
+  function scrollSettingsTo(y) {
+    settingsFlick.contentY = Math.max(0, Math.min(maxSettingsScroll(), y))
+  }
+
+  function scrollSettings(delta) {
+    scrollSettingsTo(settingsFlick.contentY + delta)
+  }
+
+  function ensureSettingsVisible(item) {
+    if (!item || !settingsFlick || !settingsFlick.contentItem) return
+    var p = item.mapToItem(settingsFlick.contentItem, 0, 0)
+    var margin = Style.space(12)
+    var top = p.y - margin
+    var bottom = p.y + item.height + margin
+    var viewTop = settingsFlick.contentY
+    var viewBottom = viewTop + settingsFlick.height
+    if (top < viewTop) scrollSettingsTo(top)
+    else if (bottom > viewBottom) scrollSettingsTo(bottom - settingsFlick.height)
+  }
+
+  function selectedProfileIndex() {
+    var list = app.resourceProfiles || []
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].name === app.settingsProfileSel) return i
+    }
+    return list.length > 0 ? 0 : -1
+  }
+
+  function ensureSelectedProfileVisible() {
+    var idx = selectedProfileIndex()
+    if (idx >= 0 && profileRepeater) ensureSettingsVisible(profileRepeater.itemAt(idx))
+  }
+
+  function ensureControlVisible(id) {
+    if (id === "profiles") { ensureSelectedProfileVisible(); return }
+    if (contentOrder().indexOf(id) >= 0) ensureSettingsVisible(itemFor(id))
+  }
+
+  function focusTabButton(tab) {
+    var btn = tabButtonFor(tab || app.settingsTab)
+    if (btn) btn.forceActiveFocus()
+  }
+
+  function focusInitial() {
+    if (!app.settingsOpen) return
+    settingsFlick.contentY = 0
+    focusTabButton(app.settingsTab)
+  }
+
+  function focusControl(id) {
+    var it = itemFor(id)
+    if (!it) return false
+    it.forceActiveFocus()
+    Qt.callLater(function() { if (app.settingsOpen) ensureControlVisible(id) })
+    return true
+  }
+
+  function focusRelative(fromId, dir) {
+    var content = contentOrder()
+    var footer = footerOrder()
+    var id = fromId || ""
+    if (id === "" || id === "tab") {
+      if (dir > 0) {
+        if (content.length > 0) { focusControl(content[0]); return }
+        if (footer.length > 0) { focusControl(footer[0]); return }
+      } else {
+        if (footer.length > 0) { focusControl(footer[footer.length - 1]); return }
+        if (content.length > 0) { focusControl(content[content.length - 1]); return }
+      }
+      focusTabButton(app.settingsTab)
+      return
+    }
+    var ci = content.indexOf(id)
+    if (ci >= 0) {
+      if (dir > 0) {
+        if (ci + 1 < content.length) { focusControl(content[ci + 1]); return }
+        if (footer.length > 0) { focusControl(footer[0]); return }
+        focusTabButton(app.settingsTab)
+        return
+      }
+      if (ci > 0) { focusControl(content[ci - 1]); return }
+      focusTabButton(app.settingsTab)
+      return
+    }
+    var fi = footer.indexOf(id)
+    if (fi >= 0) {
+      if (dir > 0) {
+        if (fi + 1 < footer.length) { focusControl(footer[fi + 1]); return }
+        focusTabButton(app.settingsTab)
+        return
+      }
+      if (fi > 0) { focusControl(footer[fi - 1]); return }
+      if (content.length > 0) { focusControl(content[content.length - 1]); return }
+      focusTabButton(app.settingsTab)
+      return
+    }
+    focusTabButton(app.settingsTab)
+  }
+
+  function cycleSettingsTab(dir) {
+    var i = tabOrder.indexOf(app.settingsTab)
+    if (i < 0) i = 0
+    app.selectSettingsTab(tabOrder[(i + dir + tabOrder.length) % tabOrder.length])
+  }
+
+  function fieldHorizontalNav(field, dir, event) {
+    if (!field || !event) return
+    var selected = field.selectedText ? String(field.selectedText) : ""
+    if (selected.length > 0) { event.accepted = false; return }
+    var pos = Number(field.cursorPosition)
+    var len = String(field.text || "").length
+    if (dir < 0) {
+      if (pos > 0) { event.accepted = false; return }
+      event.accepted = true
+      cycleSettingsTab(-1)
+    } else {
+      if (pos < len) { event.accepted = false; return }
+      event.accepted = true
+      cycleSettingsTab(1)
+    }
+  }
+
+  function moveProfile(dir) {
+    var list = app.resourceProfiles || []
+    if (list.length === 0) return
+    var idx = selectedProfileIndex()
+    idx = Math.max(0, Math.min(list.length - 1, idx + dir))
+    var name = String(list[idx].name || "")
+    if (name !== "") app.selectSettingsProfile(name)
+    Qt.callLater(function() { if (app.settingsOpen) ensureSelectedProfileVisible() })
+  }
+
+  function selectProfileEdge(last) {
+    var list = app.resourceProfiles || []
+    if (list.length === 0) return
+    var idx = last ? list.length - 1 : 0
+    var name = String(list[idx].name || "")
+    if (name !== "") app.selectSettingsProfile(name)
+    Qt.callLater(function() { if (app.settingsOpen) ensureSelectedProfileVisible() })
+  }
+
+  function handleTabKey(fromId, event) {
+    var dir = (event.modifiers & Qt.ShiftModifier) ? -1 : 1
+    focusRelative(fromId, dir)
+    event.accepted = true
+  }
+
+  function handleSettingsKey(event) {
+    var k = event.key
+    var mods = event.modifiers || 0
+    if (k === Qt.Key_Escape) { app.closeSettingsDialog(); return true }
+    if (mods & Qt.ControlModifier) {
+      if (k === Qt.Key_1) { app.selectSettingsTab("box"); return true }
+      if (k === Qt.Key_2) { app.selectSettingsTab("defaults"); return true }
+      if (k === Qt.Key_3) { app.selectSettingsTab("profiles"); return true }
+    }
+    if (mods & (Qt.AltModifier | Qt.MetaModifier)) return false
+    var id = activeFocusId()
+    if (k === Qt.Key_Left) { cycleSettingsTab(-1); return true }
+    if (k === Qt.Key_Right) { cycleSettingsTab(1); return true }
+    if (k === Qt.Key_Up) {
+      if (id === "profiles") moveProfile(-1)
+      else focusRelative(id, -1)
+      return true
+    }
+    if (k === Qt.Key_Down) {
+      if (id === "profiles") moveProfile(1)
+      else focusRelative(id, 1)
+      return true
+    }
+    if (k === Qt.Key_PageUp) {
+      scrollSettings(-Math.max(Style.space(60), settingsFlick.height * 0.8))
+      return true
+    }
+    if (k === Qt.Key_PageDown) {
+      scrollSettings(Math.max(Style.space(60), settingsFlick.height * 0.8))
+      return true
+    }
+    if (k === Qt.Key_Home) {
+      if (editingText) return false
+      if (id === "profiles") { selectProfileEdge(false); return true }
+      scrollSettingsTo(0)
+      return true
+    }
+    if (k === Qt.Key_End) {
+      if (editingText) return false
+      if (id === "profiles") { selectProfileEdge(true); return true }
+      scrollSettingsTo(maxSettingsScroll())
+      return true
+    }
+    return false
+  }
+
+  Component.onCompleted: {
+    var btns = [boxTabButton, defaultsTabButton, profilesTabButton]
+    for (var b = 0; b < btns.length; b++) btns[b].activeFocusOnTab = false
+    var ids = allControlIds()
+    for (var i = 0; i < ids.length; i++) {
+      var it = itemFor(ids[i])
+      if (it) it.activeFocusOnTab = false
+    }
+  }
+
   visible: app.settingsOpen
   anchors.fill: parent
   anchors.margins: Style.space(10)
@@ -28,11 +329,16 @@ Rectangle {
 
   MouseArea { anchors.fill: parent; onClicked: {} }
   Keys.onPressed: function(event) {
-    if (event.modifiers & Qt.ControlModifier) {
-      if (event.key === Qt.Key_1) { app.selectSettingsTab("box"); event.accepted = true }
-      else if (event.key === Qt.Key_2) { app.selectSettingsTab("defaults"); event.accepted = true }
-      else if (event.key === Qt.Key_3) { app.selectSettingsTab("profiles"); event.accepted = true }
-    }
+    if (settingsDialogRoot.handleSettingsKey(event)) event.accepted = true
+  }
+  Keys.onTabPressed: function(event) {
+    var id = settingsDialogRoot.activeFocusId()
+    settingsDialogRoot.handleTabKey(id === "" ? "tab" : id, event)
+  }
+  Keys.onBacktabPressed: function(event) {
+    var id = settingsDialogRoot.activeFocusId()
+    settingsDialogRoot.focusRelative(id === "" ? "tab" : id, -1)
+    event.accepted = true
   }
 
   Column {
@@ -83,33 +389,70 @@ Rectangle {
       id: tabsRow
       width: parent.width
       spacing: Style.space(7)
-      Repeater {
-        model: [
-          { key: "box", title: "This box", sub: "Individual overrides" },
-          { key: "defaults", title: "All Hako boxes", sub: "hako-agent defaults" },
-          { key: "profiles", title: "Incus profiles", sub: "All profiles & context" }
-        ]
-        delegate: Column {
-          required property var modelData
-          readonly property bool active: app.settingsTab === modelData.key
-          width: (tabsRow.width - Style.space(14)) / 3
-          spacing: 3
-          Button {
-            focusable: true
-            width: parent.width
-            text: modelData.title
-            fontFamily: app.fontFamily; fontSize: Style.font.caption
-            foreground: active ? app.selectedText : app.foreground
-            bordered: true
-            selected: active
-            onClicked: app.selectSettingsTab(modelData.key)
-          }
-          Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: modelData.sub
-            color: app.dim
-            font.family: app.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 2)
-          }
+
+      Column {
+        width: (tabsRow.width - Style.space(14)) / 3
+        spacing: 3
+        Button {
+          id: boxTabButton
+          focusable: true
+          width: parent.width
+          text: "This box"
+          fontFamily: app.fontFamily; fontSize: Style.font.caption
+          foreground: app.settingsTab === "box" ? app.selectedText : app.foreground
+          bordered: true
+          selected: app.settingsTab === "box"
+          onClicked: app.selectSettingsTab("box")
+        }
+        Text {
+          anchors.horizontalCenter: parent.horizontalCenter
+          text: "Individual overrides"
+          color: app.dim
+          font.family: app.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 2)
+        }
+      }
+
+      Column {
+        width: (tabsRow.width - Style.space(14)) / 3
+        spacing: 3
+        Button {
+          id: defaultsTabButton
+          focusable: true
+          width: parent.width
+          text: "All Hako boxes"
+          fontFamily: app.fontFamily; fontSize: Style.font.caption
+          foreground: app.settingsTab === "defaults" ? app.selectedText : app.foreground
+          bordered: true
+          selected: app.settingsTab === "defaults"
+          onClicked: app.selectSettingsTab("defaults")
+        }
+        Text {
+          anchors.horizontalCenter: parent.horizontalCenter
+          text: "hako-agent defaults"
+          color: app.dim
+          font.family: app.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 2)
+        }
+      }
+
+      Column {
+        width: (tabsRow.width - Style.space(14)) / 3
+        spacing: 3
+        Button {
+          id: profilesTabButton
+          focusable: true
+          width: parent.width
+          text: "Incus profiles"
+          fontFamily: app.fontFamily; fontSize: Style.font.caption
+          foreground: app.settingsTab === "profiles" ? app.selectedText : app.foreground
+          bordered: true
+          selected: app.settingsTab === "profiles"
+          onClicked: app.selectSettingsTab("profiles")
+        }
+        Text {
+          anchors.horizontalCenter: parent.horizontalCenter
+          text: "All profiles & context"
+          color: app.dim
+          font.family: app.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 2)
         }
       }
     }
@@ -224,7 +567,10 @@ Rectangle {
                     foreground: app.foreground; bordered: true
                     horizontalPadding: Style.space(7); verticalPadding: Style.space(1)
                     enabled: app.settingsBusy === ""
-                    onClicked: app.resetSettingsBoxField("memory_mib")
+                    onClicked: {
+                      app.resetSettingsBoxField("memory_mib")
+                      Qt.callLater(function() { if (app.settingsOpen) settingsDialogRoot.focusControl("boxMemory") })
+                    }
                   }
                 }
                 Row {
@@ -244,6 +590,12 @@ Rectangle {
                       app.settingsBoxOvMemory = true
                       app.settingsError = ""
                     }
+                    Keys.onLeftPressed: function(event) { settingsDialogRoot.fieldHorizontalNav(boxMemoryField, -1, event) }
+                    Keys.onRightPressed: function(event) { settingsDialogRoot.fieldHorizontalNav(boxMemoryField, 1, event) }
+                    Keys.onUpPressed: function(event) { settingsDialogRoot.focusRelative("boxMemory", -1); event.accepted = true }
+                    Keys.onDownPressed: function(event) { settingsDialogRoot.focusRelative("boxMemory", 1); event.accepted = true }
+                    Keys.onTabPressed: function(event) { settingsDialogRoot.handleTabKey("boxMemory", event) }
+                    Keys.onBacktabPressed: function(event) { settingsDialogRoot.focusRelative("boxMemory", -1); event.accepted = true }
                     Keys.onEscapePressed: function(event) { app.closeSettingsDialog(); event.accepted = true }
                     Keys.onReturnPressed: function(event) { app.submitSettingsBox(); event.accepted = true }
                   }
@@ -300,7 +652,10 @@ Rectangle {
                     foreground: app.foreground; bordered: true
                     horizontalPadding: Style.space(7); verticalPadding: Style.space(1)
                     enabled: app.settingsBusy === ""
-                    onClicked: app.resetSettingsBoxField("cpu_cores")
+                    onClicked: {
+                      app.resetSettingsBoxField("cpu_cores")
+                      Qt.callLater(function() { if (app.settingsOpen) settingsDialogRoot.focusControl("boxCpu") })
+                    }
                   }
                 }
                 Row {
@@ -320,6 +675,12 @@ Rectangle {
                       app.settingsBoxOvCpu = true
                       app.settingsError = ""
                     }
+                    Keys.onLeftPressed: function(event) { settingsDialogRoot.fieldHorizontalNav(boxCpuField, -1, event) }
+                    Keys.onRightPressed: function(event) { settingsDialogRoot.fieldHorizontalNav(boxCpuField, 1, event) }
+                    Keys.onUpPressed: function(event) { settingsDialogRoot.focusRelative("boxCpu", -1); event.accepted = true }
+                    Keys.onDownPressed: function(event) { settingsDialogRoot.focusRelative("boxCpu", 1); event.accepted = true }
+                    Keys.onTabPressed: function(event) { settingsDialogRoot.handleTabKey("boxCpu", event) }
+                    Keys.onBacktabPressed: function(event) { settingsDialogRoot.focusRelative("boxCpu", -1); event.accepted = true }
                     Keys.onEscapePressed: function(event) { app.closeSettingsDialog(); event.accepted = true }
                     Keys.onReturnPressed: function(event) { app.submitSettingsBox(); event.accepted = true }
                   }
@@ -376,7 +737,10 @@ Rectangle {
                     foreground: app.foreground; bordered: true
                     horizontalPadding: Style.space(7); verticalPadding: Style.space(1)
                     enabled: app.settingsBusy === ""
-                    onClicked: app.resetSettingsBoxField("max_processes")
+                    onClicked: {
+                      app.resetSettingsBoxField("max_processes")
+                      Qt.callLater(function() { if (app.settingsOpen) settingsDialogRoot.focusControl("boxProcesses") })
+                    }
                   }
                 }
                 Row {
@@ -396,6 +760,12 @@ Rectangle {
                       app.settingsBoxOvProcesses = true
                       app.settingsError = ""
                     }
+                    Keys.onLeftPressed: function(event) { settingsDialogRoot.fieldHorizontalNav(boxProcessesField, -1, event) }
+                    Keys.onRightPressed: function(event) { settingsDialogRoot.fieldHorizontalNav(boxProcessesField, 1, event) }
+                    Keys.onUpPressed: function(event) { settingsDialogRoot.focusRelative("boxProcesses", -1); event.accepted = true }
+                    Keys.onDownPressed: function(event) { settingsDialogRoot.focusRelative("boxProcesses", 1); event.accepted = true }
+                    Keys.onTabPressed: function(event) { settingsDialogRoot.handleTabKey("boxProcesses", event) }
+                    Keys.onBacktabPressed: function(event) { settingsDialogRoot.focusRelative("boxProcesses", -1); event.accepted = true }
                     Keys.onEscapePressed: function(event) { app.closeSettingsDialog(); event.accepted = true }
                     Keys.onReturnPressed: function(event) { app.submitSettingsBox(); event.accepted = true }
                   }
@@ -435,6 +805,7 @@ Rectangle {
                   Row {
                     width: parent.width; spacing: Style.space(7)
                     Button {
+                      id: boxSwapButton
                       focusable: true
                       text: app.settingsBoxSwap ? "On" : "Off"
                       fontFamily: app.fontFamily; fontSize: Style.font.caption
@@ -456,13 +827,17 @@ Rectangle {
                       elide: Text.ElideRight
                     }
                     Button {
+                      id: swapReset
                       focusable: true
                       visible: app.settingsBoxOvSwap
                       text: "Reset"
                       fontFamily: app.fontFamily; fontSize: Math.max(9, Style.font.caption - 2)
                       foreground: app.foreground; bordered: true
                       horizontalPadding: Style.space(7); verticalPadding: Style.space(1)
-                      onClicked: app.resetSettingsBoxField("swap")
+                      onClicked: {
+                        app.resetSettingsBoxField("swap")
+                        Qt.callLater(function() { if (app.settingsOpen) settingsDialogRoot.focusControl("boxSwap") })
+                      }
                     }
                   }
                 }
@@ -477,6 +852,7 @@ Rectangle {
                   Row {
                     width: parent.width; spacing: Style.space(7)
                     Button {
+                      id: boxAutostartButton
                       focusable: true
                       text: app.settingsBoxAutostart ? "On" : "Off"
                       fontFamily: app.fontFamily; fontSize: Style.font.caption
@@ -498,13 +874,17 @@ Rectangle {
                       elide: Text.ElideRight
                     }
                     Button {
+                      id: autostartReset
                       focusable: true
                       visible: app.settingsBoxOvAutostart
                       text: "Reset"
                       fontFamily: app.fontFamily; fontSize: Math.max(9, Style.font.caption - 2)
                       foreground: app.foreground; bordered: true
                       horizontalPadding: Style.space(7); verticalPadding: Style.space(1)
-                      onClicked: app.resetSettingsBoxField("autostart")
+                      onClicked: {
+                        app.resetSettingsBoxField("autostart")
+                        Qt.callLater(function() { if (app.settingsOpen) settingsDialogRoot.focusControl("boxAutostart") })
+                      }
                     }
                   }
                 }
@@ -515,12 +895,16 @@ Rectangle {
               width: parent.width
               spacing: Style.space(8)
               Button {
+                id: boxResetAllButton
                 focusable: true
                 text: "Reset all box overrides"
                 fontFamily: app.fontFamily; fontSize: Style.font.caption
                 foreground: app.foreground; bordered: true
                 enabled: app.settingsBusy === "" && !!(boxInfo && (boxInfo.any_override || app.settingsBoxOvMemory || app.settingsBoxOvCpu || app.settingsBoxOvProcesses || app.settingsBoxOvSwap || app.settingsBoxOvAutostart))
-                onClicked: app.resetSettingsBoxAll()
+                onClicked: {
+                  app.resetSettingsBoxAll()
+                  Qt.callLater(function() { if (app.settingsOpen) settingsDialogRoot.focusControl("boxMemory") })
+                }
               }
               Text {
                 anchors.verticalCenter: parent.verticalCenter
@@ -593,6 +977,12 @@ Rectangle {
             hasCursor: true
             enabled: app.settingsBusy === ""
             onTextEdited: { app.settingsMemory = text; app.settingsError = "" }
+            Keys.onLeftPressed: function(event) { settingsDialogRoot.fieldHorizontalNav(profileMemoryField, -1, event) }
+            Keys.onRightPressed: function(event) { settingsDialogRoot.fieldHorizontalNav(profileMemoryField, 1, event) }
+            Keys.onUpPressed: function(event) { settingsDialogRoot.focusRelative("profileMemory", -1); event.accepted = true }
+            Keys.onDownPressed: function(event) { settingsDialogRoot.focusRelative("profileMemory", 1); event.accepted = true }
+            Keys.onTabPressed: function(event) { settingsDialogRoot.handleTabKey("profileMemory", event) }
+            Keys.onBacktabPressed: function(event) { settingsDialogRoot.focusRelative("profileMemory", -1); event.accepted = true }
             Keys.onEscapePressed: function(event) { app.closeSettingsDialog(); event.accepted = true }
             Keys.onReturnPressed: function(event) { app.submitSettingsProfile(); event.accepted = true }
           }
@@ -618,6 +1008,12 @@ Rectangle {
                 hasCursor: false
                 enabled: app.settingsBusy === ""
                 onTextEdited: { app.settingsCpu = text; app.settingsError = "" }
+                Keys.onLeftPressed: function(event) { settingsDialogRoot.fieldHorizontalNav(profileCpuField, -1, event) }
+                Keys.onRightPressed: function(event) { settingsDialogRoot.fieldHorizontalNav(profileCpuField, 1, event) }
+                Keys.onUpPressed: function(event) { settingsDialogRoot.focusRelative("profileCpu", -1); event.accepted = true }
+                Keys.onDownPressed: function(event) { settingsDialogRoot.focusRelative("profileCpu", 1); event.accepted = true }
+                Keys.onTabPressed: function(event) { settingsDialogRoot.handleTabKey("profileCpu", event) }
+                Keys.onBacktabPressed: function(event) { settingsDialogRoot.focusRelative("profileCpu", -1); event.accepted = true }
                 Keys.onEscapePressed: function(event) { app.closeSettingsDialog(); event.accepted = true }
                 Keys.onReturnPressed: function(event) { app.submitSettingsProfile(); event.accepted = true }
               }
@@ -640,6 +1036,12 @@ Rectangle {
                 hasCursor: false
                 enabled: app.settingsBusy === ""
                 onTextEdited: { app.settingsProcesses = text; app.settingsError = "" }
+                Keys.onLeftPressed: function(event) { settingsDialogRoot.fieldHorizontalNav(profileProcessesField, -1, event) }
+                Keys.onRightPressed: function(event) { settingsDialogRoot.fieldHorizontalNav(profileProcessesField, 1, event) }
+                Keys.onUpPressed: function(event) { settingsDialogRoot.focusRelative("profileProcesses", -1); event.accepted = true }
+                Keys.onDownPressed: function(event) { settingsDialogRoot.focusRelative("profileProcesses", 1); event.accepted = true }
+                Keys.onTabPressed: function(event) { settingsDialogRoot.handleTabKey("profileProcesses", event) }
+                Keys.onBacktabPressed: function(event) { settingsDialogRoot.focusRelative("profileProcesses", -1); event.accepted = true }
                 Keys.onEscapePressed: function(event) { app.closeSettingsDialog(); event.accepted = true }
                 Keys.onReturnPressed: function(event) { app.submitSettingsProfile(); event.accepted = true }
               }
@@ -650,6 +1052,7 @@ Rectangle {
             width: parent.width
             spacing: Style.space(8)
             Button {
+              id: profileSwapButton
               focusable: true
               width: (parent.width - Style.space(8)) / 2
               text: "Allow swap: " + (app.settingsSwap ? "On" : "Off")
@@ -660,6 +1063,7 @@ Rectangle {
               onClicked: app.settingsSwap = !app.settingsSwap
             }
             Button {
+              id: profileAutostartButton
               focusable: true
               width: (parent.width - Style.space(8)) / 2
               text: "Start on boot: " + (app.settingsAutostart ? "On" : "Off")
@@ -675,6 +1079,7 @@ Rectangle {
             width: parent.width
             spacing: Style.space(8)
             Button {
+              id: profileResetButton
               focusable: true
               text: "Reset defaults"
               fontFamily: app.fontFamily; fontSize: Style.font.caption
@@ -760,6 +1165,7 @@ Rectangle {
 
             // profile list
             Column {
+              id: profileListCol
               width: Style.space(292)
               spacing: Style.space(5)
               Text {
@@ -769,24 +1175,29 @@ Rectangle {
                 font.bold: true; font.letterSpacing: 1.1
               }
               Repeater {
+                id: profileRepeater
                 model: app.resourceProfiles
                 delegate: Rectangle {
                   id: profileRow
                   required property var modelData
                   readonly property bool picked: app.settingsProfileSel === modelData.name
                   readonly property bool usedByBox: app.settingsBoxUsesProfile(modelData.name)
+                  readonly property bool keyFocus: picked && profileListCol.activeFocus
                   width: parent.width
                   height: Style.space(58)
                   radius: Style.space(7)
-                  color: picked ? Util.alpha(app.selectedText, 0.13)
+                  color: picked ? Util.alpha(app.selectedText, keyFocus ? 0.18 : 0.13)
                     : (profileHover.hovered ? Util.alpha(app.foreground, 0.055) : Util.alpha(app.foreground, 0.025))
-                  border.width: picked ? 2 : 1
-                  border.color: picked ? Util.alpha(app.selectedText, 0.65) : app.stroke
+                  border.width: picked ? (keyFocus ? Math.max(3, Style.space(1)) : 2) : 1
+                  border.color: picked ? (keyFocus ? app.selectedText : Util.alpha(app.selectedText, 0.65)) : app.stroke
                   HoverHandler { id: profileHover }
                   MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: app.selectSettingsProfile(profileRow.modelData.name)
+                    onClicked: {
+                      app.selectSettingsProfile(profileRow.modelData.name)
+                      profileListCol.forceActiveFocus()
+                    }
                   }
                   Column {
                     anchors.fill: parent
@@ -984,9 +1395,9 @@ Rectangle {
         Text {
           visible: app.settingsBusy === "" && app.settingsError === ""
           width: parent.width
-          text: app.settingsTab === "box" ? "Per-box overrides win over profile defaults · Enter save"
-            : (app.settingsTab === "defaults" ? "Defaults affect boxes without overrides · Enter save"
-              : "All profiles are read-only except Hako-managed defaults and box overrides")
+          text: app.settingsTab === "profiles"
+            ? "←→ sections · ↑↓ profiles · PgUp/PgDn scroll · Esc close"
+            : ("←→ sections · ↑↓/Tab controls · Enter save · Esc " + (app.settingsTab === "box" ? "cancel" : "close"))
           color: app.dim
           font.family: app.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 2)
           elide: Text.ElideRight
@@ -998,6 +1409,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         spacing: Style.space(8)
         Button {
+          id: cancelButton
           focusable: true
           visible: app.settingsTab !== "profiles"
           text: "Cancel"
@@ -1007,6 +1419,7 @@ Rectangle {
           onClicked: app.closeSettingsDialog()
         }
         Button {
+          id: boxSaveButton
           focusable: true
           visible: app.settingsTab === "box"
           text: app.settingsBusy !== "" ? "Saving…" : "Save box"
@@ -1018,6 +1431,7 @@ Rectangle {
           onClicked: app.submitSettingsBox()
         }
         Button {
+          id: defaultsSaveButton
           focusable: true
           visible: app.settingsTab === "defaults"
           text: app.settingsBusy !== "" ? "Applying…" : "Save defaults"
@@ -1029,6 +1443,7 @@ Rectangle {
           onClicked: app.submitSettingsProfile()
         }
         Button {
+          id: profilesCloseButton
           focusable: true
           visible: app.settingsTab === "profiles"
           text: "Close"

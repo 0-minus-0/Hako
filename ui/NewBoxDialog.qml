@@ -271,7 +271,10 @@ Rectangle {
         Keys.onRightPressed: function(event) { app.fieldArrowNav(emptyField, 1, event) }
         Keys.onEscapePressed: function(event) { app.closeCreate(); event.accepted = true }
         Keys.onReturnPressed: function(event) { app.submitEmpty(); event.accepted = true }
-        Keys.onTabPressed: function(event) { app.cycleCreateMode(1); event.accepted = true }
+        Keys.onTabPressed: function(event) {
+          app.cycleCreateMode((event.modifiers & Qt.ShiftModifier) ? -1 : 1)
+          event.accepted = true
+        }
         Keys.onBacktabPressed: function(event) { app.cycleCreateMode(-1); event.accepted = true }
       }
       Text {
@@ -316,6 +319,7 @@ Rectangle {
         onTextEdited: { app.addPackage = text; app.schedulePackageSearch() }
         Keys.onLeftPressed: function(event) { app.fieldArrowNav(addField, -1, event) }
         Keys.onRightPressed: function(event) { app.fieldArrowNav(addField, 1, event) }
+        Keys.onBacktabPressed: function(event) { app.cycleCreateMode(-1); event.accepted = true }
         Keys.onEscapePressed: function(event) { app.closeCreate(); event.accepted = true }
         Keys.onUpPressed: function(event) {
           if (app.pkgResults.length > 0) { app.movePkgSel(-1); event.accepted = true }
@@ -324,6 +328,11 @@ Rectangle {
           if (app.pkgResults.length > 0) { app.movePkgSel(1); event.accepted = true }
         }
         Keys.onTabPressed: function(event) {
+          if (event.modifiers & Qt.ShiftModifier) {
+            app.cycleCreateMode(-1)
+            event.accepted = true
+            return
+          }
           if (app.pkgResults.length > 0 && app.pkgSel >= 0) app.pickSuggestion(app.pkgSel, false)
           else addCmdField.forceActiveFocus()
           event.accepted = true
@@ -461,6 +470,7 @@ Rectangle {
         Keys.onRightPressed: function(event) { app.fieldArrowNav(addCmdField, 1, event) }
         Keys.onEscapePressed: function(event) { app.closeCreate(); event.accepted = true }
         Keys.onTabPressed: function(event) { addField.forceActiveFocus(); event.accepted = true }
+        Keys.onBacktabPressed: function(event) { addField.forceActiveFocus(); event.accepted = true }
         Keys.onReturnPressed: function(event) { app.submitAdd(); event.accepted = true }
       }
       Text {

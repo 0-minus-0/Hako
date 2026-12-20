@@ -804,7 +804,7 @@ Item {
       root.initSettingsForms()
       root.settingsOpen = true
       root.banner = ""
-      Qt.callLater(function() { if (root.settingsOpen) settingsDialog.focusFirstField() })
+      Qt.callLater(function() { if (root.settingsOpen) settingsDialog.focusInitial() })
     })
   }
 
@@ -817,7 +817,7 @@ Item {
     if (tab !== "box" && tab !== "defaults" && tab !== "profiles") return
     root.settingsTab = tab
     root.settingsError = ""
-    Qt.callLater(function() { if (root.settingsOpen) settingsDialog.focusFirstField() })
+    Qt.callLater(function() { if (root.settingsOpen) settingsDialog.focusInitial() })
   }
 
   function selectSettingsProfile(name) {
@@ -1417,6 +1417,12 @@ Item {
 
     if (root.helpOpen) {
       if (k === Qt.Key_Escape || ch === "?" || ch === "q") { root.helpOpen = false; return true }
+      if (k === Qt.Key_Up || ch === "k") { helpOverlay.scrollBy(-1); return true }
+      if (k === Qt.Key_Down || ch === "j") { helpOverlay.scrollBy(1); return true }
+      if (k === Qt.Key_PageUp) { helpOverlay.scrollPage(-1); return true }
+      if (k === Qt.Key_PageDown) { helpOverlay.scrollPage(1); return true }
+      if (k === Qt.Key_Home) { helpOverlay.scrollTo(0); return true }
+      if (k === Qt.Key_End) { helpOverlay.scrollTo(helpOverlay.maxScroll()); return true }
       return true
     }
     if (root.overlayOpen) {
@@ -1447,10 +1453,7 @@ Item {
       return true
     }
     if (root.settingsOpen) {
-      if (k === Qt.Key_Escape) { root.closeSettingsDialog(); return true }
-      if ((k === Qt.Key_Return || k === Qt.Key_Enter) && root.settingsTab !== "profiles") {
-        root.submitSettingsActive(); return true
-      }
+      settingsDialog.handleSettingsKey(event)
       return true
     }
     if (root.createOpen) {
@@ -1869,6 +1872,7 @@ Item {
 
       // -------- help overlay
       HakoUi.HelpOverlay {
+        id: helpOverlay
         app: root
       }
 

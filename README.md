@@ -104,7 +104,11 @@ Hako is mouse-friendly — every card, action row, snapshot button and dialog is
 | `r` / `F5` | Refresh |
 | `?` | Help |
 
-Inside the **New box** dialog: `1` / `2` / `3` pick Agent box, Empty box or Single app, and `←`/`→` move between the three tabs from every mode — in text fields they move the caret first and switch tabs at the field's start/end (or immediately when the field is empty). `↑`/`↓` pick an agent or package suggestion, `Enter` runs the primary action, `Esc` closes. In Single app, type 2+ letters to search, `Tab` fills a suggestion or moves to the command override, and double-clicking a suggestion installs it directly.
+Inside **Settings**: `←`/`→` switch between **This box**, **All Hako boxes** and **Incus profiles** (`Ctrl+1/2/3` jumps directly); `↑`/`↓` or `Tab`/`Shift+Tab` move through fields, toggles, Reset and footer buttons. In **Incus profiles**, `↑`/`↓` select a profile, `Home`/`End` jump to the first/last, and the selection scrolls into view. `PageUp`/`PageDown` scroll any Settings section; `Enter` saves or activates the focused button; `Esc` closes from any control. In text fields, `←`/`→` move the caret first and switch tabs at the field edge. Reset buttons restore focus to their field.
+
+Inside **Edit box**: `Tab`/`Shift+Tab` cycle Name, Tagline, Notes, launch command, URL, icon buttons, Cancel and Save; `Esc` closes from any control. Inside **Help** (`?`): arrows and `PageUp`/`PageDown`/`Home`/`End` scroll.
+
+Inside the **New box** dialog: `1` / `2` / `3` pick Agent box, Empty box or Single app, and `←`/`→` move between the three tabs from every mode — in text fields they move the caret first and switch tabs at the field's start/end (or immediately when the field is empty). `↑`/`↓` pick an agent or package suggestion, `Tab`/`Shift+Tab` move between fields or cycle tabs where appropriate, `Enter` runs the primary action, `Esc` closes. In Single app, type 2+ letters to search, `Tab` fills a suggestion or moves to the command override, and double-clicking a suggestion installs it directly.
 
 Inside the job overlay: `d` toggles the log, `c` copies it, `q` backgrounds a running job, `Enter` closes a finished one.
 

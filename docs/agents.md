@@ -251,7 +251,9 @@ Settings defaults are validated and saved privately to
 `~/.local/state/hako/settings.json`; the backend re-renders `hako-agent` and
 rolls back on Incus failure. `settings.update_box` validates and applies
 local overrides with rollback on failure. Security-critical profile keys stay
-fixed and are not exposed. Ctrl+1/2/3 switches Settings tabs.
+fixed and are not exposed.
+
+**Settings keyboard:** `←`/`→` switch tabs from the tab bar or any button/control (`Ctrl+1/2/3` jumps directly); in a text field `←`/`→` moves the caret first and switches tabs at the start/end. `↑`/`↓` or `Tab`/`Shift+Tab` move through fields, toggles, Reset and footer buttons; in **Incus profiles** `↑`/`↓` chooses a profile, `Home`/`End` jump to first/last, and the list scrolls the selection into view. `PageUp`/`PageDown` scroll the section, `Enter` saves or activates the focused button, and `Esc` closes from any focused control. Reset buttons return focus to their field after disappearing. The **Edit box** dialog has a full `Tab`/`Shift+Tab` chain across fields, icon buttons, Cancel and Save, with `Esc` from everywhere; **Help** (`?`) scrolls with arrows, `PageUp`/`PageDown`, `Home`/`End`.
 
 ### Checkpoints
 

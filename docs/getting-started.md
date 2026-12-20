@@ -113,7 +113,10 @@ and restarts the shell.
   autostart overrides (with explicit Inherit vs Box override sources and
   Reset); **All Hako boxes** edits the `hako-agent` default profile without
   erasing box overrides; **Incus profiles** shows every profile on the host,
-  its config/devices/usage and the selected box's profile chain.
+  its config/devices/usage and the selected box's profile chain. In Settings,
+  `←`/`→` switch sections; `↑`/`↓` or `Tab`/`Shift+Tab` move between controls;
+  in **Incus profiles**, `↑`/`↓` select a profile; `PageUp`/`PageDown` scroll;
+  `Esc` closes from any control.
 
 The install progress overlay shows every stage, a live detail line and log,
 and a progress bar that keeps moving — a solid fill for measured steps plus a

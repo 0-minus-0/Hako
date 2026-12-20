@@ -4,7 +4,22 @@ import qs.Commons as Commons
 import qs.Ui
 
 Rectangle {
+  id: helpOverlayRoot
   property var app
+
+  function maxScroll() {
+    return Math.max(0, helpFlick.contentHeight - helpFlick.height)
+  }
+  function scrollTo(y) {
+    helpFlick.contentY = Math.max(0, Math.min(maxScroll(), y))
+  }
+  function scrollBy(dir) {
+    scrollTo(helpFlick.contentY + dir * Style.space(44))
+  }
+  function scrollPage(dir) {
+    scrollTo(helpFlick.contentY + dir * Math.max(Style.space(60), helpFlick.height * 0.8))
+  }
+
   visible: app.helpOpen
   anchors.fill: parent
   anchors.margins: Style.space(10)
@@ -104,6 +119,8 @@ Rectangle {
               { key: "Tab", name: "Switch boxes ↔ actions" },
               { key: "Enter", name: "Run main action / run focused action" },
               { key: "Esc", name: "Back, then close" },
+              { key: "← →  ↑ ↓", name: "Settings: switch sections / move controls" },
+              { key: "PgUp  PgDn", name: "Scroll Settings and this Help" },
               { key: "q", name: "Hide (keep state)" },
               { key: "r  F5", name: "Refresh boxes" },
               { key: "?", name: "This help" },
@@ -152,7 +169,7 @@ Rectangle {
       }
     }
     Text {
-      text: "Esc or ? to close"
+      text: "↑↓ PgUp PgDn scroll · Esc or ? to close"
       color: app.selectedText
       font.family: app.fontFamily; font.pixelSize: Style.font.caption
     }

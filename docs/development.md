@@ -54,8 +54,22 @@ Each component declares `property var app` and is instantiated with `app: root`
 (inside `DetailDrawer`, children receive `app: detailCard.app`). Components keep
 internal field ids and expose `focusFirstField()`, `focusAdd()`/`focusEmpty()`
 or `editingText` as needed so the root key catcher can stay disabled while
-typing. Dialog/asset paths resolve inside `ui/` with `../assets/...` or through
-`app.*` helpers.
+typing. Dialog/asset paths resolve inside `ui/` with `../assets/...` or through `app.*` helpers.
+
+Dialog keyboard models:
+- `SettingsDialog.qml` owns focus navigation via `itemFor()`, `contentOrder()`,
+  `focusRelative()`, `focusControl()`, `handleTabKey()`, `handleSettingsKey()`
+  and profile helpers `moveProfile()`/`selectProfileEdge()`. All controls have
+  `activeFocusOnTab` disabled so the dialog handles Tab/Backtab itself; text
+  fields use `fieldHorizontalNav()` for caret-first Left/Right + edge tab
+  switching; `SelectSettingsTab` calls `focusInitial()` (selected tab button).
+  Reset buttons re-focus their field after disappearing.
+- `EditBoxDialog.qml` exposes `itemFor()`, `editControlOrder()`,
+  `moveEditFocus()` and `handleEditTab()` with the same Tab/Backtab/Esc model.
+- `NewBoxDialog.qml` handles `←`/`→` tabs (including Shift+Tab), `↑`/`↓`
+  selection and caret-aware field navigation; `HelpOverlay.qml` exposes
+  `scrollBy()`, `scrollPage()`, `scrollTo()` and `maxScroll()` for arrow/Page/
+  Home/End scrolling through `App.handleKey()`.
 
 ## Quick checks
 
