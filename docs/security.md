@@ -32,7 +32,7 @@ Inside the box, the agent **can still**:
 | Surface | Scope |
 |---|---|
 | Workspace folder | Only `~/Agents/<agent>` is bind-mounted at `/workspace`. Host home, SSH keys, browser profiles, credentials and other folders are **not** mounted. |
-| GUI / audio proxy devices | Wayland socket, X11 socket, PulseAudio socket, bound to your user. GUI apps inside the box can interact with the display/audio server as your user, exactly like a host GUI app would. |
+| GUI / audio proxy devices | Wayland socket, X11 socket, PulseAudio socket, bound to your user. GUI apps inside the box can interact with the display/audio server as your user (including the shared Wayland clipboard via `wl-clipboard`), exactly like a host GUI app would. |
 | GPU device | GPU device node access is passed through for rendering. |
 | Network | The box has its own network stack and outbound network access through Incus. OpenClaw's dashboard proxy listens only on `127.0.0.1` on the host. |
 | Kernel | All containers share the host kernel. |
@@ -54,9 +54,11 @@ Inside the box, the agent **can still**:
   commands before writing `.desktop` files. Launchers are only overwritten or
   deleted when they carry Hako's ownership markers (`X-Hako-Managed=true`,
   `Managed by hako`). Hako refuses to delete files it did not create.
-- **Container-sourced icons are copied out.** Icons are validated by format
-  magic and size before conversion with `rsvg-convert` / ImageMagick into
-  `~/.local/state/hako/icons/`.
+- **Container-sourced and user-chosen icons are copied in.** Icons are
+  validated by format magic and size (regular non-symlink file, max 4 MB; SVG
+  scripts, entities and external references rejected) before conversion with
+  `rsvg-convert` / ImageMagick into `~/.local/state/hako/icons/` or the private
+  `overrides/` folder (mode 0600).
 
 ## Host privileges and setup
 

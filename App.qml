@@ -274,6 +274,9 @@ Item {
     if (a.type === "empty") {
       out.push({ id: "shell", label: "Open box terminal (root)", key: "t", primary: true })
       out.push({ id: "workspace", label: "Open workspace folder", key: "w" })
+      out.push({ id: "icon", label: "Change icon…", key: "e" })
+      if (a.custom_icon === true)
+        out.push({ id: "reset_icon", label: "Reset icon to default", key: "E" })
       out.push({ id: "checkpoint", label: "Checkpoint now", key: "c" })
       if (a.snapshots && a.snapshots.length > 0)
         out.push({ id: "restore", label: "Restore last checkpoint", key: "R", sub: a.snapshots[0].name })
@@ -293,6 +296,9 @@ Item {
       out.push({ id: "import", label: "Copy host " + a.name + " settings & keys", key: "i" })
     out.push({ id: "shell", label: "Open box terminal (root)", key: "t" })
     out.push({ id: "workspace", label: "Open workspace folder", key: "w" })
+    out.push({ id: "icon", label: "Change icon…", key: "e" })
+    if (a.custom_icon === true)
+      out.push({ id: "reset_icon", label: "Reset icon to default", key: "E" })
     if (a.id === "openclaw" && a.status === "running")
       out.push({ id: "gateway", label: a.gateway ? "Gateway running — stop" : "Gateway stopped — start", key: "g" })
     out.push({ id: "checkpoint", label: "Checkpoint now", key: "c" })
@@ -453,6 +459,28 @@ Item {
     Rpc.call("agent.workspace", { id: a.id }, function(err, res) {
       if (err) { root.banner = String(err); return }
       root.backgroundWindow()
+    })
+  }
+
+  function changeIcon(a) {
+    if (!a || a.newBox === true || !a.boxed) return
+    var id = a.id
+    root.banner = ""
+    root.backgroundWindow()
+    Rpc.call("agent.pick_icon", { id: id }, function(err, res) {
+      root.open("{}")
+      root.pendingSelectId = id
+      if (err) root.banner = String(err)
+    })
+  }
+
+  function resetIcon(a) {
+    if (!a || a.newBox === true || !a.boxed) return
+    root.banner = ""
+    Rpc.call("agent.reset_icon", { id: a.id }, function(err, res) {
+      if (err) { root.banner = String(err); return }
+      root.pendingSelectId = a.id
+      root.refreshAgents()
     })
   }
 
@@ -794,6 +822,8 @@ Item {
     if (id === "import") { root.importHost(a); return }
     if (id === "shell") { root.openShell(a); return }
     if (id === "workspace") { root.openWorkspace(a); return }
+    if (id === "icon") { root.changeIcon(a); return }
+    if (id === "reset_icon") { root.resetIcon(a); return }
     if (id === "gateway") { root.toggleGateway(a); return }
     if (id === "checkpoint") { root.createCheckpoint(a); return }
     if (id === "restore") { root.restoreCheckpoint(a); return }
@@ -2718,6 +2748,8 @@ Item {
                   { key: "i", name: "Copy host agent settings & keys into box" },
                   { key: "t", name: "Open box terminal (root)" },
                   { key: "w", name: "Open workspace folder on host" },
+                  { key: "e", name: "Change selected box icon" },
+                  { key: "E", name: "Reset box icon to default" },
                   { key: "g", name: "Start / stop OpenClaw gateway" },
                   { key: "c", name: "Checkpoint now (Incus snapshot)" },
                   { key: "R", name: "Restore last checkpoint" },

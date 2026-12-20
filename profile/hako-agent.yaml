@@ -33,6 +33,7 @@ config:
       - less
       - nano
       - which
+      - wl-clipboard
     write_files:
       - path: /etc/pacman.d/mirrorlist
         permissions: '0644'

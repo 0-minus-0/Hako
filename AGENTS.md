@@ -21,7 +21,7 @@ An Omarchy shell plugin (`io.github.0-minus-0.hako`, kinds `bar-widget` + `overl
 - Profile: `hako-agent` rendered from `profile/hako-agent.yaml` (placeholders `__UID__`, `__GID__`, `__RUNTIME_DIR__`, `__WAYLAND_DISPLAY__`, `__X11_SOCKET__`), imported automatically by `_prepare_profile()`.
 - Image: `images:archlinux/cloud`.
 - Workspace: `~/Agents/<agent>` ↔ `/workspace`, shared with ACLs (`_prepare_workspace`).
-- State: `~/.local/state/hako/` (`install.log`, `install.full.log`, `profile.sha256`, `icons.version`, `custom/<id>.json`, `runtime/<id>.json`, `icons/<id>.png`).
+- State: `~/.local/state/hako/` (`install.log`, `install.full.log`, `profile.sha256`, `icons.version`, `custom/<id>.json`, `runtime/<id>.json`, `icons/<id>.png`, `icons/overrides/<id>-<hash>.png`).
 - Icons: `assets/badge.svg` → `badge.png` (colored teal box-spirit tile used on the main page, setup/working overlay and launcher composites), `assets/bar-mark.svg` (compact bold colored badge mark for the ~10px bar slot), `assets/logo.svg` → `logo.png`/`icon.png` (monochrome master mark), `assets/agents/{hermes,openclaw,empty}.png` (Empty box = amber crate + `>_`). Regenerate rasters with `scripts/make-icons.sh`; launcher/custom icon refresh is versioned by `ICON_VERSION = "4"`.
 - Bar widget: `BarWidget.qml` uses `BarIconButton` with Omarchy's `Style.bar.*` icon slot/canvas/size tokens, shows the boxed count with `fontSize: Style.font.bodySmall`, and does not draw a running-dot animation.
 
@@ -37,6 +37,9 @@ App.qml ───────┘   (one bridge process per component)      (thre
 - Wire protocol: `{"id": "<str>", "method": "<name>", "params": {…}}` → `{"id": …, "result": …}` or `{"id": …, "error": {"message": …}}`.
 - `main()` reads lines and dispatches to a 6-thread pool through `_handle()`/`_METHODS`. Installs run on their own thread and report through `_job`.
 - CLI modes (used by host launchers): `hako.py --attach <agent>` (TUI: `os.execvp` into `incus exec`) and `hako.py --open <agent>` (dashboard/GUI/empty shell).
+
+- Terminal app IDs: all Hako terminal windows (box shell, agent TUI, setup, host setup and TUI `.desktop` launchers) must use `TUI.hako.*`; Omarchy's Hyprland terminal tag matches `TUI.*`/`org.omarchy.*` and drives `SUPER+C/V` terminal copy/paste. `_migrate_terminal_launchers()` rewrites old managed `--app-id=Hako.` launchers on `system.status`. Profile and Empty box packages include `wl-clipboard`; `_ensure_clipboard_tools_async()` best-effort installs it in older boxes on terminal/workbench open.
+- Icon overrides must remain validated/converted into `ICON_OVERRIDE_DIR` (never trust user paths directly in QML/desktop files).
 
 ## 3. Backend rules
 
@@ -70,11 +73,13 @@ App.qml ───────┘   (one bridge process per component)      (thre
 | `agent.gateway` | `{id, action: start\|stop\|status}` | `{gateway: bool}` (OpenClaw) |
 | `agent.snapshot` | `{id, action: list\|create\|restore\|delete, name?}` | `{snapshots: [...]}` |
 | `agent.import_host` | `{id}` | copies host `~/.hermes` or `~/.openclaw` config (excluding runtime/code/tools) into `/root` via tar pipe |
-| `agent.remove` | `{id}` | removes launcher (if any) + deletes container; workspace kept; custom/empty def, runtime file and cached custom icon removed |
+| `agent.pick_icon` | `{id}` | Omarchy portal file chooser → validates/converts PNG/SVG/JPG/WebP (max 4 MB, no symlink/SVG script/external refs) → private override PNG + refresh card/launcher |
+| `agent.reset_icon` | `{id}` | deletes override file and restores original card/launcher icon |
+| `agent.remove` | `{id}` | removes launcher (if any) + deletes container; workspace kept; custom/empty def, runtime file, cached custom icon and icon overrides removed |
 | `install.status` | — | job snapshot |
 | `log.tail` | `{lines}` | `{text}` (clamped 1..1500, redacted) |
 
-Agent row fields: `id, name, vendor, tagline, description, builtin, container, type, icon, boxed, exists, status, ipv4, configured, gateway, mem_anon, mem_file, mem_current, workspace, workspace_exists, snapshots, has_host_config, package`. `type` is `tui`, `gui` or `empty`.
+Agent row fields: `id, name, vendor, tagline, description, builtin, container, type, icon, custom_icon, boxed, exists, status, ipv4, configured, gateway, mem_anon, mem_file, mem_current, workspace, workspace_exists, snapshots, has_host_config, package`. `type` is `tui`, `gui` or `empty`.
 
 ## 5. Job model
 
@@ -90,7 +95,7 @@ Setup-done marker: `/root/.hako/setup-done` (touched after wizard; Hermes has de
 
 ## 7. QML map
 
-- `App.qml`: overlay. `systemReady` → setup card (checklist + Set up Hako/Recheck) or main split: grid header with `YOUR BOXES` count and one **New box** button, 2-column card grid (`root.cards = agents` only — no placeholder card) + detail drawer (facts/chips/actions/checkpoints). State: `selectedIndex`, `focusSection` (`grid` | `detail`), `detailIndex`, `showResult`, `dismissedFinished`, `working`, single New box dialog state (`createOpen`, `createMode` = `agent`|`empty`|`app`, `createAgentSel`, `createAgentError`, `emptyName`, `emptyError`, `addPackage`, `addCommand`, `addError`), help/confirm flags. `handleKey()` routes all keys; mouse handlers mirror them. Dialog helpers: `openCreate(mode)`, `closeCreate()`, `setCreateMode(mode)`, `cycleCreateMode(dir)`, `focusCreateMode()`, `fieldArrowNav(field, dir, event)`, `nextBoxableAgent()`, `moveCreateAgent()`, `submitCreate()`; `root.agentChoices` filters built-in agents (`a.builtin === true`) and `root.hasBoxableAgent` disables the agent action when both are boxed. Any app autocomplete state: `pkgResults`, `pkgSearching`, `pkgSearchError`, `pkgSel`, `pkgQuery`, `pkgNavigated`, `addSuggestOpen`; debounce timer `pkgSearchTimer` (180 ms, calls `packages.search` with `limit: 6`). `actionsFor()` special-cases `a.type === "empty"` (terminal primary, no setup/open agent). Progress overlay draws `progressTrack` (solid fill) + `progressRunner` (continuous highlight animation) + live `job.detail`, steps, elapsed and log.
+- `App.qml`: overlay. `systemReady` → setup card (checklist + Set up Hako/Recheck) or main split: grid header with `YOUR BOXES` count and one **New box** button, 2-column card grid (`root.cards = agents` only — no placeholder card) + detail drawer (facts/chips/actions/checkpoints). State: `selectedIndex`, `focusSection` (`grid` | `detail`), `detailIndex`, `showResult`, `dismissedFinished`, `working`, single New box dialog state (`createOpen`, `createMode` = `agent`|`empty`|`app`, `createAgentSel`, `createAgentError`, `emptyName`, `emptyError`, `addPackage`, `addCommand`, `addError`), help/confirm flags. `handleKey()` routes all keys; mouse handlers mirror them. Dialog helpers: `openCreate(mode)`, `closeCreate()`, `setCreateMode(mode)`, `cycleCreateMode(dir)`, `focusCreateMode()`, `fieldArrowNav(field, dir, event)`, `nextBoxableAgent()`, `moveCreateAgent()`, `submitCreate()`; `root.agentChoices` filters built-in agents (`a.builtin === true`) and `root.hasBoxableAgent` disables the agent action when both are boxed. Any app autocomplete state: `pkgResults`, `pkgSearching`, `pkgSearchError`, `pkgSel`, `pkgQuery`, `pkgNavigated`, `addSuggestOpen`; debounce timer `pkgSearchTimer` (180 ms, calls `packages.search` with `limit: 6`). `actionsFor()` special-cases `a.type === "empty"` (terminal primary, no setup/open agent) and adds `icon` (key `e`, Change icon…) plus `reset_icon` (key `E`, shown when `custom_icon`) for boxed cards; `changeIcon()` hides the overlay, calls `agent.pick_icon` and reopens/reselects the box, `resetIcon()` calls `agent.reset_icon`. Progress overlay draws `progressTrack` (solid fill) + `progressRunner` (continuous highlight animation) + live `job.detail`, steps, elapsed and log.
 - `BarWidget.qml`: compact colored `bar-mark.svg` badge + boxed count via `BarIconButton` (Omarchy `Style.bar.*` sizing, `Style.font.bodySmall` count, no pulsing dot); click toggles `omarchy-shell shell toggle io.github.0-minus-0.hako`.
 - New box keyboard: `handleKey()` cycles tabs with `←`/`→` when the chooser has focus; each text field calls `fieldArrowNav(field, dir, event)`, which moves the caret normally and cycles tabs only at the field's start/end (or immediately when empty).
 - Theme tokens: `import qs.Commons as Commons`, use `Commons.Color.menu.*`, `Commons.Color.urgent`, `Commons.Color.warning`, `Style.*`, `Util.alpha/fileUrl`. Don't use unqualified `Color.*` (Qt 6.12 shadows it).
@@ -102,7 +107,7 @@ Setup-done marker: `/root/.hako/setup-done` (touched after wizard; Hermes has de
 - `~/.local/share/applications/hako-<id>.desktop` — badged launcher (`Name=<Name> (Hako)`), `X-Hako-Managed=true`, `X-Hako-Agent`, `X-Hako-Container`, `X-Hako-Type`, `X-Incus-Container`.
 - `~/.local/share/icons/hako/<id>.png` — agent icon composited with `assets/badge.png`.
 - `~/.local/state/hako/custom/<id>.json` — custom box definitions AND named Empty box definitions (`empty-<slug>.json`).
-- `~/.local/state/hako/icons/<id>.png` — extracted app icon for a custom box card (fallback monogram tile); `_refresh_icons_if_needed()` updates launcher composites and legacy custom boxes once per `ICON_VERSION` (`"4"` currently, stored in `STATE_DIR/icons.version`). Named Empty boxes get no launcher files.
+- `~/.local/state/hako/icons/<id>.png` — extracted app icon for a custom box card (fallback monogram tile); `~/.local/state/hako/icons/overrides/<id>-<hash>.png` — validated/converted user icon override chosen via `agent.pick_icon` (private 0600; `_box_icon_effective()` prefers it for cards and `_wire_agent` badged launchers). `_refresh_icons_if_needed()` updates launcher composites and legacy custom boxes once per `ICON_VERSION` (`"4"` currently, stored in `STATE_DIR/icons.version`). Named Empty boxes get no launcher files.
 - `~/.local/state/hako/runtime/<id>.json` — icon/desktop/wrapper paths, OpenClaw `proxy_port`.
 - Never delete the workspace folder on remove.
 

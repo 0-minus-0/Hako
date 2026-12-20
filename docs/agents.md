@@ -135,8 +135,9 @@ its primary action is disabled; use Empty box or Any app.
 - **Type**: desktop entry without `Terminal=true` or a validated `.desktop`
   `Exec` → GUI (`--open`); otherwise TUI (`--attach`, opened in a terminal).
 - **Icon**: extracted from the box into `~/.local/state/hako/icons/<box>.png`
-  (or a monogram tile if none exists). The card uses this icon; the app-menu
-  launcher uses it with the Hako badge.
+  (or a monogram tile if none exists). The card uses this custom override if
+  one is set, otherwise this extracted icon; the app-menu launcher uses the
+  effective icon with the Hako badge.
 - **Launcher**: `<Name> (Hako)` with `.desktop` metadata and wrapper.
 - **Definition**: saved to `~/.local/state/hako/custom/<box>.json`.
 
@@ -154,6 +155,23 @@ the workspace first.
 - `w` opens the host side (`~/Agents/<agent>`) in your file manager.
 - Both host user and container root can read/write `/workspace` thanks to ACLs
   applied when the box is created.
+- **Clipboard:** box terminals use `TUI.hako.*` app IDs so Hyprland tags them
+  as terminals and Omarchy's universal clipboard (`SUPER+C` / `SUPER+V`, or
+  `Ctrl+Shift+C/V` directly) works with the host. Every box also has
+  `wl-clipboard`, so `wl-copy` / `wl-paste` work inside the box through the
+  Wayland proxy.
+
+### Changing a box icon
+
+Select any boxed agent, custom app or Empty box and press `e` (**Change
+icon…**) — or choose the action in the detail drawer. The Hako overlay hides
+while Omarchy's file chooser opens; pick a PNG, SVG, JPG/JPEG or WebP image (max
+4 MB). Hako validates and converts it into a private PNG under
+`~/.local/state/hako/icons/overrides/<box>-<hash>.png`, updates the card and
+(for agent/app boxes) rebuilds the launcher icon with the Hako badge. Empty
+boxes only update their card icon because they have no launcher. Press `E`
+(**Reset icon to default**) to remove the override and restore the original
+agent/app/default icon. Removing a box also cleans up its override.
 
 ### Checkpoints
 

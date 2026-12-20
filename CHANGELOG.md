@@ -10,6 +10,7 @@
 - **Named Empty boxes**: create as many as you like with chosen names (1–32 chars, starting alphanumeric, letters/numbers/spaces `._-`, no `..`). Each becomes container `hako-empty-<slug>`, workspace `~/Agents/empty-<slug>`, and definition `~/.local/state/hako/custom/empty-<slug>.json`; duplicate names/containers are rejected. No fixed built-in Empty box anymore.
 - **Refined box-spirit icon**: an open mint crate with its cream lid hinged ajar and a small box spirit peeking over the front rim, with a deeper teal tile with inner rim/glow used on the main page and launchers. Empty box cards keep the distinct amber crate + `>_` icon. `ICON_VERSION` is bumped to `"4"` so existing launcher badges refresh.
 - **Live, moving progress**: `agent.install` now seeds the job synchronously (`_begin_job`) so the overlay appears immediately. Progress is monotonic across steps, pacman `(n/total)` counters advance within the active step (`_set_active_progress`) instead of jumping backwards, and the backend publishes live detail lines for profile check, image download/container creation, cloud-init wait seconds, package output and wiring. The QML progress track combines solid fill with a continuously sweeping highlight, so unmeasured phases never look frozen.
+- **Custom box icons**: **Change icon…** (`e`) on any boxed agent, app or Empty box opens Omarchy's file chooser, validates/converts PNG/SVG/JPG/WebP into a private hash-named PNG override under `~/.local/state/hako/icons/overrides/`, updates the card and (for agent/app boxes) rebuilds the badged launcher icon. **Reset icon to default** (`E`) restores the original icon; removing a box cleans up overrides.
 - Tests for monotonic progress and detail snapshots (`JobProgressTests`); docs, manifest, screenshots and preview regenerated for 1.2.0.
 
 ### Changed
@@ -20,6 +21,7 @@
 - Empty box creation API: `agent.install` `{id:"empty", name}`; the fixed `empty` catalog definition and `hako-empty` container are gone.
 
 ### Fixed
+- **Clipboard between host and box terminals**: Hako terminal windows now use `TUI.hako.*` app IDs so Hyprland tags them `terminal` and Omarchy's `SUPER+C/V` universal clipboard sends terminal copy/paste shortcuts; existing managed TUI launchers are migrated automatically. `wl-clipboard` is included in the profile and Empty box packages, and installed best-effort in older boxes on first terminal open so `wl-copy`/`wl-paste` work through the Wayland proxy.
 - Progress line freezing during new-container creation and first boot; pacman progress no longer jumps back to 18% when a new step starts.
 - Brief overlay flicker after starting an install (stale non-running status race).
 - QML placeholder/null binding warnings and the checkpoint value TypeError on boxes without snapshots.

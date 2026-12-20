@@ -106,8 +106,9 @@ class ProfileTests(unittest.TestCase):
     def test_empty_box_catalog_and_tools(self):
         # Empty boxes are user-created named definitions, not a fixed card.
         self.assertNotIn("empty", hako.CATALOG)
-        for pkg in ("base-devel", "git", "nodejs", "npm", "python", "python-pip", "yay"):
+        for pkg in ("base-devel", "git", "nodejs", "npm", "python", "python-pip", "yay", "wl-clipboard"):
             self.assertIn(pkg, hako.EMPTY_BOX_PACKAGES)
+        self.assertIn("wl-clipboard", hako._render_profile())
         defn = hako._empty_def_for_name("Tool Test")
         self.assertEqual(defn["id"], "empty-tool-test")
         self.assertEqual(defn["name"], "Tool Test")
@@ -277,6 +278,69 @@ class LauncherOwnershipTests(unittest.TestCase):
             fh.write("#!/bin/bash\necho user file\n")
         hako._remove_launcher("x")
         self.assertTrue(os.path.exists(wrapper))
+
+    def test_tui_desktop_uses_omarchy_terminal_app_id(self):
+        defn = {
+            "id": "hermes", "name": "Hermes", "tagline": "Test", "type": "tui",
+            "container": "hako-hermes",
+        }
+        icon = os.path.join(hako.ICON_DIR, "hermes.png")
+        open(icon, "w").close()
+        path = hako._write_desktop("hermes", defn, icon)
+        with open(path, encoding="utf-8") as fh:
+            content = fh.read()
+        self.assertIn("--app-id=TUI.hako.hermes", content)
+        self.assertNotIn("--app-id=Hako.", content)
+
+
+class IconOverrideTests(unittest.TestCase):
+    VALID_PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = self.tmp.name
+        self._saved = hako.ICON_OVERRIDE_DIR
+        hako.ICON_OVERRIDE_DIR = os.path.join(base, "overrides")
+        os.makedirs(hako.ICON_OVERRIDE_DIR)
+
+    def tearDown(self):
+        hako.ICON_OVERRIDE_DIR = self._saved
+        self.tmp.cleanup()
+
+    def test_icon_payload_validation(self):
+        self.assertTrue(hako._valid_icon_payload("png", self.VALID_PNG))
+        self.assertTrue(hako._valid_icon_payload("jpg", b"\xff\xd8\xff\xe0" + b"0" * 20))
+        self.assertTrue(hako._valid_icon_payload("webp", b"RIFF" + b"\x00\x00\x00\x00" + b"WEBP" + b"0" * 12))
+        self.assertTrue(hako._valid_icon_payload("svg", b'<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>'))
+        self.assertFalse(hako._valid_icon_payload("png", b"not a png"))
+        self.assertFalse(hako._valid_icon_payload("gif", b"GIF89a"))
+        self.assertFalse(hako._valid_icon_payload("svg", b'<svg><script>alert(1)</script></svg>'))
+        self.assertFalse(hako._valid_icon_payload("svg", b'<svg><image href="https://evil.example/x.png"/></svg>'))
+
+    def test_icon_source_rejects_non_image_and_symlink(self):
+        good = os.path.join(self.tmp.name, "icon.png")
+        with open(good, "wb") as fh:
+            fh.write(self.VALID_PNG)
+        self.assertEqual(hako._load_icon_source(good)[0], "png")
+        bad = os.path.join(self.tmp.name, "icon.txt")
+        with open(bad, "w", encoding="utf-8") as fh:
+            fh.write("hello")
+        with self.assertRaises(hako.SandboxError):
+            hako._load_icon_source(bad)
+        link = os.path.join(self.tmp.name, "link.png")
+        os.symlink(good, link)
+        with self.assertRaises(hako.SandboxError):
+            hako._load_icon_source(link)
+
+    def test_override_lookup_and_reset_cleanup(self):
+        defn = {"id": "hermes", "icon": "/default/hermes.png"}
+        self.assertEqual(hako._box_icon_effective(defn), "/default/hermes.png")
+        first = os.path.join(hako.ICON_OVERRIDE_DIR, "hermes-aaaa.png")
+        with open(first, "wb") as fh:
+            fh.write(self.VALID_PNG)
+        self.assertEqual(hako._box_icon_effective(defn), first)
+        self.assertEqual(hako._override_icon_files("hermes"), [first])
+        self.assertEqual(hako._override_icon_files("hermes-extra"), [])
 
 
 if __name__ == "__main__":

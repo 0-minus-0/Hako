@@ -186,6 +186,46 @@ first line).
   probably built with an older Hako version while stopped. Start it, reopen
   Hako, and the icon refresh should extract the app icon.
 
+## Clipboard in box terminals
+
+- **Copy/paste with the host** in a Hako terminal: use Omarchy's universal
+  clipboard (`SUPER+C` / `SUPER+V`) or the terminal shortcuts directly
+  (`Ctrl+Shift+C` / `Ctrl+Shift+V`, or `Ctrl+Insert` / `Shift+Insert`).
+  Hako launches terminal windows with app IDs `TUI.hako.*` so Hyprland's
+  terminal tag matches them and universal copy/paste sends the terminal chords.
+- If universal paste still acts like plain `Ctrl+V`, check the window's tags:
+  ```bash
+  hyprctl clients -j | jq '.[] | select(.class | startswith("TUI.hako")) | {class, tags}'
+  ```
+  `terminal*` must be in `tags`. Close old terminal windows and reopen them
+  after updating Hako; managed TUI launchers are rewritten automatically on the
+  next Hako refresh.
+- **`wl-copy` / `wl-paste` inside a box**: new boxes install `wl-clipboard` from
+  the profile / Empty box package list. Older boxes get it installed
+  best-effort in the background the first time you open a terminal. To check
+  or install manually:
+  ```bash
+  incus exec <box> -- bash -lc 'command -v wl-paste || pacman -S --needed wl-clipboard'
+  ```
+  Then `wl-paste` inside the box reads the host clipboard and `wl-copy` writes
+  to it through the Wayland proxy (for example
+  `printf test | incus exec <box> -- wl-copy`).
+
+## Changing a box icon
+
+- **Change icon…** (`e`) is available only on boxed cards (boxed Hermes,
+  OpenClaw, custom apps and named Empty boxes). It opens Omarchy's file chooser
+  (`omarchy-file-select`) for PNG, SVG, JPG or WebP files up to 4 MB.
+- If the picker does not open, check that `omarchy-file-select` and the
+  desktop portal are available:
+  `command -v omarchy-file-select; systemctl --user status xdg-desktop-portal`.
+- **Reset icon to default** (`E`) removes the override file from
+  `~/.local/state/hako/icons/overrides/`. If the launcher icon looks stale,
+  refresh the desktop database and restart the shell:
+  `update-desktop-database ~/.local/share/applications && omarchy restart shell`.
+- Invalid or corrupted images show a banner error in Hako and leave the
+  previous icon untouched.
+
 ## Plugin / UI issues
 
 - **Overlay does not open** — verify the shell sees the plugin:

@@ -223,6 +223,19 @@ For every non-empty box Hako writes:
   no blinking dot). Named Empty boxes keep the amber crate-with-prompt icon
   (`assets/agents/empty.png`) so they stay visually distinct from the Hako
   mark.
+- Users can override any boxed card's icon: **Change icon…** (`e`) opens
+  Omarchy's file chooser, validates/converts the chosen image into a private
+  PNG override under `~/.local/state/hako/icons/overrides/<id>-<hash>.png`, and
+  refreshes the card plus the badged launcher icon for agent/app boxes.
+  **Reset icon to default** (`E`) removes the override and restores the
+  original icon. Named Empty boxes have no launcher, so only their card icon
+  changes.
+- Terminal windows (box shell, agent TUI, setup and host setup) use
+  `TUI.hako.*` app IDs so Hyprland tags them `terminal` and Omarchy's
+  `SUPER+C/V` universal clipboard sends terminal copy/paste chords. The
+  profile and Empty box packages include `wl-clipboard` so `wl-copy` /
+  `wl-paste` work inside boxes through the Wayland proxy; older boxes install
+  it best-effort on first terminal open.
 
 Hako only deletes desktop files/wrappers that contain its ownership markers.
 On plugin updates the icon version file (`~/.local/state/hako/icons.version`)
@@ -268,6 +281,7 @@ gateway is ensured running.
 | `~/.local/state/hako/runtime/<id>.json` | Launcher paths, OpenClaw proxy port |
 | `~/.local/state/hako/custom/<id>.json` | Custom box and named Empty box (`empty-<slug>.json`) definitions |
 | `~/.local/state/hako/icons/<id>.png` | Extracted app icons for custom box cards |
+| `~/.local/state/hako/icons/overrides/<id>-<hash>.png` | User-chosen box icon overrides (Change icon…) |
 | `~/.local/state/hako/icons.version` | Icon set version used to refresh launchers |
 | `~/.local/state/hako/profile.sha256` | Rendered profile hash |
 

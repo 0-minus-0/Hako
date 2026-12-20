@@ -89,7 +89,9 @@ All requests: `{"id": "<str>", "method": "<name>", "params": {...}}`.
 | `agent.gateway` | `{id, action: start\|stop\|status}` | `{gateway: bool}` |
 | `agent.snapshot` | `{id, action: list\|create\|restore\|delete, name?}` | `{snapshots: [...]}` |
 | `agent.import_host` | `{id}` | copies host Hermes/OpenClaw config into the box |
-| `agent.remove` | `{id}` | removes launcher + container; workspace kept |
+| `agent.pick_icon` | `{id}` | Omarchy portal file chooser → validates/converts PNG/SVG/JPG/WebP into a private override PNG; refreshes card/launcher |
+| `agent.reset_icon` | `{id}` | removes the icon override and restores the original card/launcher icon |
+| `agent.remove` | `{id}` | removes launcher + container + custom def/runtime/icon/overrides; workspace kept |
 | `install.status` | — | job snapshot |
 | `log.tail` | `{lines}` | `{text}` (clamped 1..1500, redacted) |
 
@@ -234,10 +236,35 @@ container/cloud-init phases.
   `~/.local/state/hako/icons/<id>.png` (PNG/SVG/JPG/WebP, size/format
   validated), converting with `rsvg-convert`/ImageMagick and falling back to a
   monogram tile.
+- User-chosen box icons: `agent.pick_icon` uses `_pick_image_file()`
+  (`omarchy-file-select --extensions "png svg jpg jpeg webp"`), validates the
+  source with `_load_icon_source()` / `_valid_icon_payload()` (regular non-symlink
+  file, format magic, max 4 MB, SVG script/external-href rejection), converts to
+  a 512×512 PNG and stores it at
+  `~/.local/state/hako/icons/overrides/<id>-<sha256[:16]>.png` (mode 0600).
+  `_box_icon_effective()` prefers the override for cards and `_wire_agent()`
+  composites it with the Hako badge for launchers. `agent.reset_icon` removes
+  override files and rewires the launcher; removing a box also deletes them.
+  The row carries `custom_icon: true`; QML actions are `icon` (`e`, label
+  “Change icon…”) and `reset_icon` (`E`), implemented by `changeIcon()` /
+  `resetIcon()` in `App.qml` (hide overlay before the portal chooser, reopen and
+  reselect the box afterward). Empty boxes update only their card icon.
 - `_refresh_icons_if_needed()` runs on `system.status` when the stored icon
   version differs (`ICON_VERSION = "4"` in this release); it refreshes
-  launcher composites and custom card icons. Named Empty box definitions live
-  in `~/.local/state/hako/custom/empty-<slug>.json` and never get launchers.
+  launcher composites and custom card icons while respecting overrides. Named
+  Empty box definitions live in `~/.local/state/hako/custom/empty-<slug>.json`
+  and never get launchers.
+- **Terminal app IDs / clipboard:** every terminal Hako launches (shell, agent
+  TUI, setup, host setup and TUI `.desktop` launchers) must use an app ID under
+  `TUI.hako.*` (for example `TUI.hako.shell`, `TUI.hako.<id>`,
+  `TUI.hako.setup`). Omarchy's Hyprland terminal tag only matches terminal
+  classes plus `TUI.*`/`org.omarchy.*`; without that tag Omarchy's `SUPER+C/V`
+  universal clipboard sends plain Ctrl+C/V instead of terminal copy/paste.
+  `_migrate_terminal_launchers()` rewrites old managed `.desktop` files still
+  containing `--app-id=Hako.` on `system.status`. `profile/hako-agent.yaml` and
+  `EMPTY_BOX_PACKAGES` include `wl-clipboard` (for `wl-copy`/`wl-paste` over the
+  Wayland proxy), and `_ensure_clipboard_tools_async()` best-effort installs it
+  into older boxes on first terminal/workbench open.
 
 ## Testing checklist for changes
 

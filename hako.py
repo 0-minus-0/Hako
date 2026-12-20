@@ -57,6 +57,7 @@ AGENTS_ROOT = os.environ.get("HAKO_AGENTS_ROOT", os.path.join(HOME, "Agents"))
 CUSTOM_DIR = os.path.join(STATE_DIR, "custom")
 RUNTIME_DIR = os.path.join(STATE_DIR, "runtime")
 ICONS_DIR = os.path.join(STATE_DIR, "icons")
+ICON_OVERRIDE_DIR = os.path.join(ICONS_DIR, "overrides")
 BASELINE_DIR = os.path.join(STATE_DIR, "baseline")
 LOG = os.path.join(STATE_DIR, "install.log")
 FULL_LOG = os.path.join(STATE_DIR, "install.full.log")
@@ -75,6 +76,7 @@ MAGICK = shutil.which("magick") or "/usr/bin/magick"
 RSVG = shutil.which("rsvg-convert") or "/usr/bin/rsvg-convert"
 UPD_DB = shutil.which("update-desktop-database") or "/usr/bin/update-desktop-database"
 XDG_TERM = shutil.which("xdg-terminal-exec") or "/usr/bin/xdg-terminal-exec"
+OMARCHY_FILE_SELECT = shutil.which("omarchy-file-select") or "/usr/share/omarchy/bin/omarchy-file-select"
 OMARCHY_BROWSER = shutil.which("omarchy-launch-browser") or ""
 XDG_OPEN = shutil.which("xdg-open") or "/usr/bin/xdg-open"
 SETFACL = shutil.which("setfacl") or ""
@@ -85,8 +87,12 @@ REQUIRED_HOST_TOOLS = ["incus", "pacman", "magick", "rsvg-convert", "xdg-termina
 # packages every box already gets from the profile's cloud-init).
 EMPTY_BOX_PACKAGES = [
     "base-devel", "git", "nodejs", "npm", "python", "python-pip",
-    "yay", "openssh", "ripgrep",
+    "yay", "openssh", "ripgrep", "wl-clipboard",
 ]
+
+ICON_SOURCE_EXTS = ("png", "svg", "jpg", "jpeg", "webp")
+MAX_ICON_SOURCE_BYTES = 4 * 1024 * 1024
+MAX_ICON_OUTPUT_BYTES = 2 * 1024 * 1024
 
 # Built-in agent catalogue. Custom agents are stored in STATE_DIR/custom.
 CATALOG = {
@@ -165,7 +171,7 @@ def _container_root(container, command, timeout=300):
 
 
 def _ensure_state_dirs():
-    for d in (STATE_DIR, CUSTOM_DIR, RUNTIME_DIR, ICONS_DIR, BASELINE_DIR, AGENTS_ROOT):
+    for d in (STATE_DIR, CUSTOM_DIR, RUNTIME_DIR, ICONS_DIR, ICON_OVERRIDE_DIR, BASELINE_DIR, AGENTS_ROOT):
         try:
             os.makedirs(d, exist_ok=True)
         except OSError:
@@ -584,6 +590,180 @@ def _refresh_desktop_db():
             pass
 
 
+def _valid_icon_payload(ext, data):
+    """Check that raw bytes look like a safe image of the given extension."""
+    if not isinstance(data, (bytes, bytearray)):
+        return False
+    raw = bytes(data)
+    if not raw or len(raw) > MAX_ICON_SOURCE_BYTES:
+        return False
+    ext = str(ext or "").lower()
+    if ext == "png":
+        return raw.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext in ("jpg", "jpeg"):
+        return raw.startswith(b"\xff\xd8")
+    if ext == "webp":
+        return len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"
+    if ext == "svg":
+        low = raw.lower()
+        if b"<svg" not in low[:4096]:
+            return False
+        if any(tok in low for tok in (b"<!doctype", b"<!entity", b"<script", b"<foreignobject")):
+            return False
+        for match in re.finditer(rb'(?:xlink:)?href\s*=\s*["\']([^"\']+)["\']', low):
+            target = match.group(1).strip()
+            if not (target.startswith(b"#") or target.startswith(b"data:image/")):
+                return False
+        return True
+    return False
+
+
+def _load_icon_source(path):
+    raw_path = str(path or "").strip()
+    if not raw_path or "\x00" in raw_path:
+        raise SandboxError("invalid icon file")
+    path_abs = os.path.abspath(os.path.expanduser(raw_path))
+    if os.path.islink(path_abs) or not os.path.isfile(path_abs):
+        raise SandboxError("icon must be a regular image file")
+    ext = os.path.splitext(path_abs)[1].lower().lstrip(".")
+    if ext not in ICON_SOURCE_EXTS:
+        raise SandboxError("icon must be a PNG, SVG, JPG or WebP image")
+    try:
+        if os.path.getsize(path_abs) > MAX_ICON_SOURCE_BYTES:
+            raise SandboxError("icon file is too large (max 4 MB)")
+        with open(path_abs, "rb") as fh:
+            data = fh.read(MAX_ICON_SOURCE_BYTES + 1)
+    except OSError as exc:
+        raise SandboxError("could not read icon file: %s" % exc) from exc
+    if len(data) > MAX_ICON_SOURCE_BYTES or not _valid_icon_payload(ext, data):
+        raise SandboxError("file is not a valid %s image" % ext.upper())
+    return ext, data
+
+
+def _override_icon_files(agent_id):
+    if not _valid_id(agent_id) or not os.path.isdir(ICON_OVERRIDE_DIR):
+        return []
+    prefix = agent_id + "-"
+    out = []
+    try:
+        names = sorted(os.listdir(ICON_OVERRIDE_DIR))
+    except OSError:
+        return []
+    for name in names:
+        if not name.startswith(prefix) or not name.endswith(".png"):
+            continue
+        path = os.path.join(ICON_OVERRIDE_DIR, name)
+        if os.path.isfile(path) and not os.path.islink(path):
+            out.append(path)
+    return out
+
+
+def _box_icon_override(agent_id):
+    files = _override_icon_files(agent_id)
+    if not files:
+        return ""
+    try:
+        return max(files, key=lambda p: (os.path.getmtime(p), p))
+    except OSError:
+        return files[-1]
+
+
+def _box_icon_effective(defn, agent_id=None):
+    aid = agent_id or defn.get("id", "")
+    override = _box_icon_override(aid)
+    if override:
+        return override
+    return defn.get("icon") or os.path.join(ASSETS_DIR, "badge.png")
+
+
+def _apply_custom_icon(agent_id, defn, src_path):
+    ext, raw = _load_icon_source(src_path)
+    if not os.path.exists(MAGICK):
+        raise SandboxError("ImageMagick is required to convert icons")
+    if ext == "svg" and not os.path.exists(RSVG):
+        raise SandboxError("SVG icon conversion requires rsvg-convert")
+    _ensure_state_dirs()
+    os.makedirs(ICON_OVERRIDE_DIR, exist_ok=True)
+    tmpdir = tempfile.mkdtemp(prefix=".icon-pick-", dir=STATE_DIR)
+    try:
+        src = os.path.join(tmpdir, "source.%s" % ext)
+        with open(src, "wb") as fh:
+            fh.write(raw)
+        try:
+            os.chmod(src, 0o600)
+        except OSError:
+            pass
+        out = os.path.join(tmpdir, "icon.png")
+        if ext == "svg":
+            rc, _, _ = _run([RSVG, "-w", "512", "-h", "512", src, "-o", out], timeout=60)
+            ok = rc == 0 and os.path.exists(out) and os.path.getsize(out) > 0
+        else:
+            rc, _, _ = _run([
+                MAGICK, src, "-background", "none", "-resize", "512x512",
+                "-gravity", "center", "-extent", "512x512", "-strip", out,
+            ], timeout=60)
+            ok = rc == 0 and os.path.exists(out) and os.path.getsize(out) > 0
+        if not ok:
+            raise SandboxError("could not convert icon image")
+        try:
+            if os.path.getsize(out) > MAX_ICON_OUTPUT_BYTES:
+                raise SandboxError("converted icon is too large")
+            with open(out, "rb") as fh:
+                png = fh.read()
+        except OSError as exc:
+            raise SandboxError("could not read converted icon") from exc
+        if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise SandboxError("converted icon is not a PNG image")
+        digest = hashlib.sha256(png).hexdigest()[:16]
+        dest = os.path.join(ICON_OVERRIDE_DIR, "%s-%s.png" % (agent_id, digest))
+        for old in _override_icon_files(agent_id):
+            if os.path.abspath(old) != os.path.abspath(dest):
+                try:
+                    os.remove(old)
+                except OSError:
+                    pass
+        tmpdest = dest + ".tmp.%d" % os.getpid()
+        with open(tmpdest, "wb") as fh:
+            fh.write(png)
+        try:
+            os.chmod(tmpdest, 0o600)
+        except OSError:
+            pass
+        os.replace(tmpdest, dest)
+        return dest
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _refresh_box_icon(defn):
+    agent_id = defn["id"]
+    if defn.get("type") != "empty":
+        _wire_agent(defn)
+    return {
+        "icon": _box_icon_effective(defn, agent_id),
+        "custom_icon": bool(_box_icon_override(agent_id)),
+    }
+
+
+def _pick_image_file(title):
+    tool = OMARCHY_FILE_SELECT if os.path.exists(OMARCHY_FILE_SELECT) else shutil.which("omarchy-file-select")
+    if not tool:
+        raise SandboxError("file chooser is not available (omarchy-file-select missing)")
+    rc, out, err = _run([
+        tool, "--title", _clean_meta(title, 80),
+        "--extensions", " ".join(ICON_SOURCE_EXTS),
+    ], timeout=600)
+    if rc == 1:
+        return ""
+    if rc != 0:
+        lines = (err or out or "").strip().splitlines()
+        raise SandboxError("could not open file chooser: %s" % (lines[0] if lines else "unknown error"))
+    for line in (out or "").splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
+
+
 def _badge_icon(src, dest):
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     if not os.path.exists(src):
@@ -810,7 +990,7 @@ def _refresh_icons_if_needed():
             or os.path.exists(os.path.join(ICON_DIR, "%s.png" % aid))
         )
         if launcher_exists:
-            _badge_icon(src_icon, os.path.join(ICON_DIR, "%s.png" % aid))
+            _badge_icon(_box_icon_effective(defn, aid), os.path.join(ICON_DIR, "%s.png" % aid))
             _runtime_set(aid, icon=os.path.join(ICON_DIR, "%s.png" % aid))
             changed = True
     if pending:
@@ -846,7 +1026,7 @@ def _write_desktop(agent_id, defn, icon_path):
     app_type = defn.get("type", "tui")
     wrapper = os.path.join(BIN_DIR, "hako-%s" % agent_id)
     if app_type == "tui":
-        exec_value = "%s --app-id=Hako.%s -- %s" % (XDG_TERM, agent_id, shlex.quote(wrapper))
+        exec_value = "%s --app-id=TUI.hako.%s -- %s" % (XDG_TERM, agent_id, shlex.quote(wrapper))
         generic = "Boxed AI agent"
     else:
         exec_value = wrapper
@@ -879,7 +1059,7 @@ def _write_desktop(agent_id, defn, icon_path):
 def _wire_agent(defn):
     agent_id = defn["id"]
     name = defn.get("name", agent_id)
-    src_icon = defn.get("icon") or os.path.join(ASSETS_DIR, "badge.png")
+    src_icon = _box_icon_effective(defn, agent_id)
     icon_path = _badge_icon(src_icon, os.path.join(ICON_DIR, "%s.png" % agent_id))
     wrapper = _write_wrapper(agent_id, defn)
     desktop = _write_desktop(agent_id, defn, icon_path)
@@ -887,6 +1067,36 @@ def _wire_agent(defn):
     _runtime_set(agent_id, icon=icon_path, desktop=desktop, wrapper=wrapper)
     _log("launcher: %s" % desktop)
     return {"wrapper": wrapper, "desktop": desktop, "icon": icon_path}
+
+
+def _migrate_terminal_launchers():
+    """Rewrite managed TUI launchers that still use the old Hako.* app id."""
+    changed = False
+    for defn in _all_defs():
+        if defn.get("type") == "empty":
+            continue
+        agent_id = defn["id"]
+        path = os.path.join(APPS_DIR, "hako-%s.desktop" % agent_id)
+        if not os.path.exists(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                content = fh.read()
+        except OSError:
+            continue
+        if "X-Hako-Managed=true" not in content or "--app-id=Hako." not in content:
+            continue
+        icon_path = os.path.join(ICON_DIR, "%s.png" % agent_id)
+        if not os.path.exists(icon_path):
+            try:
+                _badge_icon(_box_icon_effective(defn, agent_id), icon_path)
+            except Exception:  # noqa: BLE001
+                pass
+        _write_desktop(agent_id, defn, icon_path)
+        changed = True
+    if changed:
+        _refresh_desktop_db()
+    return changed
 
 
 def _file_is_ours(path, marker):
@@ -1612,6 +1822,40 @@ def _spawn_detached(args):
     )
 
 
+_CLIPBOARD_LOCK = threading.Lock()
+_CLIPBOARD_PENDING = set()
+
+
+def _ensure_clipboard_tools_async(container):
+    """Best-effort: install wl-clipboard inside older boxes once."""
+    if not _valid_container(container):
+        return
+    with _CLIPBOARD_LOCK:
+        if container in _CLIPBOARD_PENDING:
+            return
+        _CLIPBOARD_PENDING.add(container)
+
+    def worker():
+        try:
+            rc, out, _ = _incus([
+                "exec", container, "--", "bash", "-lc",
+                "command -v wl-paste >/dev/null 2>&1 && echo ok",
+            ], timeout=15)
+            if rc == 0 and "ok" in (out or ""):
+                return
+            _incus([
+                "exec", container, "--", "bash", "-lc",
+                "HOME=/root pacman -S --noconfirm --needed wl-clipboard >/dev/null 2>&1",
+            ], timeout=240)
+        except Exception:  # noqa: BLE001 — clipboard helper install is best-effort
+            pass
+        finally:
+            with _CLIPBOARD_LOCK:
+                _CLIPBOARD_PENDING.discard(container)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+
 def _spawn_terminal(app_id, title, argv, hold=False):
     args = [XDG_TERM, "--app-id=%s" % app_id]
     if title:
@@ -1741,6 +1985,7 @@ def _rewrite_port(url, guest_port, host_port):
 def _open_web(agent_id, defn):
     container = defn["container"]
     _ensure_started(container)
+    _ensure_clipboard_tools_async(container)
     _ensure_gateway(container)
     guest_port = int(defn.get("gateway_port") or 18789)
     host_port = _ensure_proxy(container, agent_id, guest_port)
@@ -1764,6 +2009,7 @@ def _attach_cli(agent_id):
     defn = _get_def(agent_id)
     container = defn["container"]
     _ensure_started(container)
+    _ensure_clipboard_tools_async(container)
     if defn.get("type") == "empty":
         os.execvp(INCUS, [INCUS, "exec", container, "--", "bash", "-lc", "cd /workspace && exec bash"])
         return
@@ -1784,9 +2030,10 @@ def _open_rpc(agent_id):
     defn = _get_def(agent_id)
     container = defn["container"]
     _ensure_started(container)
+    _ensure_clipboard_tools_async(container)
     if defn.get("type") == "empty":
         _spawn_terminal(
-            "Hako.%s" % agent_id,
+            "TUI.hako.%s" % agent_id,
             "%s · Hako" % defn.get("name", agent_id),
             [INCUS, "exec", container, "--", "bash", "-lc", "cd /workspace && exec bash"],
         )
@@ -1797,7 +2044,7 @@ def _open_rpc(agent_id):
     if defn.get("type", "tui") == "tui":
         if not os.path.exists(wrapper):
             _wire_agent(defn)
-        _spawn_terminal("Hako.%s" % agent_id, "%s · Hako" % defn.get("name", agent_id), [wrapper])
+        _spawn_terminal("TUI.hako.%s" % agent_id, "%s · Hako" % defn.get("name", agent_id), [wrapper])
         return {"opened": "terminal"}
     command = defn.get("command") or ""
     if not command:
@@ -1860,7 +2107,7 @@ def _spawn_setup_terminal(agent_id, defn):
     name = _clean_meta(defn.get("name", agent_id), 60)
     title = "%s setup · Hako" % name
     script = _setup_script(agent_id, defn)
-    _spawn_terminal("Hako.setup", title, ["bash", "-c", script])
+    _spawn_terminal("TUI.hako.setup", title, ["bash", "-c", script])
 
 
 # ---------------------------------------------------------------- status rows
@@ -1880,7 +2127,8 @@ def _agent_row(defn, containers):
         "builtin": bool(defn.get("builtin", False)),
         "container": container,
         "type": defn.get("type", "tui"),
-        "icon": defn.get("icon", os.path.join(ASSETS_DIR, "badge.png")),
+        "icon": _box_icon_effective(defn, agent_id),
+        "custom_icon": bool(_box_icon_override(agent_id)),
         "boxed": bool(state["exists"]),
         "exists": bool(state["exists"]),
         "status": state["status"],
@@ -1958,6 +2206,10 @@ def rpc_system_status(params):
             info["icons_refreshed"] = _refresh_icons_if_needed()
         except Exception:  # noqa: BLE001 — icon refresh is best-effort
             info["icons_refreshed"] = False
+        try:
+            info["launchers_migrated"] = _migrate_terminal_launchers()
+        except Exception:  # noqa: BLE001 — launcher migration is best-effort
+            info["launchers_migrated"] = False
     info["ready"] = bool(info["incus_ok"] and info["profile_ok"])
     return info
 
@@ -1966,7 +2218,7 @@ def rpc_system_host_setup(params):
     script = os.path.join(PLUGIN_DIR, "scripts", "host-prepare.sh")
     if not os.path.exists(script):
         raise SandboxError("host setup script missing")
-    _spawn_terminal("Hako.hostsetup", "Hako · Incus setup", ["bash", script])
+    _spawn_terminal("TUI.hako.hostsetup", "Hako · Incus setup", ["bash", script])
     return {"started": True}
 
 
@@ -2041,6 +2293,7 @@ def rpc_agent_setup(params):
     if not defn.get("setup_cmd"):
         raise SandboxError("%s has no setup wizard" % defn.get("name", agent_id))
     _ensure_started(defn["container"])
+    _ensure_clipboard_tools_async(defn["container"])
     _spawn_setup_terminal(agent_id, defn)
     return {"started": True, "id": agent_id}
 
@@ -2059,9 +2312,10 @@ def rpc_agent_shell(params):
     defn = _get_def(agent_id)
     container = defn["container"]
     _ensure_started(container)
+    _ensure_clipboard_tools_async(container)
     name = _clean_meta(defn.get("name", agent_id), 60)
     _spawn_terminal(
-        "Hako.shell",
+        "TUI.hako.shell",
         "%s · box shell" % name,
         [INCUS, "exec", container, "--", "bash", "-lc", "cd /workspace && exec bash"],
     )
@@ -2187,6 +2441,36 @@ def rpc_agent_import_host(params):
     return {"imported": True, "from": src}
 
 
+def rpc_agent_pick_icon(params):
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    if not _container_state(defn["container"])["exists"]:
+        raise SandboxError("box does not exist")
+    title = "Choose an icon for %s" % _clean_meta(defn.get("name", agent_id), 60)
+    src = _pick_image_file(title)
+    if not src:
+        return {"id": agent_id, "canceled": True}
+    _apply_custom_icon(agent_id, defn, src)
+    result = _refresh_box_icon(defn)
+    result.update({"id": agent_id, "canceled": False})
+    return result
+
+
+def rpc_agent_reset_icon(params):
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    if not _container_state(defn["container"])["exists"]:
+        raise SandboxError("box does not exist")
+    for old in _override_icon_files(agent_id):
+        try:
+            os.remove(old)
+        except OSError:
+            pass
+    result = _refresh_box_icon(defn)
+    result.update({"id": agent_id})
+    return result
+
+
 def rpc_agent_remove(params):
     agent_id = str(params.get("id", "")).strip()
     if not _valid_id(agent_id):
@@ -2200,11 +2484,11 @@ def rpc_agent_remove(params):
         if rc != 0:
             raise SandboxError("delete box failed: %s" % (err or out).strip())
         removed.append(container)
-    for path in (
+    for path in [
         os.path.join(RUNTIME_DIR, "%s.json" % agent_id),
         os.path.join(CUSTOM_DIR, "%s.json" % agent_id),
         os.path.join(ICONS_DIR, "%s.png" % agent_id),
-    ):
+    ] + _override_icon_files(agent_id):
         try:
             if os.path.exists(path):
                 os.remove(path)
@@ -2243,6 +2527,8 @@ _METHODS = {
     "agent.gateway": rpc_agent_gateway,
     "agent.snapshot": rpc_agent_snapshot,
     "agent.import_host": rpc_agent_import_host,
+    "agent.pick_icon": rpc_agent_pick_icon,
+    "agent.reset_icon": rpc_agent_reset_icon,
     "agent.remove": rpc_agent_remove,
     "packages.search": rpc_packages_search,
     "install.status": rpc_install_status,
