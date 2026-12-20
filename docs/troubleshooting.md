@@ -119,6 +119,24 @@ then box it again.
   code/runtime folders are excluded. If nothing matches, Hako reports “nothing
   to import”.
 
+## Empty box name rejected or already exists
+
+Empty box names must be 1–32 characters: the first character must be a letter
+or number, followed by letters, numbers, spaces or `. _ -`; `..` is not
+allowed. Hako slugs the name for ids and paths (`Tool Test` → `empty-tool-test`;
+the New box dialog previews the resulting container and workspace).
+
+- `an empty box named "..." already exists` — a definition or container for
+  that slug is already present. Choose another name, or remove the existing
+  box in Hako (`d`, workspace kept) before creating a new one with that name.
+- If a failed/abandoned install left an unreferenced container or definition
+  behind, remove it only if you created it:
+  ```bash
+  incus delete --force hako-empty-<slug>
+  rm -f ~/.local/state/hako/custom/empty-<slug>.json
+  ```
+  The workspace `~/Agents/empty-<slug>` is never deleted automatically.
+
 ## Workspace permissions
 
 `~/Agents/<agent>` should be writable both by your host user and by container
@@ -126,26 +144,28 @@ root. Hako applies ACLs using the host uid that container root maps to. If
 files created inside the box show as UID `1000000` on the host, that is
 expected; ACL entries should still let you edit/delete them.
 
-To re-apply permissions for a box (replace `hako-empty` / `empty`):
+To re-apply permissions for a box (example: named Empty box
+`hako-empty-scratch` / `empty-scratch`):
 
 ```bash
 # inspect
-getfacl ~/Agents/empty
-incus config device show hako-empty
+getfacl ~/Agents/empty-scratch
+incus config device show hako-empty-scratch
 # re-add ACLs by recreating the workspace device from Hako or manually:
-setfacl -m u:$USER:rwx,u:1000000:rwx,g::rwx,m::rwx,o::--- ~/Agents/empty
-setfacl -d -m u:$USER:rw-,u:1000000:rw-,g::rw-,m::rw-,o::--- ~/Agents/empty
+setfacl -m u:$USER:rwx,u:1000000:rwx,g::rwx,m::rwx,o::--- ~/Agents/empty-scratch
+setfacl -d -m u:$USER:rw-,u:1000000:rw-,g::rw-,m::rw-,o::--- ~/Agents/empty-scratch
 ```
 
 The exact subordinate UID comes from
-`incus exec hako-empty -- cat /proc/self/uid_map` (second column of the first
-line).
+`incus exec hako-empty-scratch -- cat /proc/self/uid_map` (second column of the
+first line).
 
 ## Launchers, icons, or new logo look stale
 
-- Hako refreshes launcher icons and custom card icons once per icon version.
-  If your app menu still shows an old icon, refresh the desktop database and
-  restart the shell:
+- Hako refreshes launcher icons and custom card icons once per icon version
+  (currently icon version 4: the box-spirit mark — mint open crate, cream lid
+  ajar, peeking eyes). If your app menu still shows an old icon, refresh the
+  desktop database and restart the shell:
   ```bash
   update-desktop-database ~/.local/share/applications
   touch ~/.local/share/applications/hako-*.desktop
@@ -175,13 +195,26 @@ line).
   omarchy-shell shell toggle io.github.0-minus-0.hako
   ```
   For local development run `scripts/install-local.sh`.
-- **Add dialog does not show suggestions** — type at least two characters and
-  wait ~200 ms. If the error says “package search failed”, check that
-  `pacman -Ss btop` works in a terminal (sync/repair repos). The dialog still
-  lets you press `Enter` to try the exact typed name.
-- **Keys do nothing in the add dialog** — the text field owns the keyboard:
-  `↑`/`↓` choose suggestions, `Tab` fills, `Enter` installs, `Esc` closes.
-  After closing a dialog, focus returns to the grid.
+- **New box → Any app does not show suggestions** — type at least two
+  characters and wait ~200 ms (debounce). If the error says “package search
+  failed”, check that `pacman -Ss btop` works in a terminal (sync/repair repos).
+  The dialog still lets you press `Enter` to try the exact typed name.
+- **Keys do nothing in the New box dialog** — while a text field is focused it
+  owns typing: in Any app `↑`/`↓` choose suggestions, `Tab` fills the
+  suggestion or moves to the command override, `Enter` installs, `Esc` closes.
+  In Empty box, `Tab` moves to the next tab and `Enter` creates. When no field
+  is focused, `1`/`2`/`3` switch tabs, `←`/`→` cycle tabs, `↑`/`↓` pick an
+  agent, `Enter` runs the primary action and `Esc` closes. After closing focus
+  returns to the grid.
+- **Progress bar during container creation** — the solid fill advances at step
+  boundaries and with pacman counters; a highlight sweeps continuously across
+  the track during phases without a percentage, and the detail line shows
+  what is happening (image download/container creation, then
+  `First boot: waiting for cloud-init… Ns` updating every ~5 s, then package
+  output and wiring). If it still looks stuck for several minutes, check
+  `~/.local/state/hako/install.log` and
+  `incus exec <box> -- cloud-init status --long`; remember only one job runs
+  at a time.
 
 ## Resetting Hako state
 

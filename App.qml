@@ -36,17 +36,37 @@ Item {
   property string lastSelectedId: ""
 
   property bool helpOpen: false
-  property bool addOpen: false
+  property bool createOpen: false
+  property string createMode: "agent"      // agent | empty | app
+  property int createAgentSel: 0
+  property string createAgentError: ""
   property string addPackage: ""
   property string addCommand: ""
   property string addError: ""
+  property string emptyName: ""
+  property string emptyError: ""
+  property string pendingSelectId: ""
   property var pkgResults: []
   property bool pkgSearching: false
   property string pkgSearchError: ""
   property bool pkgNavigated: false
   property int pkgSel: -1
   property string pkgQuery: ""
-  readonly property bool addSuggestOpen: root.addOpen && addField.activeFocus && root.addPackage.trim().length >= 2 && root.pkgQuery !== ""
+  readonly property bool addSuggestOpen: root.createOpen && root.createMode === "app" && addField.activeFocus && root.addPackage.trim().length >= 2 && root.pkgQuery !== ""
+  readonly property var agentChoices: {
+    var out = []
+    for (var i = 0; i < root.agents.length; i++) {
+      var a = root.agents[i]
+      if (a && a.builtin === true) out.push(a)
+    }
+    return out
+  }
+  readonly property bool hasBoxableAgent: {
+    for (var i = 0; i < root.agentChoices.length; i++) {
+      if (root.agentChoices[i].boxed !== true) return true
+    }
+    return false
+  }
 
   property string confirmMessage: ""
   property string confirmOkText: "Confirm"
@@ -56,7 +76,7 @@ Item {
   readonly property bool jobRunning: job && job.running === true
   readonly property bool overlayOpen: jobRunning || showResult
   readonly property bool systemReady: system && system.ready === true
-  readonly property bool modalOpen: helpOpen || addOpen || confirmOpen || overlayOpen || working !== ""
+  readonly property bool modalOpen: helpOpen || createOpen || confirmOpen || overlayOpen || working !== ""
   readonly property var jobSteps: (job && job.steps) ? job.steps : []
 
   // theme tokens (Omarchy 4.6: qualified qs.Commons palette)
@@ -104,7 +124,14 @@ Item {
     root.opened = true
     root.banner = ""
     root.helpOpen = false
-    root.addOpen = false
+    root.createOpen = false
+    root.createMode = "agent"
+    root.createAgentError = ""
+    root.emptyError = ""
+    root.emptyName = ""
+    root.addError = ""
+    root.addPackage = ""
+    root.addCommand = ""
     root.confirmMessage = ""
     root.working = ""
     root.refreshAll()
@@ -114,7 +141,13 @@ Item {
   function close() {
     root.opened = false
     root.helpOpen = false
-    root.addOpen = false
+    root.createOpen = false
+    root.createAgentError = ""
+    root.addError = ""
+    root.emptyError = ""
+    root.emptyName = ""
+    root.addPackage = ""
+    root.addCommand = ""
     root.confirmMessage = ""
     root.confirmAction = null
   }
@@ -151,7 +184,7 @@ Item {
       if (err) { root.banner = String(err); return }
       var keepId = ""
       var cur = root.currentAgent()
-      if (cur && !cur.add) keepId = cur.id
+      if (cur && cur.newBox !== true) keepId = cur.id
       root.agents = res || []
       root.rebuildCards(keepId)
       var j = root.job || ({})
@@ -166,18 +199,24 @@ Item {
   function rebuildCards(keepId) {
     var out = []
     for (var i = 0; i < root.agents.length; i++) out.push(root.agents[i])
-    out.push({
-      id: "__add__", add: true, name: "Add any agent",
-      tagline: "Box any Arch / Omarchy package or app",
-      description: "", vendor: "", boxed: false, exists: false, status: "add"
-    })
     root.cards = out
     var idx = root.selectedIndex
-    if (keepId) {
+    if (root.pendingSelectId !== "") {
+      for (var p = 0; p < out.length; p++) {
+        if (out[p].id === root.pendingSelectId) {
+          idx = p
+          root.pendingSelectId = ""
+          break
+        }
+      }
+    } else if (keepId) {
       for (var k = 0; k < out.length; k++) if (out[k].id === keepId) { idx = k; break }
     }
-    if (idx >= out.length) idx = Math.max(0, out.length - 1)
-    if (idx < 0) idx = 0
+    if (out.length === 0) idx = 0
+    else {
+      if (idx >= out.length) idx = out.length - 1
+      if (idx < 0) idx = 0
+    }
     root.selectedIndex = idx
     root.updateActions()
   }
@@ -224,11 +263,11 @@ Item {
 
   function actionsFor(a) {
     if (!a) return []
-    if (a.add) return [{ id: "add", label: "Add any agent or app", key: "a", primary: true }]
+    if (a.newBox === true) return [{ id: "create", label: "Create a new box — agent, empty workbench or any app", key: "n", primary: true }]
     var out = []
     if (!a.boxed) {
       var boxLabel = a.type === "empty"
-        ? "Build Empty box — Arch with git, Node, Python, base-devel"
+        ? "Rebuild " + a.name + " — Arch with git, Node, Python, base-devel"
         : "Box " + a.name + " — install its own machine"
       out.push({ id: "install", label: boxLabel, key: "b", primary: true })
       return out
@@ -304,19 +343,35 @@ Item {
 
   // ------------------------------------------------------------- actions
 
-  function installAgent(id, custom) {
+  function agentNameById(id) {
+    for (var i = 0; i < root.agents.length; i++)
+      if (root.agents[i] && root.agents[i].id === id) return String(root.agents[i].name || id)
+    return String(id || "box")
+  }
+
+  function installAgent(id, custom, emptyName) {
     if (root.jobRunning) { root.banner = "A box job is already running"; return }
     root.banner = ""
     var params = custom ? { id: "custom", package: root.addPackage.trim(), command: root.addCommand.trim() }
-                        : { id: id }
+                        : (id === "empty" ? { id: "empty", name: String(emptyName || "") } : { id: id })
+    var label = id === "empty" ? String(emptyName || "Empty box")
+              : (custom ? root.addPackage.trim() : root.agentNameById(id))
     root.showResult = false
     root.working = "Warming up the box…"
     Rpc.call("agent.install", params, function(err, res) {
       root.working = ""
-      if (err) { root.banner = String(err); if (custom) root.addError = String(err); return }
-      if (custom) { root.addOpen = false; root.addPackage = ""; root.addCommand = ""; root.addError = "" }
-      root.job = { running: true, agent: id, name: "", steps: [], progress: 0,
-                   started: Math.floor(Date.now() / 1000) }
+      if (err) {
+        root.banner = String(err)
+        if (custom) root.addError = String(err)
+        else if (id === "empty") root.emptyError = String(err)
+        else root.createAgentError = String(err)
+        return
+      }
+      var newId = (res && res.id) ? String(res.id) : id
+      root.pendingSelectId = newId
+      if (root.createOpen) root.closeCreate()
+      root.job = { running: true, agent: newId, name: label,
+                   steps: [], progress: 0, started: Math.floor(Date.now() / 1000) }
       root.showResult = false
       root.elapsed = 0
       root.refreshJob()
@@ -352,6 +407,7 @@ Item {
           root.showResult = true
           root.dismissedFinished = 0
         }
+        if (root.job.success === false) root.pendingSelectId = ""
         root.refreshAll()
       } else {
         root.showResult = false
@@ -365,7 +421,7 @@ Item {
   }
 
   function openAgent(a) {
-    if (!a || a.add) return
+    if (!a || a.newBox === true) return
     root.banner = ""
     root.working = a.id === "openclaw" && !a.gateway ? "Waking OpenClaw gateway…" : "Opening " + a.name + "…"
     Rpc.call("agent.open", { id: a.id }, function(err, res) {
@@ -384,7 +440,7 @@ Item {
   }
 
   function openShell(a) {
-    if (!a || a.add) return
+    if (!a || a.newBox === true) return
     root.banner = ""
     Rpc.call("agent.shell", { id: a.id }, function(err, res) {
       if (err) { root.banner = String(err); return }
@@ -393,7 +449,7 @@ Item {
   }
 
   function openWorkspace(a) {
-    if (!a || a.add) return
+    if (!a || a.newBox === true) return
     root.banner = ""
     Rpc.call("agent.workspace", { id: a.id }, function(err, res) {
       if (err) { root.banner = String(err); return }
@@ -402,7 +458,7 @@ Item {
   }
 
   function toggleGateway(a) {
-    if (!a || a.add) return
+    if (!a || a.newBox === true) return
     root.working = a.gateway ? "Stopping gateway…" : "Starting gateway…"
     root.banner = ""
     Rpc.call("agent.gateway", { id: a.id, action: a.gateway ? "stop" : "start" }, function(err, res) {
@@ -413,7 +469,7 @@ Item {
   }
 
   function createCheckpoint(a) {
-    if (!a || a.add) return
+    if (!a || a.newBox === true) return
     root.working = "Saving checkpoint…"
     root.banner = ""
     Rpc.call("agent.snapshot", { id: a.id, action: "create" }, function(err, res) {
@@ -424,7 +480,7 @@ Item {
   }
 
   function restoreCheckpoint(a, snapName) {
-    if (!a || a.add) return
+    if (!a || a.newBox === true) return
     var snap = snapName || (a.snapshots && a.snapshots.length > 0 ? a.snapshots[0].name : "")
     if (!snap) return
     root.askConfirm("Restore checkpoint \"" + snap + "\" in " + a.name + "?\nEverything inside the box since then is lost. Your workspace folder is not touched.",
@@ -439,7 +495,7 @@ Item {
   }
 
   function deleteCheckpoint(a, snapName) {
-    if (!a || a.add || !snapName) return
+    if (!a || a.newBox === true || !snapName) return
     root.working = "Deleting checkpoint…"
     Rpc.call("agent.snapshot", { id: a.id, action: "delete", name: snapName }, function(err, res) {
       root.working = ""
@@ -449,7 +505,7 @@ Item {
   }
 
   function importHost(a) {
-    if (!a || a.add) return
+    if (!a || a.newBox === true) return
     root.askConfirm("Copy your host " + a.name + " settings and keys into the box?\nFiles with the same name inside the box are replaced.",
       "Copy into box", function() {
         root.working = "Importing host settings…"
@@ -462,7 +518,7 @@ Item {
   }
 
   function askRemove(a) {
-    if (!a || a.add) return
+    if (!a || a.newBox === true) return
     root.askConfirm("Remove " + a.name + "'s box?\nContainer " + a.container + " and its launchers are deleted. Your workspace " + a.workspace + " is kept.",
       "Remove box", function() { doRemove(a) })
   }
@@ -512,7 +568,7 @@ Item {
     if (q.length < 2 || q !== root.pkgQuery) return
     root.pkgSearching = true
     Rpc.call("packages.search", { query: q, limit: 6 }, function(err, res) {
-      if (!root.addOpen || root.addPackage.trim().toLowerCase() !== q) return
+      if (!root.createOpen || root.createMode !== "app" || root.addPackage.trim().toLowerCase() !== q) return
       root.pkgSearching = false
       if (err) {
         root.pkgSearchError = String(err)
@@ -542,7 +598,7 @@ Item {
     root.pkgSel = i
     root.pkgNavigated = true
     root.addError = ""
-    Qt.callLater(function() { if (root.addOpen) addField.forceActiveFocus() })
+    Qt.callLater(function() { if (root.createOpen && root.createMode === "app") addField.forceActiveFocus() })
   }
 
   function pickSuggestion(i, installNow) {
@@ -559,23 +615,135 @@ Item {
     root.pkgQuery = ""
     root.addError = ""
     if (installNow) { root.submitAdd(); return }
-    Qt.callLater(function() { if (root.addOpen) addField.forceActiveFocus() })
+    Qt.callLater(function() { if (root.createOpen && root.createMode === "app") addField.forceActiveFocus() })
   }
 
-  function openAdd() {
-    root.addOpen = true
+  function nextBoxableAgent(from, dir) {
+    var list = root.agentChoices
+    if (!list || list.length === 0) return -1
+    var start = (typeof from === "number" && from >= 0) ? from : 0
+    var d = dir < 0 ? -1 : 1
+    for (var step = 0; step < list.length; step++) {
+      var i = (start + d * step + list.length * 100) % list.length
+      if (list[i] && list[i].boxed !== true) return i
+    }
+    return -1
+  }
+
+  function selectedCreateAgent() {
+    var list = root.agentChoices
+    if (!list || root.createAgentSel < 0 || root.createAgentSel >= list.length) return null
+    return list[root.createAgentSel]
+  }
+
+  function focusCreateMode() {
+    Qt.callLater(function() {
+      if (!root.createOpen) return
+      if (root.createMode === "empty") emptyField.forceActiveFocus()
+      else if (root.createMode === "app") addField.forceActiveFocus()
+      else keyCatcher.forceActiveFocus()
+    })
+  }
+
+  function openCreate(mode) {
+    var m = (mode === "empty" || mode === "app" || mode === "agent") ? mode : "agent"
+    root.createOpen = true
+    root.createMode = m
+    root.createAgentError = ""
+    root.addError = ""
+    root.emptyError = ""
     root.addPackage = ""
     root.addCommand = ""
-    root.addError = ""
+    root.emptyName = ""
     root.resetPkgSearch()
-    Qt.callLater(function() { addField.forceActiveFocus() })
+    var first = root.nextBoxableAgent(0, 1)
+    root.createAgentSel = first >= 0 ? first : 0
+    root.focusCreateMode()
   }
 
-  function closeAdd() {
-    root.addOpen = false
+  function closeCreate() {
+    root.createOpen = false
+    root.createAgentError = ""
     root.addError = ""
+    root.emptyError = ""
+    root.addPackage = ""
+    root.addCommand = ""
+    root.emptyName = ""
     root.resetPkgSearch()
     Qt.callLater(function() { if (!root.modalOpen) keyCatcher.forceActiveFocus() })
+  }
+
+  function setCreateMode(mode) {
+    if (mode !== "agent" && mode !== "empty" && mode !== "app") return
+    if (root.createMode === mode) { root.focusCreateMode(); return }
+    root.createMode = mode
+    root.createAgentError = ""
+    root.addError = ""
+    root.emptyError = ""
+    if (mode !== "app") root.resetPkgSearch()
+    if (mode === "agent") {
+      var first = root.nextBoxableAgent(root.createAgentSel, 1)
+      if (first >= 0) root.createAgentSel = first
+    }
+    root.focusCreateMode()
+  }
+
+  function cycleCreateMode(dir) {
+    var modes = ["agent", "empty", "app"]
+    var i = modes.indexOf(root.createMode)
+    if (i < 0) i = 0
+    root.setCreateMode(modes[(i + dir + modes.length) % modes.length])
+  }
+
+  function moveCreateAgent(dir) {
+    var list = root.agentChoices
+    if (!list || list.length === 0) return
+    for (var step = 1; step <= list.length; step++) {
+      var i = (root.createAgentSel + dir * step + list.length * 100) % list.length
+      if (list[i] && list[i].boxed !== true) {
+        root.createAgentSel = i
+        root.createAgentError = ""
+        return
+      }
+    }
+  }
+
+  function submitCreate() {
+    if (root.createMode === "empty") { root.submitEmpty(); return }
+    if (root.createMode === "app") { root.submitAdd(); return }
+    var list = root.agentChoices
+    var a = root.selectedCreateAgent()
+    if (!a) { root.createAgentError = "No built-in agent is available to box"; return }
+    if (a.boxed === true) {
+      var next = root.nextBoxableAgent(root.createAgentSel, 1)
+      if (next >= 0) { root.createAgentSel = next; a = list[next] }
+      else {
+        root.createAgentError = "Hermes and OpenClaw already have boxes — choose Empty box or Any app."
+        return
+      }
+    }
+    root.createAgentError = ""
+    root.installAgent(String(a.id), false)
+  }
+
+  function emptyPreview() {
+    var name = root.emptyName.trim()
+    if (name.length === 0) return "Container and workspace are named after the box."
+    var slug = name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40)
+    if (slug === "") return "Container and workspace are named after the box."
+    return "hako-empty-" + slug + "   ·   ~/Agents/empty-" + slug
+  }
+
+  function submitEmpty() {
+    var name = root.emptyName.trim()
+    if (name.length === 0) { root.emptyError = "Choose a name for the empty box"; return }
+    if (!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$/.test(name) || name.indexOf("..") >= 0) {
+      root.emptyError = "Use 1–32 letters, numbers, spaces or . _ - (start with a letter or number)"
+      return
+    }
+    root.emptyError = ""
+    root.emptyName = name
+    root.installAgent("empty", false, name)
   }
 
   function submitAdd() {
@@ -594,15 +762,14 @@ Item {
     }
     root.addError = ""
     root.addPackage = pkg
-    root.closeAdd()
     root.installAgent("custom", true)
   }
 
   function runAction(id) {
     var a = root.currentAgent()
     if (!a) return
-    if (id === "add") { root.openAdd(); return }
-    if (a.add) return
+    if (id === "create") { root.openCreate("agent"); return }
+    if (a.newBox === true) return
     if (id === "install") { root.installAgent(a.id, false); return }
     if (id === "open") { root.openAgent(a); return }
     if (id === "setup") { root.setupAgent(a.id); return }
@@ -648,7 +815,7 @@ Item {
   }
 
   function statusLabel(a) {
-    if (!a || a.add) return ""
+    if (!a || a.newBox === true) return ""
     if (!a.boxed) return "not boxed"
     if (a.status === "running") return a.configured ? "running" : "needs setup"
     if (a.status === "stopped") return "sleeping"
@@ -656,7 +823,7 @@ Item {
   }
 
   function statusColor(a) {
-    if (!a || a.add) return root.dim
+    if (!a || a.newBox === true) return root.dim
     if (!a.boxed) return root.dim
     if (a.status === "running") return a.configured ? root.accent : root.warningColor
     return root.dim
@@ -724,7 +891,21 @@ Item {
       }
       return true
     }
-    if (root.addOpen || root.working !== "") return false
+    if (root.createOpen) {
+      if (k === Qt.Key_Escape) { root.closeCreate(); return true }
+      if (ch === "1") { root.setCreateMode("agent"); return true }
+      if (ch === "2") { root.setCreateMode("empty"); return true }
+      if (ch === "3") { root.setCreateMode("app"); return true }
+      if (k === Qt.Key_Return || k === Qt.Key_Enter) { root.submitCreate(); return true }
+      if (root.createMode === "agent") {
+        if (k === Qt.Key_Up || ch === "k") { root.moveCreateAgent(-1); return true }
+        if (k === Qt.Key_Down || ch === "j") { root.moveCreateAgent(1); return true }
+      }
+      if (k === Qt.Key_Left) { root.cycleCreateMode(-1); return true }
+      if (k === Qt.Key_Right) { root.cycleCreateMode(1); return true }
+      return true
+    }
+    if (root.working !== "") return false
 
     if (!root.systemReady) {
       if (k === Qt.Key_F5 || ch === "r") { root.refreshAll(); return true }
@@ -766,7 +947,8 @@ Item {
     if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) return false
 
     if (ch.length === 1) {
-      if (ch === "a") { root.openAdd(); return true }
+      if (ch === "a") { root.openCreate("app"); return true }
+      if (ch === "n") { root.openCreate("agent"); return true }
       var list = root.currentActions
       for (var i = 0; i < list.length; i++) {
         if (list[i].key === ch) {
@@ -909,7 +1091,7 @@ Item {
         anchors.fill: parent
         focus: true
         Keys.priority: Keys.BeforeItem
-        Keys.enabled: !addField.activeFocus && !addCmdField.activeFocus
+        Keys.enabled: !addField.activeFocus && !addCmdField.activeFocus && !emptyField.activeFocus
         Keys.onPressed: function(event) { if (root.handleKey(event)) event.accepted = true }
       }
 
@@ -1188,41 +1370,63 @@ Item {
               anchors.fill: parent
               spacing: Style.space(10)
 
-              Row {
+              Item {
+                id: gridHeader
                 width: parent.width
-                spacing: Style.space(8)
-                Text {
-                  text: "YOUR BOXES"
-                  color: root.dim
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.caption
-                  font.bold: true
-                  font.letterSpacing: 1.2
+                height: Math.max(Style.space(32), newBoxButton.height)
+
+                Row {
+                  anchors.left: parent.left
                   anchors.verticalCenter: parent.verticalCenter
-                }
-                Rectangle {
-                  visible: root.boxedCount > 0
-                  height: Style.space(18)
-                  width: boxCountLabel.width + Style.space(12)
-                  radius: height / 2
-                  color: Util.alpha(root.selectedText, 0.14)
-                  anchors.verticalCenter: parent.verticalCenter
+                  spacing: Style.space(8)
                   Text {
-                    id: boxCountLabel
-                    anchors.centerIn: parent
-                    text: String(root.boxedCount)
-                    color: root.selectedText
+                    text: "YOUR BOXES"
+                    color: root.dim
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.caption
                     font.bold: true
+                    font.letterSpacing: 1.2
+                    anchors.verticalCenter: parent.verticalCenter
                   }
+                  Rectangle {
+                    visible: root.boxedCount > 0
+                    height: Style.space(18)
+                    width: boxCountLabel.width + Style.space(12)
+                    radius: height / 2
+                    color: Util.alpha(root.selectedText, 0.14)
+                    anchors.verticalCenter: parent.verticalCenter
+                    Text {
+                      id: boxCountLabel
+                      anchors.centerIn: parent
+                      text: String(root.boxedCount)
+                      color: root.selectedText
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                    }
+                  }
+                }
+
+                Button {
+                  id: newBoxButton
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "New box"
+                  iconText: "n"
+                  fontFamily: root.fontFamily
+                  fontSize: Style.font.caption
+                  foreground: root.selectedText
+                  bordered: true
+                  horizontalPadding: Style.space(10)
+                  verticalPadding: Style.space(2)
+                  onClicked: root.openCreate("agent")
                 }
               }
 
               GridView {
                 id: gridView
                 width: parent.width
-                height: parent.height - Style.space(34)
+                height: Math.max(0, parent.height - gridHeader.height - Style.space(10))
                 clip: true
                 interactive: true
                 boundsBehavior: Flickable.StopAtBounds
@@ -1235,7 +1439,6 @@ Item {
                 delegate: Item {
                   required property int index
                   required property var modelData
-                  readonly property bool isAdd: modelData.add === true
                   readonly property bool hasCursor: root.focusSection === "grid" && index === root.selectedIndex
 
                   width: gridView.cellWidth
@@ -1247,16 +1450,14 @@ Item {
                     anchors.rightMargin: Style.space(10)
                     anchors.bottomMargin: Style.space(10)
                     radius: Style.cornerRadius
-                    color: hasCursor ? Util.alpha(root.foreground, 0.085)
-                      : (isAdd ? "transparent" : Util.alpha(root.foreground, 0.035))
+                    color: hasCursor ? Util.alpha(root.foreground, 0.085) : Util.alpha(root.foreground, 0.035)
                     border.width: hasCursor ? Math.max(2, Style.space(2)) : 1
-                    border.color: hasCursor ? root.selectedText
-                      : (isAdd ? Util.alpha(root.selectedText, 0.28) : root.stroke)
+                    border.color: hasCursor ? root.selectedText : root.stroke
                     Behavior on color { ColorAnimation { duration: 120 } }
 
                     // soft accent wash in the top-left when selected
                     Rectangle {
-                      visible: hasCursor && !isAdd
+                      visible: hasCursor
                       anchors.fill: parent
                       radius: tile.radius
                       opacity: 0.06
@@ -1282,7 +1483,6 @@ Item {
                     }
 
                     Row {
-                      visible: !isAdd
                       anchors.fill: parent
                       anchors.topMargin: Style.space(16)
                       anchors.bottomMargin: Style.space(16)
@@ -1403,37 +1603,18 @@ Item {
                       }
                     }
 
-                    // add-card content
-                    Column {
-                      visible: isAdd
-                      anchors.centerIn: parent
-                      spacing: Style.space(5)
-                      Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: "＋"
-                        color: hasCursor ? root.selectedText : root.dim
-                        font.family: root.fontFamily
-                        font.pixelSize: Math.round(Style.font.title * 1.1)
-                        font.bold: true
-                      }
-                      Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: "Add any agent"
-                        color: hasCursor ? root.selectedText : root.foreground
-                        font.family: root.fontFamily
-                        font.pixelSize: Style.font.body
-                        font.bold: true
-                      }
-                      Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: "Box any Arch / Omarchy package or app"
-                        color: root.dim
-                        font.family: root.fontFamily
-                        font.pixelSize: Style.font.caption
-                      }
-                    }
                   }
                 }
+              }
+
+              Text {
+                visible: root.cards.length === 0
+                width: parent.width
+                topPadding: Style.space(30)
+                horizontalAlignment: Text.AlignHCenter
+                text: "No boxes yet — press New box to create one."
+                color: root.dim
+                font.family: root.fontFamily; font.pixelSize: Style.font.body
               }
             }
           }
@@ -1481,7 +1662,7 @@ Item {
                   }
                   Rectangle {
                     id: detailHeadPill
-                    visible: root.currentAgent() !== null && !root.currentAgent().add
+                    visible: root.currentAgent() !== null && root.currentAgent().newBox !== true
                     height: Style.space(20); radius: height / 2
                     width: dhRow.implicitWidth + Style.space(14)
                     color: Util.alpha(root.foreground, 0.045)
@@ -1506,7 +1687,7 @@ Item {
                   }
                 }
                 Text {
-                  visible: root.currentAgent() !== null && !root.currentAgent().add && String(root.currentAgent().vendor || "") !== ""
+                  visible: root.currentAgent() !== null && root.currentAgent().newBox !== true && String(root.currentAgent().vendor || "") !== ""
                   text: root.currentAgent() ? String(root.currentAgent().vendor || "") + (root.currentAgent().status === "running" && root.currentAgent().mem_anon > 0 ? "  ·  " + root.fmtBytes(root.currentAgent().mem_anon) + " used" : "") : ""
                   color: root.dim
                   font.family: root.fontFamily
@@ -1530,29 +1711,61 @@ Item {
                   width: detailFlick.width
                   spacing: Style.space(9)
 
-                  // ---- placeholder (add) card detail
+                  // ---- placeholder (new box) card detail
                   Column {
-                    visible: root.currentAgent() !== null && root.currentAgent().add
+                    visible: root.currentAgent() !== null && root.currentAgent().newBox === true
                     width: parent.width
                     spacing: Style.space(8)
                     Text {
                       width: parent.width
-                      text: "Box any agent or app"
+                      text: "Create a new box"
                       color: root.foreground
                       font.family: root.fontFamily; font.pixelSize: Style.font.body; font.bold: true
                     }
                     Text {
                       width: parent.width
-                      text: "Type a package name or keyword — Hako searches the Arch and Omarchy repositories as you type. Pick a suggestion, then Hako builds a dedicated Arch machine, installs the package inside it and adds a badged launcher to your menu."
+                      text: "Pick what goes inside — Hako builds a dedicated Arch machine for it, sealed from your home, with a shared workspace and reversible checkpoints."
                       color: root.dim
                       font.family: root.fontFamily; font.pixelSize: Style.font.caption
                       wrapMode: Text.WordWrap
+                    }
+                    Column {
+                      width: parent.width
+                      spacing: Style.space(5)
+                      topPadding: Style.space(2)
+                      Text {
+                        width: parent.width
+                        text: "1   Agent box  ·  Hermes or OpenClaw in its own machine"
+                        color: root.foreground; opacity: 0.86
+                        font.family: root.fontFamily; font.pixelSize: Style.font.caption
+                        wrapMode: Text.WordWrap
+                      }
+                      Text {
+                        width: parent.width
+                        text: "2   Empty box  ·  named Arch workbench with git, Node.js, Python, base-devel and yay"
+                        color: root.foreground; opacity: 0.86
+                        font.family: root.fontFamily; font.pixelSize: Style.font.caption
+                        wrapMode: Text.WordWrap
+                      }
+                      Text {
+                        width: parent.width
+                        text: "3   Any app  ·  search Arch and Omarchy packages and get a badged launcher"
+                        color: root.foreground; opacity: 0.86
+                        font.family: root.fontFamily; font.pixelSize: Style.font.caption
+                        wrapMode: Text.WordWrap
+                      }
+                    }
+                    Text {
+                      width: parent.width
+                      text: "Press Enter or n to open the chooser."
+                      color: root.dim
+                      font.family: root.fontFamily; font.pixelSize: Style.font.caption
                     }
                   }
 
                   // ---- description
                   Text {
-                    visible: root.currentAgent() !== null && !root.currentAgent().add
+                    visible: root.currentAgent() !== null && root.currentAgent().newBox !== true
                     width: parent.width
                     text: root.currentAgent() ? String(root.currentAgent().description || root.currentAgent().tagline || "") : ""
                     color: root.foreground
@@ -1565,7 +1778,7 @@ Item {
 
                   // ---- facts
                   Column {
-                    visible: root.currentAgent() !== null && !root.currentAgent().add && root.currentAgent().boxed
+                    visible: root.currentAgent() !== null && root.currentAgent().newBox !== true && root.currentAgent().boxed === true
                     width: parent.width
                     spacing: Style.space(5)
 
@@ -1589,12 +1802,12 @@ Item {
                       value: root.currentAgent() ? root.workspaceLabel(root.currentAgent()) : ""
                     }
                     FactRow {
-                      visible: root.currentAgent() !== null && root.currentAgent().status === "running" && root.currentAgent().mem_current > 0
+                      visible: root.currentAgent() !== null && root.currentAgent().status === "running" && (root.currentAgent().mem_current || 0) > 0
                       label: "memory"
                       value: root.currentAgent() ? root.fmtBytes(root.currentAgent().mem_anon) + " used  ·  " + root.fmtBytes(root.currentAgent().mem_file) + " cache" : ""
                     }
                     FactRow {
-                      visible: root.currentAgent() !== null && root.currentAgent().type === "empty"
+                      visible: root.currentAgent() !== null && root.currentAgent().newBox !== true && root.currentAgent().type === "empty"
                       label: "tools"
                       value: "git · node · npm · python · base-devel · yay"
                     }
@@ -1605,9 +1818,10 @@ Item {
                       valueColor: root.currentAgent() && root.currentAgent().gateway ? root.accent : root.dim
                     }
                     FactRow {
-                      visible: root.currentAgent() !== null && root.currentAgent().snapshots && root.currentAgent().snapshots.length > 0
+                      visible: root.currentAgent() !== null && Array.isArray(root.currentAgent().snapshots) && root.currentAgent().snapshots.length > 0
                       label: "checkpoints"
-                      value: root.currentAgent() ? root.currentAgent().snapshots.length + "  ·  latest " + root.fmtDate(root.currentAgent().snapshots[0].created) : ""
+                      value: (root.currentAgent() && Array.isArray(root.currentAgent().snapshots) && root.currentAgent().snapshots.length > 0)
+                        ? root.currentAgent().snapshots.length + "  ·  latest " + root.fmtDate(root.currentAgent().snapshots[0].created) : ""
                     }
 
                     // isolation chips
@@ -1642,7 +1856,7 @@ Item {
                     topPadding: Style.space(3)
 
                     PanelSectionHeader {
-                      visible: !(root.currentAgent() !== null && root.currentAgent().add)
+                      visible: root.currentAgent() !== null
                       text: root.focusSection === "detail" ? "Actions · j/k + Enter" : "Actions · Tab to focus"
                       foreground: root.foreground
                       fontFamily: root.fontFamily
@@ -1666,8 +1880,8 @@ Item {
 
                   // ---- checkpoints list
                   Column {
-                    visible: root.currentAgent() !== null && !root.currentAgent().add &&
-                             root.currentAgent().snapshots && root.currentAgent().snapshots.length > 0
+                    visible: root.currentAgent() !== null && root.currentAgent().newBox !== true &&
+                             Array.isArray(root.currentAgent().snapshots) && root.currentAgent().snapshots.length > 0
                     width: parent.width
                     spacing: Style.space(4)
                     topPadding: Style.space(4)
@@ -1679,7 +1893,7 @@ Item {
                       font.bold: true; font.letterSpacing: 1.1
                     }
                     Repeater {
-                      model: root.currentAgent() && root.currentAgent().snapshots ? root.currentAgent().snapshots.slice(0, 4) : []
+                      model: root.currentAgent() && Array.isArray(root.currentAgent().snapshots) ? root.currentAgent().snapshots.slice(0, 4) : []
                       delegate: Rectangle {
                         required property var modelData
                         width: parent.width
@@ -1739,7 +1953,7 @@ Item {
           text: root.systemReady
             ? (root.focusSection === "detail"
                 ? "j/k choose action   Enter run   Esc/Tab back to boxes   ? help   q hide"
-                : "←↑↓→ / hjkl move   Enter main action   Tab actions   b box   s setup   o open   t terminal   a add   ? help   q hide")
+                : "←↑↓→ / hjkl move   Enter main action   Tab actions   b box   s setup   o open   t terminal   n new box   ? help   q hide")
             : "Enter set up Hako   r recheck   Esc close"
           color: root.dim
           font.family: root.fontFamily
@@ -1789,14 +2003,43 @@ Item {
             }
           }
 
+          // progress track: solid fill for measured work + a continuously moving
+          // highlight so container creation / first boot never looks frozen.
           Rectangle {
+            id: progressTrack
             visible: root.jobRunning
-            width: parent.width; height: Style.space(6); radius: height / 2
+            width: parent.width; height: Style.space(9); radius: height / 2
             color: Util.alpha(root.foreground, 0.10)
+            border.width: 1; border.color: Util.alpha(root.foreground, 0.08)
+            clip: true
+
             Rectangle {
               width: Math.max(0, Math.min(parent.width, parent.width * (root.job.progress || 0)))
-              height: parent.height; radius: height / 2; color: root.selectedText
-              Behavior on width { NumberAnimation { duration: 220 } }
+              height: parent.height; radius: height / 2
+              color: Util.alpha(root.selectedText, 0.46)
+              Behavior on width { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
+            }
+            Rectangle {
+              id: progressRunner
+              width: Math.max(Style.space(92), progressTrack.width * 0.32)
+              height: parent.height; radius: height / 2
+              x: -width
+              gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 0.5; color: root.selectedText }
+                GradientStop { position: 1.0; color: "transparent" }
+              }
+              SequentialAnimation on x {
+                running: root.jobRunning
+                loops: Animation.Infinite
+                NumberAnimation {
+                  from: -progressRunner.width
+                  to: progressTrack.width
+                  duration: 1250
+                  easing.type: Easing.InOutSine
+                }
+              }
             }
           }
 
@@ -1885,9 +2128,9 @@ Item {
         }
       }
 
-      // -------- add-agent dialog
+      // -------- create box dialog: agent box / empty box / any app
       Rectangle {
-        visible: root.addOpen
+        visible: root.createOpen
         anchors.fill: parent
         anchors.margins: Style.space(10)
         radius: root.cornerRadius
@@ -1900,202 +2143,472 @@ Item {
 
         Column {
           anchors.centerIn: parent
-          width: Math.min(parent.width - Style.space(60), Style.space(560))
-          spacing: Style.space(9)
+          width: Math.min(parent.width - Style.space(56), Style.space(620))
+          spacing: Style.space(11)
 
-          Text {
-            text: "Add any agent or app"
-            color: root.foreground
-            font.family: root.fontFamily; font.pixelSize: Style.font.title; font.bold: true
-          }
-          Text {
+          // header
+          Row {
             width: parent.width
-            text: "Start typing to search Arch and Omarchy package names and descriptions (for example opencode, btop, browser). Hako builds a dedicated box, installs the package inside and creates a badged launcher."
-            color: root.dim
-            font.family: root.fontFamily; font.pixelSize: Style.font.caption
-            wrapMode: Text.WordWrap
-          }
-
-          TextField {
-            id: addField
-            width: parent.width
-            foreground: root.foreground
-            placeholderText: "Search packages… (e.g. btop, browser, editor)"
-            font.pixelSize: Style.font.body
-            text: root.addPackage
-            hasCursor: true
-            onTextEdited: { root.addPackage = text; root.schedulePackageSearch() }
-            Keys.onEscapePressed: function(event) { root.closeAdd(); event.accepted = true }
-            Keys.onUpPressed: function(event) {
-              if (root.pkgResults.length > 0) { root.movePkgSel(-1); event.accepted = true }
+            spacing: Style.space(11)
+            Item {
+              width: Style.space(46); height: width
+              anchors.verticalCenter: parent.verticalCenter
+              Image {
+                anchors.fill: parent
+                source: String(Qt.resolvedUrl("assets/badge.png"))
+                fillMode: Image.PreserveAspectFit
+                sourceSize.width: 92; sourceSize.height: 92
+                smooth: true
+              }
             }
-            Keys.onDownPressed: function(event) {
-              if (root.pkgResults.length > 0) { root.movePkgSel(1); event.accepted = true }
-            }
-            Keys.onTabPressed: function(event) {
-              if (root.pkgResults.length > 0 && root.pkgSel >= 0) root.pickSuggestion(root.pkgSel, false)
-              else addCmdField.forceActiveFocus()
-              event.accepted = true
-            }
-            Keys.onReturnPressed: function(event) { root.submitAdd(); event.accepted = true }
-          }
-
-          // package search results (debounced, keyboard + mouse)
-          Rectangle {
-            visible: root.addSuggestOpen
-            width: parent.width
-            height: visible ? sugCol.implicitHeight + Style.space(10) : 0
-            radius: Style.space(10)
-            color: Util.alpha(root.foreground, 0.035)
-            border.width: 1
-            border.color: root.stroke
-            clip: true
-
             Column {
-              id: sugCol
-              x: Style.space(6)
-              y: Style.space(5)
-              width: parent.width - Style.space(12)
-              spacing: 2
-
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: 1
               Text {
-                visible: root.pkgSearching && root.pkgResults.length === 0
-                width: parent.width
-                leftPadding: Style.space(6)
-                topPadding: Style.space(5)
-                bottomPadding: Style.space(5)
-                text: "Searching packages…"
+                text: "Create a new box"
+                color: root.foreground
+                font.family: root.fontFamily; font.pixelSize: Style.font.title; font.bold: true
+              }
+              Text {
+                text: "Pick what goes inside — Hako builds a dedicated Arch machine, sealed from your home."
                 color: root.dim
                 font.family: root.fontFamily; font.pixelSize: Style.font.caption
               }
-              Text {
-                visible: !root.pkgSearching && root.pkgSearchError !== "" && root.pkgResults.length === 0
-                width: parent.width
-                leftPadding: Style.space(6)
-                topPadding: Style.space(5)
-                bottomPadding: Style.space(5)
-                text: root.pkgSearchError
-                color: root.urgentColor
-                font.family: root.fontFamily; font.pixelSize: Style.font.caption
-                wrapMode: Text.WordWrap
-              }
-              Text {
-                visible: !root.pkgSearching && root.pkgSearchError === "" && root.pkgResults.length === 0
-                width: parent.width
-                leftPadding: Style.space(6)
-                topPadding: Style.space(5)
-                bottomPadding: Style.space(5)
-                text: "No package found — try another word, or press Enter to try this exact name."
-                color: root.dim
-                font.family: root.fontFamily; font.pixelSize: Style.font.caption
-                wrapMode: Text.WordWrap
-              }
-              Repeater {
-                model: root.pkgResults
-                delegate: Rectangle {
-                  id: sugRow
-                  required property var modelData
-                  required property int index
-                  readonly property bool picked: root.pkgSel === index
-                  width: sugCol.width
-                  height: Style.space(42)
-                  radius: Style.space(7)
-                  color: picked ? Util.alpha(root.selectedText, 0.16)
-                    : (sugHover.hovered ? Util.alpha(root.foreground, 0.05) : "transparent")
-                  border.width: picked ? 1 : 0
-                  border.color: Util.alpha(root.selectedText, 0.45)
+            }
+          }
 
-                  Column {
-                    anchors.fill: parent
-                    anchors.leftMargin: Style.space(9)
-                    anchors.rightMargin: Style.space(9)
-                    anchors.topMargin: Style.space(4)
-                    spacing: 0
-                    Row {
-                      width: parent.width
-                      spacing: Style.space(7)
+          // three ways to create a box
+          Row {
+            width: parent.width
+            spacing: Style.space(8)
+            Repeater {
+              model: [
+                { mode: "agent", num: "1", title: "Agent box", sub: "Hermes or OpenClaw" },
+                { mode: "empty", num: "2", title: "Empty box", sub: "Named clean workbench" },
+                { mode: "app", num: "3", title: "Any app", sub: "Search & box a package" }
+              ]
+              delegate: Rectangle {
+                required property var modelData
+                readonly property bool active: root.createMode === modelData.mode
+                width: (parent.width - Style.space(16)) / 3
+                height: Style.space(60)
+                radius: Style.space(10)
+                color: active ? Util.alpha(root.selectedText, 0.14)
+                  : (tabHover.hovered ? Util.alpha(root.foreground, 0.06) : Util.alpha(root.foreground, 0.028))
+                border.width: active ? Math.max(2, Style.space(1)) : 1
+                border.color: active ? root.selectedText : root.stroke
+                Behavior on color { ColorAnimation { duration: 100 } }
+
+                HoverHandler { id: tabHover }
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.setCreateMode(modelData.mode)
+                }
+                Column {
+                  anchors.left: parent.left; anchors.right: parent.right
+                  anchors.leftMargin: Style.space(10); anchors.rightMargin: Style.space(8)
+                  anchors.verticalCenter: parent.verticalCenter
+                  spacing: 2
+                  Row {
+                    spacing: Style.space(6)
+                    Rectangle {
+                      width: Style.space(18); height: width; radius: width / 2
+                      anchors.verticalCenter: parent.verticalCenter
+                      color: active ? root.selectedText : Util.alpha(root.foreground, 0.09)
                       Text {
-                        text: String(sugRow.modelData.name || "")
-                        color: sugRow.picked ? root.selectedText : root.foreground
-                        font.family: "monospace"
-                        font.pixelSize: Style.font.caption
-                        font.bold: true
-                        elide: Text.ElideRight
-                        width: Math.min(implicitWidth, parent.width - sugMeta.implicitWidth - Style.space(8))
-                      }
-                      Text {
-                        id: sugMeta
-                        text: String(sugRow.modelData.repo || "") + "  " + String(sugRow.modelData.version || "")
-                          + (sugRow.modelData.installed ? "  · installed" : "")
-                        color: root.dim
-                        font.family: root.fontFamily
-                        font.pixelSize: Math.max(9, Style.font.caption - 1)
-                        elide: Text.ElideRight
-                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.centerIn: parent
+                        text: modelData.num
+                        color: active ? root.background : root.dim
+                        font.family: root.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1); font.bold: true
                       }
                     }
                     Text {
-                      width: parent.width
-                      text: String(sugRow.modelData.description || "")
-                      color: root.dim
-                      font.family: root.fontFamily
-                      font.pixelSize: Math.max(9, Style.font.caption - 2)
+                      anchors.verticalCenter: parent.verticalCenter
+                      text: modelData.title
+                      color: active ? root.selectedText : root.foreground
+                      font.family: root.fontFamily; font.pixelSize: Style.font.body; font.bold: true
                       elide: Text.ElideRight
                     }
                   }
-
-                  HoverHandler { id: sugHover }
-                  MouseArea {
-                    anchors.fill: parent
-                    acceptedButtons: Qt.LeftButton
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.chooseSuggestion(sugRow.index)
-                    onDoubleClicked: { root.chooseSuggestion(sugRow.index); root.submitAdd() }
+                  Text {
+                    width: parent.width
+                    text: modelData.sub
+                    color: root.dim
+                    font.family: root.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
+                    elide: Text.ElideRight
                   }
                 }
               }
             }
           }
 
-          TextField {
-            id: addCmdField
+          PanelSeparator { foreground: root.foreground; strength: 0.10 }
+
+          // -------- 1) agent box
+          Column {
+            visible: root.createMode === "agent"
             width: parent.width
-            foreground: root.foreground
-            placeholderText: "Launch command override (optional)"
-            font.pixelSize: Style.font.caption
-            text: root.addCommand
-            hasCursor: false
-            onTextEdited: root.addCommand = text
-            Keys.onEscapePressed: function(event) { root.closeAdd(); event.accepted = true }
-            Keys.onTabPressed: function(event) { addField.forceActiveFocus(); event.accepted = true }
-            Keys.onReturnPressed: function(event) { root.submitAdd(); event.accepted = true }
-          }
-          Text {
-            visible: root.addError !== ""
-            width: parent.width
-            text: root.addError
-            color: root.urgentColor
-            font.family: root.fontFamily; font.pixelSize: Style.font.caption
-            wrapMode: Text.WordWrap
-          }
-          Item {
-            width: parent.width
-            height: Math.max(addButtons.height, Style.space(24))
+            spacing: Style.space(8)
 
             Text {
-              visible: root.addSuggestOpen && root.pkgResults.length > 0
+              width: parent.width
+              text: "Choose an agent to box. Each gets its own Arch machine, settings and memory — only ~/Agents/<agent> is shared as /workspace."
+              color: root.dim
+              font.family: root.fontFamily; font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+
+            Repeater {
+              model: root.agentChoices
+              delegate: Rectangle {
+                id: agentRow
+                required property var modelData
+                required property int index
+                readonly property bool boxed: modelData.boxed === true
+                readonly property bool picked: root.createAgentSel === index && !boxed
+                width: parent.width
+                height: Style.space(64)
+                radius: Style.space(10)
+                color: picked ? Util.alpha(root.selectedText, 0.12)
+                  : (agentHover.hovered && !boxed ? Util.alpha(root.foreground, 0.055) : Util.alpha(root.foreground, 0.028))
+                border.width: picked ? Math.max(2, Style.space(1)) : 1
+                border.color: picked ? Util.alpha(root.selectedText, 0.65) : root.stroke
+                opacity: boxed ? 0.62 : 1.0
+
+                MouseArea {
+                  anchors.fill: parent
+                  acceptedButtons: Qt.LeftButton
+                  cursorShape: agentRow.boxed ? Qt.ArrowCursor : Qt.PointingHandCursor
+                  onClicked: {
+                    if (agentRow.boxed) return
+                    root.createAgentSel = agentRow.index
+                    root.createAgentError = ""
+                    keyCatcher.forceActiveFocus()
+                  }
+                  onDoubleClicked: {
+                    if (agentRow.boxed) return
+                    root.createAgentSel = agentRow.index
+                    root.installAgent(String(agentRow.modelData.id), false)
+                  }
+                }
+                Row {
+                  anchors.fill: parent
+                  anchors.leftMargin: Style.space(11); anchors.rightMargin: Style.space(11)
+                  spacing: Style.space(10)
+                  Rectangle {
+                    width: Style.space(40); height: width; radius: Style.space(10)
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: Util.alpha(root.selectedText, 0.10)
+                    border.width: 1; border.color: Util.alpha(root.selectedText, agentRow.picked ? 0.45 : 0.18)
+                    Image {
+                      anchors.fill: parent; anchors.margins: Style.space(5)
+                      source: root.iconSource(agentRow.modelData.icon)
+                      fillMode: Image.PreserveAspectFit
+                      sourceSize.width: 80; sourceSize.height: 80
+                      smooth: true
+                    }
+                  }
+                  Column {
+                    width: parent.width - Style.space(40) - boxAgentBtn.width - Style.space(30)
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 1
+                    Text {
+                      width: parent.width
+                      text: String(agentRow.modelData.name || "")
+                      color: agentRow.picked ? root.selectedText : root.foreground
+                      font.family: root.fontFamily; font.pixelSize: Math.round(Style.font.body * 1.04); font.bold: true
+                      elide: Text.ElideRight
+                    }
+                    Text {
+                      width: parent.width
+                      text: String(agentRow.modelData.tagline || agentRow.modelData.vendor || "")
+                      color: root.dim
+                      font.family: root.fontFamily; font.pixelSize: Style.font.caption
+                      elide: Text.ElideRight
+                    }
+                  }
+                  Button {
+                    id: boxAgentBtn
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: agentRow.boxed ? "Already boxed" : ("Box " + String(agentRow.modelData.name || "agent"))
+                    fontFamily: root.fontFamily; fontSize: Style.font.caption
+                    foreground: agentRow.boxed ? root.dim : root.selectedText
+                    bordered: true; selected: agentRow.picked && !agentRow.boxed
+                    onClicked: {
+                      root.createAgentSel = agentRow.index
+                      root.installAgent(String(agentRow.modelData.id), false)
+                    }
+                  }
+                }
+                HoverHandler { id: agentHover; enabled: !agentRow.boxed }
+              }
+            }
+
+            Text {
+              visible: !root.hasBoxableAgent
+              width: parent.width
+              text: "Hermes and OpenClaw already have boxes — choose Empty box or Any app for something new."
+              color: root.dim
+              font.family: root.fontFamily; font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+            Text {
+              visible: root.createAgentError !== ""
+              width: parent.width
+              text: root.createAgentError
+              color: root.urgentColor
+              font.family: root.fontFamily; font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+          }
+
+          // -------- 2) empty box
+          Column {
+            visible: root.createMode === "empty"
+            width: parent.width
+            spacing: Style.space(9)
+
+            Text {
+              width: parent.width
+              text: "A clean Arch workbench with no agent — name it, and Hako builds a machine with git, Node.js, npm, Python, pip, base-devel, yay, OpenSSH and ripgrep. It opens straight into a root terminal at /workspace; checkpoints undo mistakes."
+              color: root.dim
+              font.family: root.fontFamily; font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+            TextField {
+              id: emptyField
+              width: parent.width
+              foreground: root.foreground
+              placeholderText: "Box name (e.g. scratch, tool-test, build-env)"
+              font.pixelSize: Style.font.body
+              text: root.emptyName
+              hasCursor: true
+              onTextEdited: { root.emptyName = text; root.emptyError = "" }
+              Keys.onEscapePressed: function(event) { root.closeCreate(); event.accepted = true }
+              Keys.onReturnPressed: function(event) { root.submitEmpty(); event.accepted = true }
+              Keys.onTabPressed: function(event) { root.cycleCreateMode(1); event.accepted = true }
+              Keys.onBacktabPressed: function(event) { root.cycleCreateMode(-1); event.accepted = true }
+            }
+            Text {
+              width: parent.width
+              text: root.emptyPreview()
+              color: root.dim
+              font.family: "monospace"
+              font.pixelSize: Math.max(9, Style.font.caption - 1)
+              elide: Text.ElideRight
+            }
+            Text {
+              visible: root.emptyError !== ""
+              width: parent.width
+              text: root.emptyError
+              color: root.urgentColor
+              font.family: root.fontFamily; font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+          }
+
+          // -------- 3) any app (package search)
+          Column {
+            visible: root.createMode === "app"
+            width: parent.width
+            spacing: Style.space(9)
+
+            Text {
+              width: parent.width
+              text: "Search Arch and Omarchy packages by name or description. Hako builds a dedicated Arch machine, installs the package inside and adds a badged launcher to your menu."
+              color: root.dim
+              font.family: root.fontFamily; font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+            TextField {
+              id: addField
+              width: parent.width
+              foreground: root.foreground
+              placeholderText: "Search packages… (e.g. btop, browser, editor)"
+              font.pixelSize: Style.font.body
+              text: root.addPackage
+              hasCursor: true
+              onTextEdited: { root.addPackage = text; root.schedulePackageSearch() }
+              Keys.onEscapePressed: function(event) { root.closeCreate(); event.accepted = true }
+              Keys.onUpPressed: function(event) {
+                if (root.pkgResults.length > 0) { root.movePkgSel(-1); event.accepted = true }
+              }
+              Keys.onDownPressed: function(event) {
+                if (root.pkgResults.length > 0) { root.movePkgSel(1); event.accepted = true }
+              }
+              Keys.onTabPressed: function(event) {
+                if (root.pkgResults.length > 0 && root.pkgSel >= 0) root.pickSuggestion(root.pkgSel, false)
+                else addCmdField.forceActiveFocus()
+                event.accepted = true
+              }
+              Keys.onReturnPressed: function(event) { root.submitAdd(); event.accepted = true }
+            }
+
+            // package search results (debounced, keyboard + mouse)
+            Rectangle {
+              visible: root.addSuggestOpen
+              width: parent.width
+              height: visible ? sugCol.implicitHeight + Style.space(10) : 0
+              radius: Style.space(10)
+              color: Util.alpha(root.foreground, 0.035)
+              border.width: 1
+              border.color: root.stroke
+              clip: true
+
+              Column {
+                id: sugCol
+                x: Style.space(6)
+                y: Style.space(5)
+                width: parent.width - Style.space(12)
+                spacing: 2
+
+                Text {
+                  visible: root.pkgSearching && root.pkgResults.length === 0
+                  width: parent.width
+                  leftPadding: Style.space(6)
+                  topPadding: Style.space(5)
+                  bottomPadding: Style.space(5)
+                  text: "Searching packages…"
+                  color: root.dim
+                  font.family: root.fontFamily; font.pixelSize: Style.font.caption
+                }
+                Text {
+                  visible: !root.pkgSearching && root.pkgSearchError !== "" && root.pkgResults.length === 0
+                  width: parent.width
+                  leftPadding: Style.space(6)
+                  topPadding: Style.space(5)
+                  bottomPadding: Style.space(5)
+                  text: root.pkgSearchError
+                  color: root.urgentColor
+                  font.family: root.fontFamily; font.pixelSize: Style.font.caption
+                  wrapMode: Text.WordWrap
+                }
+                Text {
+                  visible: !root.pkgSearching && root.pkgSearchError === "" && root.pkgResults.length === 0
+                  width: parent.width
+                  leftPadding: Style.space(6)
+                  topPadding: Style.space(5)
+                  bottomPadding: Style.space(5)
+                  text: "No package found — try another word, or press Enter to try this exact name."
+                  color: root.dim
+                  font.family: root.fontFamily; font.pixelSize: Style.font.caption
+                  wrapMode: Text.WordWrap
+                }
+                Repeater {
+                  model: root.pkgResults
+                  delegate: Rectangle {
+                    id: sugRow
+                    required property var modelData
+                    required property int index
+                    readonly property bool picked: root.pkgSel === index
+                    width: sugCol.width
+                    height: Style.space(42)
+                    radius: Style.space(7)
+                    color: picked ? Util.alpha(root.selectedText, 0.16)
+                      : (sugHover.hovered ? Util.alpha(root.foreground, 0.05) : "transparent")
+                    border.width: picked ? 1 : 0
+                    border.color: Util.alpha(root.selectedText, 0.45)
+
+                    Column {
+                      anchors.fill: parent
+                      anchors.leftMargin: Style.space(9)
+                      anchors.rightMargin: Style.space(9)
+                      anchors.topMargin: Style.space(4)
+                      spacing: 0
+                      Row {
+                        width: parent.width
+                        spacing: Style.space(7)
+                        Text {
+                          text: String(sugRow.modelData.name || "")
+                          color: sugRow.picked ? root.selectedText : root.foreground
+                          font.family: "monospace"
+                          font.pixelSize: Style.font.caption
+                          font.bold: true
+                          elide: Text.ElideRight
+                          width: Math.min(implicitWidth, parent.width - sugMeta.implicitWidth - Style.space(8))
+                        }
+                        Text {
+                          id: sugMeta
+                          text: String(sugRow.modelData.repo || "") + "  " + String(sugRow.modelData.version || "")
+                            + (sugRow.modelData.installed ? "  · installed" : "")
+                          color: root.dim
+                          font.family: root.fontFamily
+                          font.pixelSize: Math.max(9, Style.font.caption - 1)
+                          elide: Text.ElideRight
+                          anchors.verticalCenter: parent.verticalCenter
+                        }
+                      }
+                      Text {
+                        width: parent.width
+                        text: String(sugRow.modelData.description || "")
+                        color: root.dim
+                        font.family: root.fontFamily
+                        font.pixelSize: Math.max(9, Style.font.caption - 2)
+                        elide: Text.ElideRight
+                      }
+                    }
+
+                    HoverHandler { id: sugHover }
+                    MouseArea {
+                      anchors.fill: parent
+                      acceptedButtons: Qt.LeftButton
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: root.chooseSuggestion(sugRow.index)
+                      onDoubleClicked: { root.chooseSuggestion(sugRow.index); root.submitAdd() }
+                    }
+                  }
+                }
+              }
+            }
+
+            TextField {
+              id: addCmdField
+              width: parent.width
+              foreground: root.foreground
+              placeholderText: "Launch command override (optional)"
+              font.pixelSize: Style.font.caption
+              text: root.addCommand
+              hasCursor: false
+              onTextEdited: root.addCommand = text
+              Keys.onEscapePressed: function(event) { root.closeCreate(); event.accepted = true }
+              Keys.onTabPressed: function(event) { addField.forceActiveFocus(); event.accepted = true }
+              Keys.onReturnPressed: function(event) { root.submitAdd(); event.accepted = true }
+            }
+            Text {
+              visible: root.addError !== ""
+              width: parent.width
+              text: root.addError
+              color: root.urgentColor
+              font.family: root.fontFamily; font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+          }
+
+          // footer: keyboard hint + cancel / primary action
+          Item {
+            width: parent.width
+            height: Math.max(createButtons.height, Style.space(26))
+
+            Text {
               anchors.left: parent.left
-              anchors.right: addButtons.left
-              anchors.rightMargin: Style.space(8)
+              anchors.right: createButtons.left
+              anchors.rightMargin: Style.space(10)
               anchors.verticalCenter: parent.verticalCenter
-              text: "↑↓ choose   Tab fill   Enter install"
+              text: root.createMode === "agent"
+                ? "↑↓ pick agent   Enter box   Esc cancel"
+                : (root.createMode === "empty"
+                  ? (root.emptyError !== "" ? "Enter retry   Tab next   Esc cancel" : "Enter create   Tab next   Esc cancel")
+                  : (root.addSuggestOpen && root.pkgResults.length > 0
+                    ? "↑↓ choose   Tab fill   Enter box app"
+                    : "Type to search   Tab command   Enter box app   Esc cancel"))
               color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Math.max(9, Style.font.caption - 1)
               elide: Text.ElideRight
             }
             Row {
-              id: addButtons
+              id: createButtons
               anchors.right: parent.right
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.space(8)
@@ -2104,14 +2617,21 @@ Item {
                 iconText: "Esc"
                 fontFamily: root.fontFamily; fontSize: Style.font.caption
                 foreground: root.foreground; bordered: true
-                onClicked: root.closeAdd()
+                onClicked: root.closeCreate()
               }
               Button {
-                text: "Install in a box"
+                text: root.createMode === "agent"
+                  ? (root.selectedCreateAgent()
+                    ? ("Box " + String(root.selectedCreateAgent().name || "agent"))
+                    : "Box agent")
+                  : (root.createMode === "empty" ? "Create empty box" : "Box app")
                 iconText: "Enter"
                 fontFamily: root.fontFamily; fontSize: Style.font.caption
-                foreground: root.selectedText; bordered: true; selected: true
-                onClicked: root.submitAdd()
+                foreground: root.hasBoxableAgent || root.createMode !== "agent" ? root.selectedText : root.dim
+                bordered: true
+                selected: root.createMode !== "agent" || root.hasBoxableAgent
+                enabled: root.createMode !== "agent" || root.hasBoxableAgent
+                onClicked: root.submitCreate()
               }
             }
           }
@@ -2179,7 +2699,7 @@ Item {
           }
           Text {
             width: parent.width
-            text: "Every agent gets its own full Arch Linux machine inside Incus. The agent is root inside its box; only ~/Agents/<agent> is shared as /workspace, and the host home stays sealed. Incus snapshots make mistakes reversible. The Empty box is a clean workbench (git, Node, Python, base-devel, yay) — open its terminal with t."
+            text: "Every agent gets its own full Arch Linux machine inside Incus. The agent is root inside its box; only ~/Agents/<agent> is shared as /workspace, and the host home stays sealed. Incus snapshots make mistakes reversible. Press n on New box to choose an Agent box (Hermes or OpenClaw), a named Empty box (git, Node, Python, base-devel, yay) or Any app (package search)."
             color: root.dim
             font.family: root.fontFamily; font.pixelSize: Style.font.caption
             wrapMode: Text.WordWrap
@@ -2202,7 +2722,8 @@ Item {
                   { key: "q", name: "Hide (keep state)" },
                   { key: "r  F5", name: "Refresh boxes" },
                   { key: "?", name: "This help" },
-                  { key: "a", name: "Add any agent or app" },
+                  { key: "n", name: "New box: agent, empty box, or any app" },
+                  { key: "a", name: "New box → Any app package search" },
                   { key: "b", name: "Box the selected agent (install)" },
                   { key: "s", name: "Run setup wizard in the box" },
                   { key: "o", name: "Open the agent (TUI / dashboard / app)" },

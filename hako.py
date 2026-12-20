@@ -4,10 +4,10 @@
 Hako gives every AI agent its own full Arch Linux machine inside an Incus
 system container:
 
-    hako-hermes     Hermes Agent (Nous Research)
-    hako-openclaw   OpenClaw gateway + Control UI
-    hako-empty      Empty workbench box (git, Node, Python, base-devel, yay)
-    hako-<id>       any agent / app package you add
+    hako-hermes         Hermes Agent (Nous Research)
+    hako-openclaw       OpenClaw gateway + Control UI
+    hako-custom-<pkg>   any Arch / Omarchy package you add
+    hako-empty-<name>   a named empty workbench box (git, Node, Python, ...)
 
 The agent is root *inside* its box and the host home is sealed; only an
 explicit workspace folder (``~/Agents/<agent>`` -> ``/workspace``) is shared.
@@ -62,7 +62,7 @@ LOG = os.path.join(STATE_DIR, "install.log")
 FULL_LOG = os.path.join(STATE_DIR, "install.full.log")
 PROFILE_HASH_FILE = os.path.join(STATE_DIR, "profile.sha256")
 ICON_VERSION_FILE = os.path.join(STATE_DIR, "icons.version")
-ICON_VERSION = "2"
+ICON_VERSION = "4"
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 PROFILE_TEMPLATE = os.path.join(PLUGIN_DIR, "profile", "hako-agent.yaml")
@@ -126,25 +126,6 @@ CATALOG = {
         "packages": ["openclaw"],
         "host_config": ".openclaw",
         "host_config_check": ".openclaw/openclaw.json",
-    },
-    "empty": {
-        "name": "Empty box",
-        "vendor": "Hako workbench",
-        "tagline": "A clean Arch workbench: git, Node, Python, base-devel and yay.",
-        "description": "A box with no agent — a full Arch Linux machine with git, "
-                       "Node.js, npm, Python, base-devel and yay. Open its terminal "
-                       "to edit files, build, install packages and experiment; "
-                       "snapshots undo mistakes.",
-        "type": "empty",
-        "icon": os.path.join(ASSETS_DIR, "agents", "empty.png"),
-        "icon_name": "hako-empty",
-        "widget": "",
-        "gateway_port": 0,
-        "setup_cmd": "",
-        "open_cmd": "",
-        "packages": [],
-        "host_config": "",
-        "host_config_check": "",
     },
 }
 
@@ -234,6 +215,7 @@ _PKG_RE = re.compile(r"^[a-z0-9@_+][a-z0-9@_+.-]{0,79}$")
 _SNAP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$")
 _CONTAINER_RE = re.compile(r"^hako-[a-z0-9][a-z0-9._-]{0,48}$")
 _SEARCH_RE = re.compile(r"^[a-z0-9@_+][a-z0-9@_+.-]{1,39}$")
+_EMPTY_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$")
 _ICON_NAME_RE = re.compile(r"^[A-Za-z0-9_@+.-]{1,80}$")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
@@ -252,6 +234,13 @@ def _valid_snapshot(value):
 
 def _valid_search(value):
     return isinstance(value, str) and bool(_SEARCH_RE.match(value)) and ".." not in value
+
+
+def _valid_empty_name(value):
+    if not isinstance(value, str):
+        return False
+    name = value.strip()
+    return bool(name) and ".." not in name and bool(_EMPTY_NAME_RE.match(name))
 
 
 def _valid_container(name):
@@ -390,12 +379,17 @@ def _container_state(name):
     return {"exists": False, "status": "missing", "ipv4": ""}
 
 
-def _wait_ready(name, timeout=900):
+def _wait_ready(name, timeout=900, on_wait=None):
     deadline = time.time() + timeout
+    started = time.time()
+    polls = 0
     while time.time() < deadline:
         try:
             rc, out, _ = _incus(["exec", name, "--", "cloud-init", "status"], timeout=30)
         except SandboxError:
+            polls += 1
+            if on_wait:
+                on_wait(polls, int(time.time() - started))
             time.sleep(5)
             continue
         txt = (out or "").strip()
@@ -403,6 +397,9 @@ def _wait_ready(name, timeout=900):
             return True
         if "status: error" in txt:
             raise SandboxError("cloud-init failed in %s" % name)
+        polls += 1
+        if on_wait:
+            on_wait(polls, int(time.time() - started))
         time.sleep(5)
     raise SandboxError("timed out waiting for %s to finish bootstrapping" % name)
 
@@ -415,17 +412,27 @@ def _ensure_container(name, log=None):
     if not state["exists"]:
         if log:
             log("Creating box %s (first boot installs the base system)…" % name)
+        _set_job(detail="Downloading the Arch image and creating container %s…" % name)
         rc, out, err = _incus(
             ["launch", IMAGE, name, "-p", "default", "-p", PROFILE, "-c", "boot.autostart=false"],
             timeout=900,
         )
         if rc != 0:
             raise SandboxError("failed to create %s: %s" % (name, (err or out).strip()))
-        _wait_ready(name)
+        _set_job(detail="Starting container %s and waiting for cloud-init…" % name)
+
+        def _on_boot_wait(polls, secs):
+            _set_job(detail="First boot: waiting for cloud-init in %s… %ds" % (name, secs))
+            if polls == 1 and log:
+                log("Waiting for first boot (cloud-init) in %s…" % name)
+
+        _wait_ready(name, on_wait=_on_boot_wait)
+        _set_job(detail="Container %s is ready" % name)
         state = _container_state(name)
     elif state["status"] != "running":
         if log:
             log("Starting box %s…" % name)
+        _set_job(detail="Starting box %s…" % name)
         rc, out, err = _incus(["start", name], timeout=300)
         if rc != 0:
             raise SandboxError("failed to start %s: %s" % (name, (err or out).strip()))
@@ -970,6 +977,29 @@ def _all_defs():
     return out
 
 
+def _empty_def_for_name(name):
+    clean = _clean_meta(str(name or "").strip(), 32)
+    agent_id = "empty-" + _slug_for(clean)
+    return {
+        "id": agent_id,
+        "name": clean,
+        "vendor": "Hako workbench",
+        "tagline": "Clean Arch workbench · git, Node, Python & base-devel",
+        "description": "A named box with no agent — a full Arch Linux machine with "
+                       "git, Node.js, npm, Python, base-devel and yay. Open its "
+                       "terminal to edit files, build, install packages and "
+                       "experiment; snapshots undo mistakes.",
+        "type": "empty",
+        "icon": os.path.join(ASSETS_DIR, "agents", "empty.png"),
+        "icon_extracted": True,
+        "builtin": False,
+        "container": PREFIX + agent_id,
+        "package": "",
+        "command": "",
+        "host_config": "",
+    }
+
+
 def _has_host_config(defn):
     rel = defn.get("host_config") or ""
     if not rel:
@@ -1201,8 +1231,26 @@ def _mark(step=None, done=None, state=None):
             if idx + 1 < len(_job["steps"]):
                 _job["steps"][idx + 1]["state"] = "active"
         total = len(order) or 1
-        completed = sum(1 for s in _job["steps"] if s["state"] in ("done", "failed"))
-        _job["progress"] = min(1.0, completed / total)
+        active_idx = next((i for i, s in enumerate(_job["steps"]) if s["state"] == "active"), None)
+        if active_idx is not None:
+            floor = active_idx / float(total)
+        else:
+            completed = sum(1 for s in _job["steps"] if s["state"] in ("done", "failed"))
+            floor = completed / float(total)
+        _job["progress"] = max(float(_job.get("progress") or 0.0), min(1.0, floor))
+
+
+def _set_active_progress(fraction):
+    """Advance progress within the currently active step without ever moving backwards."""
+    with _job_lock:
+        steps = _job["steps"]
+        total = len(steps) or 1
+        active_idx = next((i for i, s in enumerate(steps) if s["state"] == "active"), None)
+        if active_idx is None:
+            return
+        frac = max(0.0, min(0.96, float(fraction)))
+        target = min(0.99, (active_idx + frac) / float(total))
+        _job["progress"] = max(float(_job.get("progress") or 0.0), target)
 
 
 def _stream(cmd, timeout=3600, phase=None):
@@ -1226,15 +1274,14 @@ def _stream(cmd, timeout=3600, phase=None):
                 if not clean:
                     continue
                 if _NOISE.search(clean):
-                    if phase:
-                        _set_job(detail=line[:160])
                     continue
                 _log(clean)
                 match = re.search(r"\((\d+)/(\d+)\)", clean)
                 if match:
                     got, total = int(match.group(1)), int(match.group(2))
                     if total:
-                        _set_job(progress=min(0.97, 0.18 + 0.6 * got / total), detail=line[:160])
+                        _set_active_progress(0.04 + 0.90 * got / float(total))
+                        _set_job(detail=line[:160])
                 elif phase:
                     _set_job(detail=line[:160])
         except Exception:  # noqa: BLE001
@@ -1396,8 +1443,19 @@ def _command_valid(container, command):
 def _do_install(agent_id, params=None):
     params = params or {}
     custom = params.get("custom") is True or agent_id == "custom"
+    empty_request = params.get("empty") is True or agent_id == "empty"
     try:
-        if custom:
+        if empty_request:
+            raw_name = str(params.get("name", "")).strip()
+            if not _valid_empty_name(raw_name):
+                raise SandboxError("Empty box name must be 1–32 characters: letters, numbers, spaces or . _ -")
+            defn = _empty_def_for_name(raw_name)
+            agent_id = defn["id"]
+            if (os.path.exists(os.path.join(CUSTOM_DIR, "%s.json" % agent_id))
+                    or _container_state(defn["container"])["exists"]):
+                raise SandboxError("an empty box named \"%s\" already exists" % defn["name"])
+            package = ""
+        elif custom:
             package = str(params.get("package", "")).strip()
             if not _valid_pkg(package):
                 raise SandboxError("invalid package name: %s" % package)
@@ -1451,14 +1509,21 @@ def _do_install(agent_id, params=None):
         _log("Boxing %s into %s" % (name, container))
 
         _mark(step="Preparing")
+        _set_job(detail="Checking Incus profile %s…" % PROFILE)
         _log("Checking Incus profile %s…" % PROFILE)
         _prepare_profile()
         _mark(done="Preparing")
+        _set_job(detail="Preparing container %s…" % container)
         _log("Preparing box %s…" % container)
         _ensure_container(container, log=_log)
         _log("Container %s ready" % container)
         _mark(done="Container: " + container)
         _mark(step=install_step)
+        if empty:
+            detail = "Installing workbench tools in %s…" % container
+        else:
+            detail = "Installing %s in %s…" % (package or name, container)
+        _set_job(detail=detail)
 
         if agent_id == "hermes":
             _install_hermes(container)
@@ -1501,11 +1566,12 @@ def _do_install(agent_id, params=None):
                          name=defn["name"], tagline=defn["tagline"])
         _mark(done=install_step)
         _mark(step=final_step)
+        _set_job(detail="Wiring workspace /workspace…" if empty else "Wiring launcher and workspace…")
 
         _container_root(container, "mkdir -p /root/.hako && chmod 700 /root/.hako", timeout=30)
         _ensure_workspace_device(container, agent_id)
 
-        if custom:
+        if custom or empty:
             os.makedirs(CUSTOM_DIR, exist_ok=True)
             _write_private(os.path.join(CUSTOM_DIR, "%s.json" % agent_id), json.dumps(defn, indent=2))
 
@@ -1513,8 +1579,8 @@ def _do_install(agent_id, params=None):
             _wire_agent(defn)
         _mark(done=final_step)
         if empty:
-            message = "Empty box is ready in %s — open its terminal to work inside." % container
-            _log("Done: Empty box is ready in %s" % container)
+            message = "Empty box \"%s\" is ready in %s — open its terminal to work inside." % (name, container)
+            _log("Done: Empty box \"%s\" is ready in %s" % (name, container))
         else:
             message = "%s is boxed in %s" % (name, container)
             _log("Done: %s is boxed in %s" % (name, container))
@@ -1915,24 +1981,56 @@ def rpc_agents_list(params):
     return rows
 
 
+def _begin_job(agent_id, name, container, empty=False):
+    """Seed the job synchronously so the UI can show progress immediately."""
+    install_step = "Installing base tools" if empty else "Installing " + str(name)
+    final_step = "Wiring workspace" if empty else "Wiring launcher"
+    _log_reset()
+    _set_job(
+        running=True, agent=agent_id, name=str(name), container=container, phase="prepare",
+        steps=_steps(["Preparing", "Container: " + container, install_step, final_step]),
+        step="Preparing", progress=0.0, success=None, message="",
+        detail="Checking Incus profile %s…" % PROFILE,
+        started=int(time.time()), finished=0,
+    )
+
+
 def rpc_agent_install(params):
     agent_id = str(params.get("id", "")).strip()
+    if agent_id == "empty":
+        raw_name = str(params.get("name", "")).strip()
+        if not _valid_empty_name(raw_name):
+            raise SandboxError("Empty box name must be 1–32 characters: letters, numbers, spaces or . _ -")
+        defn = _empty_def_for_name(raw_name)
+        if (os.path.exists(os.path.join(CUSTOM_DIR, "%s.json" % defn["id"]))
+                or _container_state(defn["container"])["exists"]):
+            raise SandboxError("an empty box named \"%s\" already exists" % defn["name"])
+        if _job_snapshot()["running"]:
+            raise SandboxError("another box job is already running")
+        _begin_job(defn["id"], defn["name"], defn["container"], empty=True)
+        threading.Thread(target=_do_install, args=("empty", {
+            "empty": True, "name": raw_name,
+        }), daemon=True).start()
+        return {"started": True, "id": defn["id"]}
     if agent_id == "custom":
         package = str(params.get("package", "")).strip()
         if not _valid_pkg(package):
             raise SandboxError("package name must be a valid Arch package (lowercase, no spaces)")
         if not _job_snapshot()["running"]:
+            custom_id = "custom-" + _slug_for(package)
+            _begin_job(custom_id, package, PREFIX + custom_id)
             threading.Thread(target=_do_install, args=("custom", {
                 "custom": True, "package": package,
                 "command": str(params.get("command", "")).strip(),
             }), daemon=True).start()
-            return {"started": True, "id": "custom-" + _slug_for(package)}
+            return {"started": True, "id": custom_id}
         raise SandboxError("another box job is already running")
     defn = _get_def(agent_id)
     if _container_state(defn["container"])["exists"]:
         raise SandboxError("%s is already boxed" % defn["name"])
     if _job_snapshot()["running"]:
         raise SandboxError("another box job is already running")
+    _begin_job(agent_id, defn["name"], defn["container"], empty=defn.get("type") == "empty")
     threading.Thread(target=_do_install, args=(agent_id, {}), daemon=True).start()
     return {"started": True, "id": agent_id}
 

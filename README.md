@@ -2,7 +2,7 @@
 
 ### Your agents, in a box.
 
-**Hako gives every AI agent its own full Arch Linux machine inside [Incus](https://linuxcontainers.org/incus/): root inside, your home sealed, snapshots undo mistakes.** Box Hermes, OpenClaw, a clean **Empty box** workbench (git, Node, Python, base-devel, yay), or any Arch / Omarchy package — search as you type, launch from your normal Omarchy menu like any other app.
+**Hako gives every AI agent its own full Arch Linux machine inside [Incus](https://linuxcontainers.org/incus/): root inside, your home sealed, snapshots undo mistakes.** One **New box** flow gives you three choices: box an **Agent** (Hermes or OpenClaw), name your own clean **Empty box** workbench (git, Node, Python, base-devel, yay), or search and box **Any app** from the Arch / Omarchy repositories — launch from your normal Omarchy menu like any other app.
 
 [![Omarchy 4.6](https://img.shields.io/badge/Omarchy-4.6-A6B465?style=flat-square)](https://omarchy.org) [![License MIT](https://img.shields.io/badge/License-MIT-A6B465?style=flat-square)](LICENSE)
 
@@ -17,8 +17,8 @@ Hako puts each agent in a **separate Incus system container** — a real little 
 - **Root inside, harmless outside.** The agent is root *inside its own box*. It can install system packages with pacman, run systemd services, rewrite `/etc`, even delete its own filesystem — and your real PC is untouched. The container is unprivileged: container root is mapped to a subordinate host UID and has its own root filesystem, users, PIDs and network stack.
 - **Only one folder is shared.** Every box gets `~/Agents/<agent>` mounted at `/workspace` (writable from both sides with ACLs), and **nothing else from your home**. Your real home is not mounted.
 - **Every agent gets its own machine.** Node 26 here, Python there, Electron, databases, daemons: nothing conflicts with your host or with another agent.
-- **Empty box when you just need a machine.** A clean Arch workbench with `git`, Node.js, npm, Python, pip, `base-devel`, `yay`, OpenSSH and ripgrep — no agent, no setup wizard. Press `t` and use root inside it to edit files, build or test anything. Checkpoints undo mistakes.
-- **Search, don't guess package names.** Press `a` and type — Hako searches Arch and Omarchy package names *and* descriptions as you type, with repo/version/description in a keyboard-friendly picker. Hermes, OpenClaw and custom boxes each get their own real icon (with the Hako badge on their launcher).
+- **Named Empty boxes when you just need a machine.** **New box → Empty box** asks for a name and builds `hako-empty-<name>` with workspace `~/Agents/empty-<name>` — a clean Arch workbench with `git`, Node.js, npm, Python, pip, `base-devel`, `yay`, OpenSSH and ripgrep. No agent, no wizard: press `t` and use root inside it. Create as many named boxes as you like; checkpoints undo mistakes.
+- **Search, don't guess package names.** **New box → Any app** (or press `a`) and type — Hako searches Arch and Omarchy package names *and* descriptions as you type, with repo/version/description in a keyboard-friendly picker. Hermes, OpenClaw and custom boxes each get their own real icon (with the Hako badge on their launcher).
 - **Snapshots undo mistakes.** Press `c` for a checkpoint before letting an agent go wild; `R` restores it in one click. Workspace files are kept. (See it in the demo: wreck the box, restore, everything back.)
 - **One click to use.** Box it → the agent's official setup wizard opens in a terminal *inside the box* → Hako adds a badged launcher to `SUPER + SPACE` and the Omarchy menu. Keys and config never touch your host or Hako's UI.
 - **Works on any Omarchy PC.** Hako's setup card checks Incus and prepares it: installs/initializes it once, adds you to `incus-admin`, imports/updates the `hako-agent` profile automatically (uid/gid and Wayland/X11 sockets templated for that host), then you are done.
@@ -42,7 +42,7 @@ o.bind("SUPER + SHIFT + K", "Hako", "omarchy-shell shell toggle io.github.0-minu
 
 1. Open Hako. If Incus is already working on your PC, you land straight in the box grid.
 2. If not, the setup card shows exactly what is missing and offers **Set up Hako**. It opens a floating terminal that installs/initializes Incus and adds you to `incus-admin` (log out and back in once if the group was just added). The `hako-agent` profile imports itself when Incus is reachable.
-3. Pick **Hermes**, **OpenClaw** or **Empty box** and press `Enter` (`b`) to box it. The first box creates an Arch + Omarchy container (a minute or two) and installs the agent inside it. The progress overlay with live log stays visible when finished.
+3. Pick a box or press **New box** (`n`): choose **Agent box** (Hermes / OpenClaw), **Empty box** (choose a name), or **Any app** (search packages). Hako builds each box from Arch + Omarchy (around 35–90 s; Hermes adds a few minutes for its runtime). The progress overlay has a moving bar, live stage detail and log, and stays visible when finished.
 
 **Full setup, requirements and concepts:** [docs/getting-started.md](docs/getting-started.md) · [docs/how-it-works.md](docs/how-it-works.md) · [docs/agents.md](docs/agents.md) · [docs/security.md](docs/security.md) · [docs/troubleshooting.md](docs/troubleshooting.md) · [docs/development.md](docs/development.md)
 
@@ -52,10 +52,10 @@ o.bind("SUPER + SHIFT + K", "Hako", "omarchy-shell shell toggle io.github.0-minu
 |-----|------------------------------|
 | **Hermes** | Hermes Agent (`hermes-desktop` + upstream runtime pinned to the package's commit). TUI chat, memory, skills, cron, gateway. `s` runs `hermes setup` inside the box. |
 | **OpenClaw** | OpenClaw gateway + Control UI (`openclaw` package seed, private Node under `/root/.openclaw`). `s` runs the onboarding wizard; `o` starts the gateway and opens the dashboard on `127.0.0.1` through a loopback-only Incus proxy. |
-| **Empty box** | A clean Arch workbench with `git`, Node.js, npm, Python, pip, `base-devel`, `yay`, OpenSSH and ripgrep. No agent, no wizard: `Enter`/`t` opens a root terminal at `/workspace`; workspace, checkpoints and remove work like every other box. |
-| **Any agent / app** | Press `a` and type a package name or keyword (for example `opencode`, `btop`, `browser`, `editor`). Hako suggests matches from the Arch / Omarchy repos; pick one to build `hako-custom-<name>`, extract its real icon, validate its launch command and add a badged launcher. |
+| **Empty box** | Named clean Arch workbench (`hako-empty-<slug>`, workspace `~/Agents/empty-<slug>`) with `git`, Node.js, npm, Python, pip, `base-devel`, `yay`, OpenSSH and ripgrep. No agent, no wizard: `Enter`/`t` opens a root terminal at `/workspace`. Create multiple named boxes; each is saved in `~/.local/state/hako/custom/`. |
+| **Any app** | **New box → Any app** (or `a`), type a package name or keyword (for example `opencode`, `btop`, `browser`, `editor`). Hako suggests matches from the Arch / Omarchy repos; pick one to build `hako-custom-<name>`, extract its real icon, validate its launch command and add a badged launcher. |
 
-When a box is created, these launchers appear automatically (except for the Empty box):
+When a box is created, these launchers appear automatically (except for named Empty boxes):
 
 - `~/.local/share/applications/hako-<agent>.desktop` → **Hermes (Hako)** / **OpenClaw (Hako)** / **<App> (Hako)** in `SUPER + SPACE` and the application grid, with its real icon plus the Hako badge.
 - `~/.local/bin/hako-<agent>` → the wrapper that starts the box and opens the agent.
@@ -64,9 +64,11 @@ When a box is created, these launchers appear automatically (except for the Empt
 
 ## Screenshots
 
-| Your boxes | Search & add | Boxed ✓ |
-|---|---|---|
-| ![Boxes](assets/screenshots/panel.png) | ![Search packages](assets/screenshots/search.png) | ![Done](assets/screenshots/result.png) |
+| Your boxes | One New box flow |
+|---|---|
+| ![Boxes](assets/screenshots/panel.png) | ![New box chooser](assets/screenshots/newbox.png) |
+| **Live, moving progress** | **Boxed ✓** |
+| ![Progress](assets/screenshots/progress.png) | ![Done](assets/screenshots/result.png) |
 
 ## Keys
 
@@ -75,11 +77,12 @@ Hako is mouse-friendly — every card, action row, snapshot button and dialog is
 | Key | Action |
 |-----|--------|
 | `←↑↓→` / `h j k l` | Move between boxes |
-| `Tab` | Switch boxes ↔ actions panel (or complete a suggestion in the add dialog) |
+| `Tab` | Switch boxes ↔ actions panel (or complete a suggestion in New box → Any app) |
 | `Enter` | Main action of the selected box / run the focused action |
 | `Esc` | Back to boxes, then close |
 | `q` | Hide (keep state) |
-| `a` | Add any agent or app — type to search packages |
+| `n` | New box — choose Agent box, Empty box, or Any app |
+| `a` | New box → Any app (package search shortcut) |
 | `b` | Box the selected agent (install) |
 | `s` | Run its setup wizard inside the box |
 | `o` | Open the agent — TUI, dashboard or app |
@@ -93,7 +96,7 @@ Hako is mouse-friendly — every card, action row, snapshot button and dialog is
 | `r` / `F5` | Refresh |
 | `?` | Help |
 
-Inside the add dialog: type 2+ letters, `↑`/`↓` choose a suggestion, `Tab` fills it, `Enter` installs it (or the exact typed name), `Esc` closes. Double-click a suggestion to install it directly.
+Inside the **New box** dialog: `1` / `2` / `3` pick Agent box, Empty box or Any app (`←`/`→` cycle when the chooser has focus; `Tab` moves to the next mode from the Empty box field). `↑`/`↓` pick an agent or package suggestion, `Enter` runs the primary action, `Esc` closes. In Any app, type 2+ letters to search, `Tab` fills a suggestion or moves to the command override, and double-clicking a suggestion installs it directly.
 
 Inside the job overlay: `d` toggles the log, `c` copies it, `q` backgrounds a running job, `Enter` closes a finished one.
 
@@ -104,7 +107,7 @@ Inside the job overlay: `d` toggles the log, `c` copies it, `q` backgrounds a ru
 │ App.qml      │──────────────▶│ hako.py     │──────────────▶│ Incus                        │
 │ BarWidget.qml│◀──────────────│ (stdlib)    │◀──────────────│  hako-hermes    (own Arch)   │
 └──────────────┘  stdio lines  └─────────────┘               │  hako-openclaw  (own Arch)   │
-                                                             │  hako-empty     (own Arch)   │
+                                                             │  hako-empty-*   (own Arch)   │
                                                              │  hako-custom-*  (own Arch)   │
                                                              └──────────────────────────────┘
 ```
@@ -114,7 +117,9 @@ Inside the job overlay: `d` toggles the log, `c` copies it, `q` backgrounds a ru
 - **Containers:** built from `images:archlinux/cloud`, named `hako-<agent>`, `boot.autostart=false`. Everything inside runs as root via `incus exec … -- bash -lc …` (login shell applies `/etc/profile` GUI variables).
 - **Workspace:** `incus config device add <box> workspace disk source=~/Agents/<agent> path=/workspace`, with default ACLs so both the host user and the container's root can read/write the same files.
 - **Package search:** `packages.search` runs `pacman -Ss` on the host, ranks matches (exact/prefix/word matches, curated `omarchy` repo and installed packages win ties) and caches results for 60 s. AUR is not searched.
-- **Icons:** the Hako mark is an open box with a terminal prompt (`assets/logo.svg`); launchers composite the app's own icon with the Hako badge. Custom box icons are extracted from the box into `~/.local/state/hako/icons/` and refreshed automatically by icon-set version.
+- **Named Empty boxes:** `agent.install` with `{id:"empty", name}` validates the name (1–32 chars starting with a letter/number, then letters, numbers, spaces, `. _ -`; no `..`), derives slug/container/workspace, builds the box with the workbench tools and saves `~/.local/state/hako/custom/empty-<slug>.json`. The built-in agentless workbench is no longer a fixed card; create as many named boxes as you need.
+- **Jobs & moving progress:** installs reset the job synchronously so the overlay appears immediately. Progress only moves forward: step boundaries plus pacman `(n/total)` counters mapped inside the active step. The UI draws solid fill plus a continuously sweeping highlight on the progress track, with a live detail line (profile check, downloading/creating the container, cloud-init wait seconds, package output, wiring) and log — so unmeasured first-boot phases never look frozen.
+- **Icons:** the Hako mark is a mint open crate with a cream lid hinged ajar and a box spirit peeking over the rim (`assets/badge.svg` colored tile; `assets/logo.svg` monochrome for theme-tinted bar/header), while Empty box cards keep the amber crate + `>_` icon. Launchers composite the app's own icon with the Hako badge; custom and launcher icons are extracted/refreshed via `ICON_VERSION = 4`.
 - **OpenClaw dashboard:** the gateway runs inside the box on loopback `127.0.0.1:18789`. Hako publishes it on a free host loopback port with an Incus `proxy` device (`127.0.0.1:<port>`) — never on LAN — reads `openclaw dashboard --json` and opens the tokenised `browserUrl` in your browser.
 - **Checkpoints:** plain `incus snapshot create/restore/delete`; restore stops the box if needed, restores, and starts it again.
 - **Logs & state:** `~/.local/state/hako/` (private, `install.log` / `install.full.log` redact secret-like tokens).
@@ -134,7 +139,7 @@ Read the full threat model and hardening details in [docs/security.md](docs/secu
 
 - [Getting started](docs/getting-started.md) — requirements, first-run setup, first box, safe workflow, updating/removing.
 - [How Hako works](docs/how-it-works.md) — architecture, Incus profile, install pipelines, workspaces, snapshots, gateway proxy, icons, state/logs.
-- [Agents and boxes](docs/agents.md) — Hermes, OpenClaw, Empty box, custom packages, package search, checkpoints, host import.
+- [Agents and boxes](docs/agents.md) — Hermes, OpenClaw, named Empty boxes, the New box chooser, Any app package search, checkpoints, host import.
 - [Security model](docs/security.md) — what is shared, limitations, host privileges, backend hardening, safe operating advice.
 - [Troubleshooting](docs/troubleshooting.md) — Incus setup, cloud-init failures, gateway/port issues, icons, permissions, reset/diagnostics.
 - [Development](docs/development.md) — repo layout, RPC methods, adding agents, testing checklist, coding rules.

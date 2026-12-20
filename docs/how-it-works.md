@@ -9,7 +9,7 @@ Incus through its CLI.
 │ App.qml (overlay)  │───────────────▶│ hako.py      │──────────────▶│ Incus daemon         │
 │ BarWidget.qml      │◀───────────────│ stdlib only  │◀──────────────│  hako-hermes         │
 └────────────────────┘  stdin/stdout  └──────────────┘               │  hako-openclaw       │
-                                     ▲     │                         │  hako-empty          │
+                                     ▲     │                         │  hako-empty-<name>   │
                                      │     ├── pacman -Ss (search)   │  hako-custom-<pkg>   │
                                      │     ├── tar pipe (host import)└──────────────────────┘
                                      │     └── image compositing (magick/rsvg)
@@ -21,12 +21,12 @@ Incus through its CLI.
 | File | Role |
 |---|---|
 | `manifest.json` | Marketplace manifest (`io.github.0-minus-0.hako`, `bar-widget` + `overlay`) |
-| `App.qml` | Overlay: setup card, card grid, detail drawer, add/search dialog, progress overlay, help, confirm dialogs |
+| `App.qml` | Overlay: setup card, card grid with one **New box** button, detail drawer, unified New box chooser (Agent box / Empty box / Any app), live progress overlay, help, confirm dialogs |
 | `BarWidget.qml` | Hako mark, boxed count, pulsing dot when any box runs; click toggles the overlay |
 | `lib/rpc.js` | QML side of the JSON-RPC bridge (one bridge process per component) |
 | `hako.py` | Backend: validation, Incus calls, jobs, package search, icons, launchers, snapshots |
 | `profile/hako-agent.yaml` | Incus profile template rendered for the current host |
-| `assets/` | Hako logo/badge, agent icons (Hermes, OpenClaw, Empty box), screenshots |
+| `assets/` | Hako mark/badge (open crate + box spirit peeking), agent icons (Hermes, OpenClaw, amber Empty box crate), screenshots |
 | `scripts/` | Host setup, local install, icon generation |
 | `tests/test_hako.py` | Portable unit tests (no Incus required) |
 | `docs/` | This documentation |
@@ -39,7 +39,9 @@ Incus through its CLI.
 3. Responses are `{"id":"1","result":...}` or
    `{"id":"1","error":{"message":"..."}}`. Errors never kill the bridge.
 4. `hako.py` runs non-job methods on a small thread pool and long installs on a
-   dedicated thread; the UI polls `install.status` and `log.tail`.
+   dedicated thread. `agent.install` seeds the job synchronously before
+   returning, so the overlay appears immediately; then the UI polls
+   `install.status` and `log.tail`.
 5. Host launchers call `hako.py --attach <id>` (TUI) or `hako.py --open <id>`
    (GUI / OpenClaw dashboard / Empty box shell) without going through the
    overlay.
@@ -85,8 +87,9 @@ installers.
 
 ## Containers and jobs
 
-- Containers are named `hako-hermes`, `hako-openclaw`, `hako-empty`, and
-  `hako-custom-<package>`, all under a `hako-` prefix.
+- Containers are named `hako-hermes`, `hako-openclaw`, `hako-empty-<name>`
+  (one per named Empty box) and `hako-custom-<package>`, all under a `hako-`
+  prefix.
 - Every container starts with `boot.autostart=false`; Hako starts it when you
   open the agent or terminal.
 - New containers are launched with `incus launch images:archlinux/cloud <name>
@@ -94,11 +97,19 @@ installers.
   `cloud-init status` to report `done` (up to 15 minutes).
 - Install jobs update a single job structure protected by a lock. Job states:
   `Preparing → Container: <name> → Installing <name> | Installing base tools →
-  Wiring launcher | Wiring workspace`. Progress, detail line, live log and
-  redacted full log (`install.log`, `install.full.log`) are written under
-  `~/.local/state/hako/`.
-- Only one install job runs at a time; the UI shows the overlay with steps and
-  log and keeps it visible after completion until dismissed.
+  Wiring launcher | Wiring workspace`. Progress is strictly monotonic: step
+  boundaries set the floor and pacman `(n/total)` lines advance within the
+  active step (`_set_active_progress`), never jumping backwards. For phases
+  without a measurable percentage (image download, container creation,
+  cloud-init first boot) the backend publishes a live detail line instead:
+  profile check, “Downloading the Arch image and creating container…”, “First
+  boot: waiting for cloud-init… Ns”, package output, wiring. The QML progress
+  bar combines solid fill with a continuously sweeping highlight, so the line
+  always visibly moves while a job runs.
+- Only one install job runs at a time; the UI shows the overlay with steps,
+  live detail, elapsed time and log and keeps it visible after completion until
+  dismissed. The filtered/redacted UI log and full debug log are written under
+  `~/.local/state/hako/` (`install.log`, `install.full.log`).
 
 ## Inside a box
 
@@ -133,15 +144,24 @@ variables and PATH.
 
 ### Empty box
 
-A box with no agent. Hako explicitly installs:
+Named boxes with no agent, created from **New box** → **Empty box**. Hako
+validates the chosen name (1–32 letters, numbers, spaces or `._-`, starting
+with a letter/number, no `..`), slugs it (`empty-<slug>`), writes
+`~/.local/state/hako/custom/empty-<slug>.json`, and builds container
+`hako-empty-<slug>` with workspace `~/Agents/empty-<slug>`. Multiple
+differently named Empty boxes can exist at once; duplicate names/containers
+are rejected before a job starts.
+
+Hako explicitly installs:
 
 `base-devel git nodejs npm python python-pip yay openssh ripgrep`
 
 (then touches `/root/.hako/setup-done`). It has no setup wizard, no CLI/agent
 launcher and no app-menu entry. Its primary action is **Open box terminal
 (root)** (`t`/Enter), which runs `bash -lc "cd /workspace && exec bash"` in a
-terminal. Workspaces, snapshots, restore and removal use the same machinery as
-every other box.
+terminal. Workspaces, checkpoints, restore and removal use the same machinery
+as every other box; removing one keeps `~/Agents/empty-<slug>` and deletes its
+definition JSON.
 
 ### Any Arch / Omarchy package (custom boxes)
 
@@ -163,7 +183,8 @@ every other box.
    The card shows the app icon; the launcher icon is that icon with the Hako
    badge composited on top.
 5. Custom definition: `~/.local/state/hako/custom/<agent>.json` holds id, name,
-   command, type (`tui`/`gui`), icon and package. Removing the box deletes the
+   command, type (`tui`/`gui`), icon and package (named Empty boxes use the
+   same folder as `empty-<slug>.json`). Removing the box deletes the
    definition, launcher and state icon, but keeps `~/Agents/custom-<pkg>`.
 
 ## Shared workspace
@@ -191,12 +212,19 @@ For every non-empty box Hako writes:
   metadata keys `X-Hako-Agent`, `X-Hako-Container`, `X-Hako-Type`,
   `X-Incus-Container`. All container-sourced text is sanitized to one line
   before writing.
-- The icon is the agent icon with `assets/badge.png` composited in the bottom
-  right with ImageMagick.
+- The icon is the agent/app icon with `assets/badge.png` (the mint open-crate
+  box-spirit tile) composited in the bottom right with ImageMagick.
+- The Hako mark itself is an open mint crate with its cream lid hinged ajar and
+  a small box spirit peeking over the front rim: `assets/badge.svg` →
+  `badge.png` is the colored tile, `assets/logo.svg` → `logo.png` is the
+  matching monochrome silhouette for theme-tinted bar/header use. Named Empty
+  boxes keep the amber crate-with-prompt icon (`assets/agents/empty.png`) so
+  they stay visually distinct from the Hako mark.
 
 Hako only deletes desktop files/wrappers that contain its ownership markers.
 On plugin updates the icon version file (`~/.local/state/hako/icons.version`)
-triggers a refresh of launcher icons and extraction of custom card icons.
+triggers a refresh of launcher icons and extraction of custom card icons;
+this release uses `ICON_VERSION = "4"`.
 
 ## Snapshots
 
@@ -235,7 +263,7 @@ gateway is ensured running.
 | `~/.local/state/hako/install.log` | UI job log (noise filtered, secrets redacted) |
 | `~/.local/state/hako/install.full.log` | Full streaming log (secrets redacted) |
 | `~/.local/state/hako/runtime/<id>.json` | Launcher paths, OpenClaw proxy port |
-| `~/.local/state/hako/custom/<id>.json` | Custom box definitions |
+| `~/.local/state/hako/custom/<id>.json` | Custom box and named Empty box (`empty-<slug>.json`) definitions |
 | `~/.local/state/hako/icons/<id>.png` | Extracted app icons for custom box cards |
 | `~/.local/state/hako/icons.version` | Icon set version used to refresh launchers |
 | `~/.local/state/hako/profile.sha256` | Rendered profile hash |

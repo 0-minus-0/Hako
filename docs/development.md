@@ -9,7 +9,7 @@ manifest.json           Omarchy plugin manifest
 hako.py                 stdlib-only JSON-RPC backend
 lib/rpc.js              QML JSON-RPC client
 profile/hako-agent.yaml Incus profile template
-assets/                 logos/badges, agent icons, screenshots
+assets/                 Hako mark/badge, agent icons (Hermes, OpenClaw, Empty box), screenshots
 scripts/host-prepare.sh guided Incus host setup (terminal)
 scripts/install-local.sh copy plugin into Omarchy plugins dir + restart shell
 scripts/make-icons.sh   regenerate PNG icons from SVG sources
@@ -60,7 +60,7 @@ long enough to read responses (the initial `sleep`):
 Real install through the backend (watch `~/.local/state/hako/install.log`):
 
 ```bash
-(printf '%s\n' '{"id":"1","method":"agent.install","params":{"id":"empty"}}'; sleep 60) | python3 -u hako.py
+(printf '%s\n' '{"id":"1","method":"agent.install","params":{"id":"empty","name":"scratch"}}'; sleep 60) | python3 -u hako.py
 omarchy-shell shell summon io.github.0-minus-0.hako '{}'
 ```
 
@@ -81,7 +81,7 @@ All requests: `{"id": "<str>", "method": "<name>", "params": {...}}`.
 | `system.host_setup` | — | starts `scripts/host-prepare.sh` in a floating terminal |
 | `packages.search` | `{query, limit?}` | `{query, results: [{name, repo, version, description, installed}]}` |
 | `agents.list` | — | built-in + custom agent rows |
-| `agent.install` | `{id}` or `{id:"custom", package, command?}` | starts background box job |
+| `agent.install` | `{id:"hermes"\|"openclaw"}`, `{id:"empty", name}` or `{id:"custom", package, command?}` | starts background box job |
 | `agent.setup` | `{id}` | starts setup wizard terminal inside the box (errors if no wizard) |
 | `agent.open` | `{id}` | TUI/prompt terminal, OpenClaw dashboard, or GUI app; Empty box opens its shell |
 | `agent.shell` | `{id}` | root terminal in the box at `/workspace` |
@@ -128,7 +128,9 @@ Then:
    buttons (OpenClaw gateway/setup handling and Empty box terminal actions are
    examples).
 3. Add an icon under `assets/agents/<id>.png` (or add its SVG source and render
-   in `scripts/make-icons.sh`).
+   in `scripts/make-icons.sh`). Because built-in rows are collected by
+   `root.agentChoices` (`a.builtin === true`), the agent automatically appears
+   in **New box → Agent box** as well as in the grid.
 4. Add the agent to the tables in `docs/agents.md` and add tests for any pure
    helper logic.
 
@@ -137,22 +139,37 @@ If the agent has no setup wizard, make sure actions don't offer one and
 
 ## Job model and install pipeline
 
-- `_job` is protected by `_job_lock`; `_do_install` builds steps, calls
-  `_mark(step=…)` / `_mark(done=…)` as phases complete, and streams host
-  commands through `_stream()` (ANSI stripping, noise filtering, secret
-  redaction, progress parsing from pacman `(n/m)`).
+- `agent.install` validates and calls `_begin_job(...)` synchronously — seeding
+  steps, container, name, `detail="Checking Incus profile…"`, `running=True`
+  and `started` — before starting the worker thread. This prevents a stale
+  non-running snapshot from briefly hiding the progress overlay.
+- `_job` is protected by `_job_lock`. `_do_install` calls `_mark(step=…)` /
+  `_mark(done=…)` as phases complete and streams host commands through
+  `_stream()` (ANSI stripping, noise filtering, secret redaction). `_stream`
+  parses pacman `(n/m)` output and calls `_set_active_progress()` to advance
+  inside the active step; progress never moves backwards. `_ensure_container`
+  and `_wait_ready(on_wait=…)` publish live detail for image download,
+  container creation, cloud-init waiting seconds, package lines and wiring.
 - `install.log` is the UI log; `install.full.log` keeps all command output for
-  debugging.
-- Empty box uses the step names `Installing base tools` and `Wiring workspace`
-  instead of `Installing <name>` / `Wiring launcher`.
+  debugging. Empty boxes use the step names `Installing base tools` and
+  `Wiring workspace`; agent/custom boxes use `Installing <name>` / `Wiring
+  launcher`. Named Empty boxes are saved as custom definitions
+  (`empty-<slug>.json`) and skip `_wire_agent`.
+- QML progress overlay: `progressTrack` shows solid fill for measured progress
+  plus the `progressRunner` gradient sweeping continuously while `jobRunning`;
+  below it are live `job.detail`, step states and the auto-scrolling log.
+  `JobProgressTests` in `tests/test_hako.py` cover monotonic progress/detail.
 
 ## Icons and QML assets
 
-- Icon sources are `assets/logo.svg` (monochrome Hako mark: open box flaps +
-  crate with terminal prompt), `assets/badge.svg` (rounded teal tile badge for
-  launchers), and `assets/agents/empty.svg` (amber empty-box tile). Run
+- Icon sources are `assets/logo.svg` (monochrome Hako mark: open mint crate,
+  cream lid hinged ajar, two eyes peeking over the rim — used theme-tinted in
+  the bar/header), `assets/badge.svg` (colored rounded teal tile with the box
+  spirit, composited on launchers), and `assets/agents/empty.svg` (amber crate
+  with a `>_` terminal prompt for Empty box cards). Run
   `scripts/make-icons.sh` after changing them (requires `rsvg-convert`; it also
-  uses ImageMagick for previews).
+  uses ImageMagick for previews). Check at 512/128/64/48/40/20 px on dark and
+  light bars, header tint and launcher composites.
 - `App.qml` resolves assets relative to the plugin via `Qt.resolvedUrl(".")`;
   the plugin folder name is never hard-coded.
 - Bar/header logos are tinted with `MultiEffect` colorization using
@@ -165,16 +182,36 @@ If the agent has no setup wizard, make sure actions don't offer one and
 
 ## Adding UI strings / dialog behavior
 
-The add dialog lives near the end of the `PanelWindow` in `App.qml`.
-Relevant state: `addOpen`, `addPackage`, `addCommand`, `addError`,
-`pkgResults`, `pkgSearching`, `pkgSearchError`, `pkgSel`, `pkgQuery`,
-`pkgNavigated`, `addSuggestOpen`. The debounce timer is `pkgSearchTimer`
-(180 ms). Keep Enter semantics:
+The single **New box** dialog lives near the end of the `PanelWindow` in
+`App.qml`. Its visible entry point is the `New box` button in the boxes-grid
+header (`n` opens the dialog, `a` opens it directly on Any app); the old
+separate add/empty placeholder cards and dialogs were removed. Relevant state:
+`createOpen`, `createMode` (`agent` | `empty` | `app`), `createAgentSel`,
+`createAgentError`, `addPackage`, `addCommand`, `addError`, `emptyName`,
+`emptyError`, `pkgResults`, `pkgSearching`, `pkgSearchError`, `pkgSel`,
+`pkgQuery`, `pkgNavigated`, `addSuggestOpen`. Helpers: `openCreate(mode)`,
+`closeCreate()`, `setCreateMode(mode)`, `cycleCreateMode(dir)`,
+`focusCreateMode()`, `nextBoxableAgent()`, `moveCreateAgent()`,
+`submitCreate()`, `resetPkgSearch()`. `root.agentChoices` filters built-in
+agents for the Agent box tab; `root.hasBoxableAgent` controls whether an
+unboxed agent can be created. The debounce timer is `pkgSearchTimer` (180 ms).
 
-- selected suggestion starts with the typed text, or the user moved the
-  highlight → install the suggestion;
-- otherwise install the exact typed name (so a typo is not silently replaced by
-  an unrelated description match).
+Keep Enter semantics:
+
+- **Agent box**: box the selected unboxed agent; if both are already boxed,
+  show the inline message and disable the primary action.
+- **Empty box**: submit the trimmed name; front-end validation mirrors the
+  backend (1–32 chars, starts alphanumeric, `^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$`,
+  no `..`).
+- **Any app**: install the highlighted suggestion if it starts with the typed
+  text or the user moved the highlight; otherwise install the exact typed name
+  (so a typo is not silently replaced by an unrelated description match).
+
+After a successful `agent.install` RPC, `installAgent` closes the dialog and
+sets `pendingSelectId`, so `rebuildCards` selects the new box when the job
+refreshes the list. The progress overlay draws a clipped track with solid fill
+and a `progressRunner` highlight animation so it moves even during unmeasured
+container/cloud-init phases.
 
 ## Host wiring and ownership
 
@@ -189,7 +226,9 @@ Relevant state: `addOpen`, `addPackage`, `addCommand`, `addError`,
   validated), converting with `rsvg-convert`/ImageMagick and falling back to a
   monogram tile.
 - `_refresh_icons_if_needed()` runs on `system.status` when the stored icon
-  version differs; it refreshes launcher composites and custom card icons.
+  version differs (`ICON_VERSION = "4"` in this release); it refreshes
+  launcher composites and custom card icons. Named Empty box definitions live
+  in `~/.local/state/hako/custom/empty-<slug>.json` and never get launchers.
 
 ## Testing checklist for changes
 
@@ -198,14 +237,18 @@ Relevant state: `addOpen`, `addPackage`, `addCommand`, `addError`,
 3. `omarchy plugin validate .`
 4. `scripts/install-local.sh` (restarts the shell; long-lived bridge processes
    reload the new code)
-5. Live UI: open overlay, check card grid/detail, help, add dialog
-   type → suggestions → arrow/Tab/Enter, and a real job progress/result overlay.
+5. Live UI: open overlay, check the card grid/detail and **New box** button;
+   press `n`/`a`, switch all three tabs (agent rows, empty name validation /
+   duplicate error / preview, package search suggestions), then create a real
+   box and watch the progress line move during container creation/cloud-init
+   with live detail. Check `journalctl --user` for no Hako QML warnings.
 6. For install/open changes: build a box (Empty box ~35 s, OpenClaw ~70 s,
    Hermes ~3–4 min), open its terminal, check workspace ACLs, checkpoint,
    restore, remove.
-7. Regenerate screenshots/preview if UI visuals changed; update docs and
-   `CHANGELOG.md`; run the marketplace baseline scan (no download-and-pipe
-   installers, no passwordless rules, no symlinks in the plugin dir).
+7. Regenerate screenshots/preview if UI visuals changed (including the New
+   box dialog, moving progress and new icon); update docs and `CHANGELOG.md`;
+   run the marketplace baseline scan (no download-and-pipe installers, no
+   passwordless rules, no symlinks in the plugin dir).
 
 ## Never do
 

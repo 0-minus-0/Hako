@@ -1,7 +1,8 @@
 # Agents and boxes
 
-Hako has three built-in cards and one dialog for adding anything else from the
-Arch / Omarchy repositories.
+Hako ships two built-in agents (**Hermes**, **OpenClaw**) and one **New box**
+chooser that creates an **Agent box**, a named **Empty box** workbench, or an
+**Any app** box from the Arch / Omarchy repositories.
 
 ## Built-in cards
 
@@ -43,12 +44,20 @@ Arch / Omarchy repositories.
 Session tokens are read from the box at open time and given to your browser;
 they are never stored in QML state or written to Hako logs.
 
-### Empty box (workbench)
+### Empty box (named workbench)
 
-A box with **no agent** for editing files, building, experimenting and running
-commands as root inside a disposable Arch machine.
+Empty boxes are created on demand — there is no fixed "Empty box" card. Open
+**New box** (`n`) → **Empty box** (`2`), choose a name and press `Enter`.
 
-- **Container**: `hako-empty`; workspace `~/Agents/empty`.
+- **Name rules**: 1–32 characters; first character letter or number; then
+  letters, numbers, spaces, `.`, `_` or `-`; no `..`. The name is trimmed and
+  slugged for paths/ids (e.g. `Tool Test` → `empty-tool-test`, `build-env` →
+  `empty-build-env`). Duplicate names/containers are rejected with an inline
+  error.
+- **Container**: `hako-empty-<slug>`; **workspace**:
+  `~/Agents/empty-<slug>` ↔ `/workspace`; **definition**:
+  `~/.local/state/hako/custom/empty-<slug>.json`. Create as many differently
+  named Empty boxes as you like.
 - **Packages installed explicitly on top of the profile base**:
   `base-devel`, `git`, `nodejs`, `npm`, `python`, `python-pip`, `yay`,
   `openssh`, `ripgrep`. The profile already provides `git`, `base-devel`,
@@ -56,11 +65,11 @@ commands as root inside a disposable Arch machine.
   `nano`, `which` and `yay`; the explicit install makes the workbench promise
   independent of profile changes.
 - **Primary action**: **Open box terminal (root)** (`t` / Enter). Opens a
-  terminal running `bash` at `/workspace` inside `hako-empty`.
+  terminal running `bash` at `/workspace` inside the box.
 - **Actions**: open box terminal, open workspace folder, checkpoint, restore
   last checkpoint, remove box (keeps workspace).
-- **No setup wizard, no launcher, no agent open command.** Remove and rebuild
-  it whenever you want a clean machine; keep files in `/workspace` or
+- **No setup wizard, no launcher, no agent open command.** Remove and rebuild a
+  box whenever you want a clean machine; keep files in `/workspace` or
   checkpoints.
 - **Card icon**: `assets/agents/empty.png` (amber crate with terminal prompt).
 
@@ -68,9 +77,36 @@ If you need extra tools permanently, add them to `EMPTY_BOX_PACKAGES` in
 `hako.py` (and rebuild the box) or install them ad hoc with `pacman -S` or
 `yay -S` inside the box.
 
-## Add any agent or app
+## New box chooser
 
-Press `a` or select **Add any agent** to open the search dialog.
+Press **New box** in the boxes-grid header (or `n`) to open the single creation
+dialog. It has three tabs and one primary action:
+
+| Tab | Key | What it does |
+|---|---|---|
+| **Agent box** | `1` | Lists Hermes and OpenClaw with icons, taglines and boxed status. Pick an unboxed row (or `↑`/`↓` + `Enter`) to box it; already-boxed agents are disabled and marked *Already boxed*. |
+| **Empty box** | `2` | Name field with live container/workspace preview, validation and inline errors. `Enter` builds the named workbench. |
+| **Any app** | `3` | Package search + optional launch command override. `Enter` boxes the highlighted suggestion (or exact typed name). |
+
+Press `a` as a shortcut that opens the same dialog directly on **Any app**.
+The dialog replaces the old separate Add and Empty dialogs, so there is only
+one creation entry point. On success it closes, the progress overlay appears,
+and the new box is selected when the job finishes.
+
+### Keyboard and mouse
+
+| Input | Result |
+|---|---|
+| `1` / `2` / `3` | Switch between Agent box, Empty box and Any app (when focus is not in a text field) |
+| `←` / `→` | Cycle tabs when the chooser (not a text field) has focus |
+| `Tab` | In Empty box: move to the next tab. In Any app: fill highlighted suggestion / move to launch-command field; from launch command, back to package field |
+| `↑` / `↓` | Agent box: move between unboxed agents. Any app: move through suggestions |
+| `Enter` | Primary action: box selected agent / create named Empty box / box app (in text fields it submits; in Any app with a selected suggestion it installs the suggestion when appropriate) |
+| `Esc` | Close the dialog |
+| Click / double-click | Tabs switch; agent row or its Box button boxes the agent; suggestion single-click fills, double-click fills and installs |
+
+If both Hermes and OpenClaw already have boxes, the Agent box tab says so and
+its primary action is disabled; use Empty box or Any app.
 
 ### Searching packages
 
@@ -87,22 +123,6 @@ Press `a` or select **Add any agent** to open the search dialog.
 - **AUR is not searched.** If you need an AUR package later, install `yay`
   inside a box (it is preinstalled) or add a package that exists in the
   configured repos.
-
-### Keyboard and mouse
-
-| Input | Result |
-|---|---|
-| `↑` / `↓` | Move the highlight through suggestions |
-| `Tab` | Fill the highlighted package name and close the list |
-| `Enter` | Install the highlighted suggestion (if it starts with what you typed, or you moved the highlight) — otherwise try the exact typed package name |
-| Single click on a suggestion | Fill the package name |
-| Double click on a suggestion | Fill and install |
-| `Esc` | Close the add dialog |
-| `Tab` in the launch-command field | Return to the package field |
-| `Enter` in the launch-command field | Submit |
-
-If nothing matches, the dialog says so; pressing `Enter` still attempts the
-exact name, and a backend error is shown under the fields.
 
 ### What gets built
 

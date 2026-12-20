@@ -104,14 +104,97 @@ class ProfileTests(unittest.TestCase):
         self.assertNotIn("NOPASS" + "WD", rendered.upper())
 
     def test_empty_box_catalog_and_tools(self):
-        defn = hako._builtin_def("empty")
-        self.assertEqual(defn["name"], "Empty box")
-        self.assertEqual(defn["type"], "empty")
-        self.assertEqual(defn["container"], "hako-empty")
-        self.assertEqual(defn["setup_cmd"], "")
-        self.assertTrue(os.path.exists(defn["icon"]))
-        for pkg in ("base-devel", "git", "nodejs", "npm", "python", "yay"):
+        # Empty boxes are user-created named definitions, not a fixed card.
+        self.assertNotIn("empty", hako.CATALOG)
+        for pkg in ("base-devel", "git", "nodejs", "npm", "python", "python-pip", "yay"):
             self.assertIn(pkg, hako.EMPTY_BOX_PACKAGES)
+        defn = hako._empty_def_for_name("Tool Test")
+        self.assertEqual(defn["id"], "empty-tool-test")
+        self.assertEqual(defn["name"], "Tool Test")
+        self.assertEqual(defn["type"], "empty")
+        self.assertEqual(defn["container"], "hako-empty-tool-test")
+        self.assertFalse(defn["builtin"])
+        self.assertTrue(os.path.exists(defn["icon"]))
+
+    def test_empty_box_names(self):
+        self.assertTrue(hako._valid_empty_name("scratch"))
+        self.assertTrue(hako._valid_empty_name("Tool Test"))
+        self.assertTrue(hako._valid_empty_name("build-env_2.0"))
+        self.assertTrue(hako._valid_empty_name("a" * 32))
+        self.assertFalse(hako._valid_empty_name(""))
+        self.assertFalse(hako._valid_empty_name("   "))
+        self.assertFalse(hako._valid_empty_name("-bad"))
+        self.assertFalse(hako._valid_empty_name("bad..name"))
+        self.assertFalse(hako._valid_empty_name("bad/name"))
+        self.assertFalse(hako._valid_empty_name("bad<script>"))
+        self.assertFalse(hako._valid_empty_name("a" * 33))
+        with self.assertRaises(hako.SandboxError):
+            hako.rpc_agent_install({"id": "empty", "name": "bad/name"})
+
+
+class JobProgressTests(unittest.TestCase):
+    def setUp(self):
+        with hako._job_lock:
+            hako._job.update({
+                "running": True, "agent": "demo", "name": "demo",
+                "container": "hako-demo", "phase": "test",
+                "steps": hako._steps(["Preparing", "Container: hako-demo", "Installing", "Wiring"]),
+                "step": "Preparing", "progress": 0.0, "success": None,
+                "message": "", "detail": "", "started": 1, "finished": 0,
+            })
+
+    def tearDown(self):
+        with hako._job_lock:
+            hako._job.update({
+                "running": False, "agent": "", "name": "", "container": "",
+                "phase": "", "steps": [], "step": "", "progress": 0.0,
+                "success": None, "message": "", "detail": "", "started": 0, "finished": 0,
+            })
+
+    def test_progress_is_monotonic_across_every_stage(self):
+        def progress():
+            return hako._job_snapshot()["progress"]
+
+        seen = [progress()]
+        hako._mark(step="Preparing")
+        seen.append(progress())
+        hako._mark(done="Preparing")
+        seen.append(progress())
+        self.assertAlmostEqual(seen[-1], 0.25)
+
+        # package counters move within the active step and can never move back
+        hako._set_active_progress(0.5)
+        seen.append(progress())
+        self.assertAlmostEqual(seen[-1], 0.375)
+        hako._set_active_progress(0.1)
+        seen.append(progress())
+        self.assertAlmostEqual(seen[-1], 0.375)
+
+        hako._mark(done="Container: hako-demo")
+        seen.append(progress())
+        self.assertAlmostEqual(seen[-1], 0.5)
+        hako._mark(step="Installing")
+        hako._set_active_progress(0.9)
+        seen.append(progress())
+        self.assertGreater(seen[-1], 0.70)
+        hako._mark(done="Installing")
+        seen.append(progress())
+        self.assertAlmostEqual(seen[-1], 0.75)
+        hako._mark(step="Wiring")
+        hako._mark(done="Wiring")
+        seen.append(progress())
+        self.assertAlmostEqual(seen[-1], 1.0)
+        self.assertEqual(seen, sorted(seen))
+
+    def test_detail_is_published_in_snapshot(self):
+        hako._set_job(detail="First boot: waiting for cloud-init… 15s")
+        snap = hako._job_snapshot()
+        self.assertEqual(snap["detail"], "First boot: waiting for cloud-init… 15s")
+        self.assertEqual(snap["steps"][0]["state"], "active")
+        hako._mark(done="Preparing")
+        states = [s["state"] for s in hako._job_snapshot()["steps"]]
+        self.assertEqual(states[0], "done")
+        self.assertEqual(states[1], "active")
 
 
 class WireTests(unittest.TestCase):

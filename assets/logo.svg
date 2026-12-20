@@ -1,11 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <!-- Hako mark: an open box (flaps + crate tray) with a terminal prompt inside.
-       Single-colour silhouette so the UI can tint it with the active theme. -->
-  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M105 44 L64 136" stroke-width="27"/>
-    <path d="M151 44 L192 136" stroke-width="27"/>
-    <rect x="58" y="158" width="140" height="62" rx="20" stroke-width="27"/>
-    <path d="M104 180 L124 194 L104 208" stroke-width="15"/>
-    <path d="M138 207 H158" stroke-width="15"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Hako monochrome mark for theme-tinted bar/header use: open crate, hinged lid and peeking eyes. -->
+  <defs>
+    <mask id="cut">
+      <rect width="512" height="512" fill="#000"/>
+      <!-- open-box silhouette (interior + front wall) -->
+      <path d="M156 212 H356 Q390 212 390 246 V386 Q390 444 332 444 H180 Q122 444 122 386 V246 Q122 212 156 212 Z" fill="#fff"/>
+      <!-- eyes peeking over the rim -->
+      <ellipse cx="207" cy="282" rx="27" ry="31" fill="#000"/>
+      <ellipse cx="305" cy="282" rx="27" ry="31" fill="#000"/>
+      <!-- cream lid, hinged ajar at the top-left -->
+      <g transform="rotate(-12 156 224)">
+        <rect x="118" y="172" width="276" height="58" rx="29" fill="#fff"/>
+      </g>
+    </mask>
+  </defs>
+  <rect width="512" height="512" fill="#ffffff" mask="url(#cut)"/>
 </svg>

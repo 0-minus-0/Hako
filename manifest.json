@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "io.github.0-minus-0.hako",
   "name": "Hako",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "0-minus-0",
   "license": "MIT",
-  "description": "Every AI agent gets its own full Arch Linux machine inside Incus: root inside, host home sealed, snapshots undo mistakes. Box Hermes, OpenClaw, an Empty workbench box, or any package from a type-to-search picker.",
+  "description": "Every AI agent gets its own full Arch Linux machine inside Incus: root inside, host home sealed, snapshots undo mistakes. One New box flow: box Hermes or OpenClaw, name your own Empty workbench, or search & box any Arch/Omarchy package.",
   "kinds": [
     "bar-widget",
     "overlay"

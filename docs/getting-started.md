@@ -1,8 +1,9 @@
 # Getting started
 
 Hako runs each AI agent (or any Arch app) in its own full Arch Linux machine
-inside an [Incus](https://linuxcontainers.org/incus/) system container. This
-page gets you from a fresh Omarchy install to your first running box.
+inside an [Incus](https://linuxcontainers.org/incus/) system container — or
+builds you a named **Empty box** workbench. This page gets you from a fresh
+Omarchy install to your first running box.
 
 ## Requirements
 
@@ -66,44 +67,59 @@ and restarts the shell.
    If you were just added to `incus-admin`, **log out of Omarchy and back in
    once** so the group applies, then reopen Hako. Hako creates or updates the
    `hako-agent` Incus profile automatically when Incus answers.
-3. **Main view.** You will see built-in cards for **Hermes**, **OpenClaw** and
-   **Empty box**, plus **Add any agent** (and any boxes you already created).
+3. **Main view.** You will see the built-in cards for **Hermes** and
+   **OpenClaw** plus any boxes you already created. The **New box** button at
+   the top right of the boxes grid (`n`) opens the single creation chooser:
+   - **Agent box** — Hermes or OpenClaw (already-boxed agents show
+     *Already boxed*),
+   - **Empty box** — a named clean Arch workbench, no agent,
+   - **Any app** — search Arch / Omarchy packages.
 
 ## Your first box
 
-- **Empty box** (fastest — no agent): select it and press `Enter`/`b`. Hako
-  builds `hako-empty`, installs the base workbench tools (`git`, Node.js, npm,
-  Python, pip, `base-devel`, `yay`, `openssh`, `ripgrep`), shares
-  `~/Agents/empty` as `/workspace`, and makes **Open box terminal** the primary
-  action. Press `Enter` or `t` to open a root shell inside it.
-- **Hermes / OpenClaw**: select a card and press `Enter`/`b`. The first boot
-  creates the Arch container, installs the agent package from the Omarchy
-  repository, and adds a badged launcher to your app menu (`SUPER + SPACE`).
-  After boxing, run the setup wizard (`s`) in a terminal inside the box.
-- **Any Arch / Omarchy package**: press `a`, type at least two letters, and
-  pick a suggestion (search covers package names and descriptions). Press
-  `Enter` to install the highlighted/exact package, or double-click a
-  suggestion. Hako creates `hako-custom-<package>`, installs it, detects a
-  launch command and icon, and adds a launcher.
+- **Empty box** (fastest — no agent): open **New box** (`n`), choose
+  **Empty box** (`2`), type a name (1–32 letters, numbers, spaces or `._-`,
+  starting with a letter/number, no `..`), and press `Enter`. Hako previews the
+  container `hako-empty-<slug>` and workspace `~/Agents/empty-<slug>` as you
+  type, rejects duplicate names, installs the base workbench tools (`git`,
+  Node.js, npm, Python, pip, `base-devel`, `yay`, `openssh`, `ripgrep`) and
+  makes **Open box terminal** the primary action. Press `Enter` or `t` to open
+  a root shell inside it. Create as many named Empty boxes as you like; each
+  saves its definition under `~/.local/state/hako/custom/`.
+- **Agent box (Hermes / OpenClaw)**: open **New box** → **Agent box** and pick
+  Hermes or OpenClaw, or select an unboxed built-in card and press
+  `Enter`/`b`. The first boot creates the Arch container, installs the agent
+  package from the Omarchy repository, and adds a badged launcher to your app
+  menu (`SUPER + SPACE`). After boxing, run the setup wizard (`s`) in a terminal
+  inside the box.
+- **Any app**: open **New box** → **Any app** (`3`, or press `a` to jump
+  straight there), type at least two letters, and pick a suggestion (search
+  covers package names and descriptions). Press `Enter` to install the
+  highlighted/exact package, or double-click a suggestion. Hako creates
+  `hako-custom-<package>`, installs it, detects a launch command and icon, and
+  adds a launcher.
 
-The install progress overlay shows every stage and a live log. It stays open
-when finished (`Enter` closes, `d` toggles the log, `c` copies it, `q`
-backgrounds a running job).
+The install progress overlay shows every stage, a live detail line and log,
+and a progress bar that keeps moving — a solid fill for measured steps plus a
+sweeping highlight for phases without a percentage (image download, container
+creation and first-boot cloud-init waiting). It stays open when finished
+(`Enter` closes, `d` toggles the log, `c` copies it, `q` backgrounds a running
+job). The newly created box is selected automatically when the job completes.
 
 ## What you have after setup
 
 | Location | What it is |
 |---|---|
-| `hako-hermes`, `hako-openclaw`, `hako-empty`, `hako-custom-*` | Incus containers (one per box) |
+| `hako-hermes`, `hako-openclaw`, `hako-empty-<name>`, `hako-custom-*` | Incus containers (one per box) |
 | `~/Agents/<agent>` | Host folder shared with the box at `/workspace` |
 | `~/.local/share/applications/hako-<agent>.desktop` | Badged app launcher (`<Name> (Hako)`) |
 | `~/.local/bin/hako-<agent>` | Wrapper that starts the box and opens the agent |
 | `~/.local/share/icons/hako/<agent>.png` | Launcher icon (app icon + Hako badge) |
-| `~/.local/state/hako/` | Private logs, runtime state, custom box defs, icons, profile hash |
+| `~/.local/state/hako/` | Private logs, runtime state, custom box defs (including `custom/empty-<slug>.json`), icons, profile hash |
 | Incus profile `hako-agent` | Rendered from `profile/hako-agent.yaml` for this host |
 
-The Empty box deliberately gets **no app-menu launcher** — open it from Hako
-with `t` or `Enter`.
+Named Empty boxes deliberately get **no app-menu launcher** — open one from
+Hako with `t` or `Enter`.
 
 ## A safe workflow
 

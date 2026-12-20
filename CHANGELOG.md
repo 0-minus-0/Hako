@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.2.0 — 2026-12-20
+
+### Added
+- **One New box flow**: a single **New box** button in the boxes-grid header (`n`; `a` opens the same dialog directly on Any app) replaces the separate Add and Empty cards/dialogs. The chooser has three tabs:
+  - **Agent box** (`1`) — Hermes / OpenClaw rows with icons, taglines and *Already boxed* status; boxes the selected unboxed agent.
+  - **Empty box** (`2`) — named on-demand workbench with live container/workspace preview and inline validation errors.
+  - **Any app** (`3`) — the Arch/Omarchy package search with suggestions, descriptions and optional launch command override.
+- **Named Empty boxes**: create as many as you like with chosen names (1–32 chars, starting alphanumeric, letters/numbers/spaces `._-`, no `..`). Each becomes container `hako-empty-<slug>`, workspace `~/Agents/empty-<slug>`, and definition `~/.local/state/hako/custom/empty-<slug>.json`; duplicate names/containers are rejected. No fixed built-in Empty box anymore.
+- **Refined box-spirit icon**: an open mint crate with its cream lid hinged ajar and a small box spirit peeking over the front rim, plus a matching monochrome mark for theme-tinted bar/header use and a deeper teal tile with inner rim/glow. Empty box cards keep the distinct amber crate + `>_` icon. `ICON_VERSION` is bumped to `"4"` so existing launcher badges refresh.
+- **Live, moving progress**: `agent.install` now seeds the job synchronously (`_begin_job`) so the overlay appears immediately. Progress is monotonic across steps, pacman `(n/total)` counters advance within the active step (`_set_active_progress`) instead of jumping backwards, and the backend publishes live detail lines for profile check, image download/container creation, cloud-init wait seconds, package output and wiring. The QML progress track combines solid fill with a continuously sweeping highlight, so unmeasured phases never look frozen.
+- Tests for monotonic progress and detail snapshots (`JobProgressTests`); docs, manifest, screenshots and preview regenerated for 1.2.0.
+
+### Changed
+- Grid cards are real boxes only; the New box button lives in the grid header and the dialog switches modes with `1`/`2`/`3`, `←`/`→`, mouse tabs, and `Tab` from the Empty box field.
+- After any install, the new box is selected automatically when the job completes.
+- Empty box creation API: `agent.install` `{id:"empty", name}`; the fixed `empty` catalog definition and `hako-empty` container are gone.
+
+### Fixed
+- Progress line freezing during new-container creation and first boot; pacman progress no longer jumps back to 18% when a new step starts.
+- Brief overlay flicker after starting an install (stale non-running status race).
+- QML placeholder/null binding warnings and the checkpoint value TypeError on boxes without snapshots.
+
 ## 1.1.0 — 2026-12-20
 
 ### Added
