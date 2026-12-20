@@ -233,6 +233,49 @@ class BoxEditTransactionTests(unittest.TestCase):
         self.assertEqual(hako._override_icon_files("hermes"), [])
         self.assertEqual(reset["icon"], hako._get_def("hermes")["icon"])
 
+    def test_wire_agent_syncs_runtime_metadata_after_edit(self):
+        os.makedirs(hako_config.CUSTOM_DIR, exist_ok=True)
+        path = os.path.join(hako_config.CUSTOM_DIR, "custom-demo.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({
+                "id": "custom-demo", "name": "demo", "tagline": "Boxed package · demo",
+                "description": "Demo", "type": "gui", "package": "demo", "command": "demo",
+                "builtin": False, "container": "hako-custom-demo",
+            }, fh)
+        hako._runtime_set("custom-demo", command="demo", type="gui", name="demo", tagline="old", icon="keep")
+        with mock.patch.object(hako_agents, "_command_valid", return_value=True), \
+             mock.patch.object(hako_launchers, "_badge_icon", side_effect=lambda src, dest: dest), \
+             mock.patch.object(hako_launchers, "_refresh_desktop_db"), \
+             mock.patch.object(hako_launchers, "_log"):
+            hako._update_box("custom-demo", {
+                "name": "Demo Two", "tagline": "New tag", "description": "New notes",
+                "command": "demo --new",
+            })
+        data = hako._read_json(os.path.join(hako_config.RUNTIME_DIR, "custom-demo.json"), {})
+        self.assertEqual(data["name"], "Demo Two")
+        self.assertEqual(data["tagline"], "New tag")
+        self.assertEqual(data["command"], "demo --new")
+        self.assertEqual(data["type"], "gui")
+        self.assertEqual(data["icon"], os.path.join(hako_config.ICON_DIR, "custom-demo.png"))
+
+    def test_migrate_runtime_metadata_repairs_stale_cache(self):
+        os.makedirs(hako_config.CUSTOM_DIR, exist_ok=True)
+        path = os.path.join(hako_config.CUSTOM_DIR, "custom-zed.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({
+                "id": "custom-zed", "name": "Zed", "tagline": "A high-performance, multiplayer code editor.",
+                "description": "Zed", "type": "gui", "package": "zed",
+                "command": "env ZED_ALLOW_ROOT=true zeditor --new",
+                "builtin": False, "container": "hako-custom-zed",
+            }, fh)
+        hako._runtime_set("custom-zed", command="env ZED_ALLOW_ROOT=true zeditor",
+                          type="gui", name="Zed", tagline="old")
+        self.assertTrue(hako_launchers._migrate_runtime_metadata())
+        self.assertFalse(hako_launchers._migrate_runtime_metadata())
+        data = hako._read_json(os.path.join(hako_config.RUNTIME_DIR, "custom-zed.json"), {})
+        self.assertEqual(data["command"], "env ZED_ALLOW_ROOT=true zeditor --new")
+        self.assertEqual(data["tagline"], "A high-performance, multiplayer code editor.")
+
     def test_meta_and_icon_rollback_when_launcher_write_fails(self):
         with mock.patch.object(hako_agents, "_load_icon_source", return_value=("png", self.PNG)), \
              mock.patch.object(hako_agents, "_convert_icon_bytes_to_png", return_value=self.PNG), \
@@ -1073,6 +1116,54 @@ class LauncherOwnershipTests(unittest.TestCase):
             if line.startswith("Name="):
                 self.assertNotIn("\n", line)
                 self.assertIn("Exec=/bin/sh", line)  # neutralized on the Name line
+
+    def test_wrapper_prefers_installed_plugin_entrypoint(self):
+        home = os.path.join(self.tmp.name, "home")
+        installed_dir = os.path.join(home, ".config", "omarchy", "plugins", hako_config.PLUGIN_ID)
+        dev_dir = os.path.join(self.tmp.name, "dev-plugin")
+        os.makedirs(installed_dir)
+        os.makedirs(dev_dir)
+        installed = os.path.join(installed_dir, "hako.py")
+        dev = os.path.join(dev_dir, "hako.py")
+        for path in (installed, dev):
+            open(path, "w").close()
+        defn = {"id": "demo", "name": "Demo", "type": "tui", "container": "hako-demo"}
+        with mock.patch.object(hako_config, "HOME", home), \
+             mock.patch.object(hako_config, "PLUGIN_DIR", dev_dir):
+            path = hako_launchers._write_wrapper("demo", defn)
+            body = open(path, encoding="utf-8").read()
+            self.assertIn(installed, body)
+            self.assertNotIn(dev, body)
+            self.assertIn("--attach demo", body)
+
+    def test_migrate_wrapper_paths_only_rewrites_managed_file(self):
+        home = os.path.join(self.tmp.name, "home")
+        installed_dir = os.path.join(home, ".config", "omarchy", "plugins", hako_config.PLUGIN_ID)
+        dev_dir = os.path.join(self.tmp.name, "dev-plugin")
+        os.makedirs(installed_dir)
+        os.makedirs(dev_dir)
+        installed = os.path.join(installed_dir, "hako.py")
+        dev = os.path.join(dev_dir, "hako.py")
+        for path in (installed, dev):
+            open(path, "w").close()
+        defs = [
+            {"id": "demo", "name": "Demo", "type": "tui", "container": "hako-demo"},
+            {"id": "other", "name": "Other", "type": "gui", "container": "hako-other"},
+        ]
+        managed = os.path.join(hako_config.BIN_DIR, "hako-demo")
+        with open(managed, "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/bash\n# Managed by hako — old\nexec /usr/bin/python3 %s --attach demo\n" % dev)
+        foreign = os.path.join(hako_config.BIN_DIR, "hako-other")
+        foreign_text = "#!/bin/bash\n# user wrapper\nexec /bin/true\n"
+        with open(foreign, "w", encoding="utf-8") as fh:
+            fh.write(foreign_text)
+        with mock.patch.object(hako_config, "HOME", home), \
+             mock.patch.object(hako_config, "PLUGIN_DIR", dev_dir), \
+             mock.patch.object(hako_agents, "_all_defs", return_value=defs):
+            self.assertTrue(hako_launchers._migrate_wrapper_paths())
+            self.assertFalse(hako_launchers._migrate_wrapper_paths())
+        self.assertIn(installed, open(managed, encoding="utf-8").read())
+        self.assertEqual(open(foreign, encoding="utf-8").read(), foreign_text)
 
     def test_remove_launcher_ignores_unowned_wrapper(self):
         wrapper = os.path.join(hako_config.BIN_DIR, "hako-x")

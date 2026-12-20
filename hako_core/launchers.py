@@ -94,18 +94,38 @@ def _refresh_icons_if_needed():
     return True
 
 
-def _write_wrapper(agent_id, defn):
-    os.makedirs(config.BIN_DIR, exist_ok=True)
-    path = os.path.join(config.BIN_DIR, "hako-%s" % agent_id)
+def _wrapper_target():
+    """Stable entrypoint for host launchers: the installed plugin if present."""
+    installed = os.path.join(config.HOME, ".config", "omarchy", "plugins", config.PLUGIN_ID, "hako.py")
+    if os.path.isfile(installed):
+        return installed
+    return os.path.join(config.PLUGIN_DIR, "hako.py")
+
+
+def _wrapper_body(agent_id, defn):
     mode = "--attach" if defn.get("type", "tui") == "tui" else "--open"
-    body = (
+    return (
         "#!/bin/bash\n"
         "# Managed by hako — %s in its own box.\n"
         "exec /usr/bin/python3 %s %s %s\n"
-    ) % (_clean_meta(defn.get("name", agent_id), 60), shlex.quote(os.path.join(config.PLUGIN_DIR, "hako.py")),
+    ) % (_clean_meta(defn.get("name", agent_id), 60), shlex.quote(_wrapper_target()),
          mode, shlex.quote(agent_id))
+
+
+def _runtime_fields(defn):
+    return {
+        "name": str(defn.get("name", defn.get("id", ""))),
+        "tagline": str(defn.get("tagline", "")),
+        "command": str(defn.get("command", "")),
+        "type": str(defn.get("type", "tui")),
+    }
+
+
+def _write_wrapper(agent_id, defn):
+    os.makedirs(config.BIN_DIR, exist_ok=True)
+    path = os.path.join(config.BIN_DIR, "hako-%s" % agent_id)
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write(body)
+        fh.write(_wrapper_body(agent_id, defn))
     os.chmod(path, 0o755)
     return path
 
@@ -158,7 +178,7 @@ def _wire_agent(defn):
     wrapper = _write_wrapper(agent_id, defn)
     desktop = _write_desktop(agent_id, defn, icon_path)
     _refresh_desktop_db()
-    _runtime_set(agent_id, icon=icon_path, desktop=desktop, wrapper=wrapper)
+    _runtime_set(agent_id, icon=icon_path, desktop=desktop, wrapper=wrapper, **_runtime_fields(defn))
     _log("launcher: %s" % desktop)
     return {"wrapper": wrapper, "desktop": desktop, "icon": icon_path}
 
@@ -191,6 +211,51 @@ def _migrate_terminal_launchers():
         changed = True
     if changed:
         _refresh_desktop_db()
+    return changed
+
+
+def _migrate_wrapper_paths():
+    """Point managed host wrappers at the stable installed plugin entrypoint."""
+    changed = False
+    from . import agents as _agents
+    for defn in _agents._all_defs():
+        if defn.get("type") == "empty":
+            continue
+        agent_id = defn["id"]
+        path = os.path.join(config.BIN_DIR, "hako-%s" % agent_id)
+        if not os.path.exists(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                content = fh.read()
+        except OSError:
+            continue
+        if "Managed by hako" not in content:
+            continue
+        if content == _wrapper_body(agent_id, defn):
+            continue
+        _write_wrapper(agent_id, defn)
+        changed = True
+    return changed
+
+
+def _migrate_runtime_metadata():
+    """Keep cached runtime box metadata in sync with current definitions."""
+    changed = False
+    from . import agents as _agents
+    for defn in _agents._all_defs():
+        if defn.get("type") == "empty":
+            continue
+        agent_id = defn["id"]
+        path = os.path.join(config.RUNTIME_DIR, "%s.json" % agent_id)
+        data = _read_json(path, None)
+        if not isinstance(data, dict):
+            continue
+        fields = _runtime_fields(defn)
+        if all(data.get(key) == value for key, value in fields.items()):
+            continue
+        _runtime_set(agent_id, **fields)
+        changed = True
     return changed
 
 
@@ -251,4 +316,4 @@ def _remove_launcher(agent_id):
     return removed
 
 
-__all__ = ['_refresh_desktop_db', '_icons_version', '_refresh_icons_if_needed', '_write_wrapper', '_write_desktop', '_wire_agent', '_migrate_terminal_launchers', '_migrate_root_gui_commands', '_file_is_ours', '_remove_launcher']
+__all__ = ['_refresh_desktop_db', '_icons_version', '_refresh_icons_if_needed', '_write_wrapper', '_write_desktop', '_wire_agent', '_migrate_terminal_launchers', '_migrate_wrapper_paths', '_migrate_runtime_metadata', '_migrate_root_gui_commands', '_file_is_ours', '_remove_launcher']

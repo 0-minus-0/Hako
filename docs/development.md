@@ -116,7 +116,7 @@ All requests: `{"id": "<str>", "method": "<name>", "params": {...}}`.
 | Method | Params | Returns |
 |---|---|---|
 | `ping` | — | `{ok: true}` |
-| `system.status` | — | Incus/tool/profile readiness, `ready`, current `job`, `settings`, `defaults`, `host`, `profile` summary, `profiles` and per-box `boxes` resources; auto-renders/imports profile, refreshes icons and migrates terminal/root-GUI commands |
+| `system.status` | — | Incus/tool/profile readiness, `ready`, current `job`, `settings`, `defaults`, `host`, `profile` summary, `profiles` and per-box `boxes` resources; auto-renders/imports profile, refreshes icons, migrates terminal/root-GUI commands, wrapper paths and runtime metadata |
 | `system.host_setup` | — | starts `scripts/host-prepare.sh` in a floating terminal |
 | `settings.get` | — | `{settings, defaults, host, profile, profiles, profiles_error, boxes}` — all Incus profiles plus each box's effective/inherited values, sources and overrides |
 | `settings.update_profile` | `{memory_mib?, cpu_cores?, max_processes?, swap?, autostart?}` | validates against host, writes settings, re-renders/updates `hako-agent` profile (rolls back on error, never clears per-box overrides); returns resource payload + `profile_result` |
@@ -301,6 +301,15 @@ container/cloud-init phases.
   `~/.local/share/applications/hako-<id>.desktop` with ownership markers.
 - `_remove_launcher` only removes `.desktop` files containing
   `X-Hako-Managed=true` and wrappers containing `Managed by hako`.
+- **Launcher wrapper target & runtime cache:** `_wrapper_target()` uses the
+  installed plugin entrypoint (`~/.config/omarchy/plugins/<plugin-id>/hako.py`)
+  whenever it exists, so wrappers written while developing/running from a repo
+  never depend on the repo staying at that path; otherwise it falls back to
+  `PLUGIN_DIR/hako.py`. `_migrate_wrapper_paths()` rewrites only managed
+  wrappers whose content differs from `_wrapper_body()` (repo-path wrappers
+  included) on `system.status`. `_wire_agent()` also stores `name`, `tagline`,
+  `command` and `type` in `RUNTIME_DIR/<id>.json`; `_migrate_runtime_metadata()`
+  syncs existing runtime files from current definitions on `system.status`.
 - `_extract_package_icon` copies an installed package's icon from the box into
   `~/.local/state/hako/icons/<id>.png` (PNG/SVG/JPG/WebP, size/format
   validated), converting with `rsvg-convert`/ImageMagick and falling back to a

@@ -107,9 +107,17 @@ def rpc_system_status(params):
         except Exception:  # noqa: BLE001 — launcher migration is best-effort
             info["launchers_migrated"] = False
         try:
+            info["wrappers_migrated"] = _migrate_wrapper_paths()
+        except Exception:  # noqa: BLE001 — wrapper migration is best-effort
+            info["wrappers_migrated"] = False
+        try:
             info["root_gui_env_migrated"] = _migrate_root_gui_commands()
         except Exception:  # noqa: BLE001 — command migration is best-effort
             info["root_gui_env_migrated"] = False
+        try:
+            info["runtime_metadata_synced"] = _migrate_runtime_metadata()
+        except Exception:  # noqa: BLE001 — runtime metadata sync is best-effort
+            info["runtime_metadata_synced"] = False
     info["ready"] = bool(info["incus_ok"] and info["profile_ok"])
     return info
 

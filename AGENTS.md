@@ -65,7 +65,7 @@ App.qml ───────┘   (one bridge process per component)      (thre
 | Method | Params | Returns |
 |--------|--------|---------|
 | `ping` | — | `{ok: true}` |
-| `system.status` | — | incus/tool/profile readiness, `ready`, current `job`, `settings`, `defaults`, `host`, `profile` summary, `profiles` + `boxes` resource inventory; auto-imports/updates profile, refreshes launcher/custom icons (icon version) and migrates terminal/root-GUI commands when Incus is reachable |
+| `system.status` | — | incus/tool/profile readiness, `ready`, current `job`, `settings`, `defaults`, `host`, `profile` summary, `profiles` + `boxes` resource inventory; auto-imports/updates profile, refreshes launcher/custom icons (icon version), migrates terminal/root-GUI commands, wrapper paths and runtime metadata when Incus is reachable |
 | `system.host_setup` | — | starts `scripts/host-prepare.sh` in a floating terminal |
 | `settings.get` | — | `{settings, defaults, host, profile, profiles, profiles_error, boxes}` — all Incus profiles (role, usage, config/device summaries) plus each box's effective/inherited values, sources, overrides and nulls |
 | `settings.update_profile` | `{memory_mib?, cpu_cores?, max_processes?, swap?, autostart?}` | validated (host bounds) → private `settings.json` → `_prepare_profile(force=True)`; rolls back on Incus failure; never clears per-box overrides; returns resource payload + `profile_result` |
@@ -110,13 +110,13 @@ Setup-done marker: `/root/.hako/setup-done` (touched after wizard; Hermes has de
 
 ## 8. Host wiring
 
-- `~/.local/bin/hako-<id>` — wrapper invoking `hako.py --attach <id>` (TUI) or `--open <id>` (GUI/OpenClaw).
+- `~/.local/bin/hako-<id>` — wrapper invoking `hako.py --attach <id>` (TUI) or `--open <id>` (GUI/OpenClaw). `_wrapper_target()` always prefers the stable installed plugin entrypoint (`~/.config/omarchy/plugins/<plugin-id>/hako.py`) when present, falling back to the current `PLUGIN_DIR` only when not installed; `_migrate_wrapper_paths()` on `system.status` rewrites managed wrappers still pointing at a repo/dev path.
 - `~/.local/share/applications/hako-<id>.desktop` — badged launcher (`Name=<Name> (Hako)`), `X-Hako-Managed=true`, `X-Hako-Agent`, `X-Hako-Container`, `X-Hako-Type`, `X-Incus-Container`.
 - `~/.local/share/icons/hako/<id>.png` — agent icon composited with `assets/badge.png`.
 - `~/.local/state/hako/custom/<id>.json` — custom box definitions AND named Empty box definitions (`empty-<slug>.json`).
 - `~/.local/state/hako/icons/<id>.png` — extracted app icon for a custom box card (fallback monogram tile); `~/.local/state/hako/icons/overrides/<id>-<hash>.png` — validated/converted user icon override chosen via `agent.update_box` (private 0600; `_box_icon_effective()` prefers it for cards and `_wire_agent` badged launchers). `_refresh_icons_if_needed()` updates launcher composites and legacy custom boxes once per `ICON_VERSION` (`"4"` currently, stored in `STATE_DIR/icons.version`). Named Empty boxes get no launcher files.
 - Per-box resource overrides live on the Incus instance's local config (`incus config set <box> limits.memory=…`, `limits.cpu`, `limits.processes`, `limits.memory.swap`, `boot.autostart`; unset via `incus config unset`). The `hako-agent` profile supplies defaults; Incus applies `default` → `hako-agent` → local config. All profile inventory is read with `incus profile list --format json`.
-- `~/.local/state/hako/runtime/<id>.json` — icon/desktop/wrapper paths, OpenClaw `proxy_port`.
+- `~/.local/state/hako/runtime/<id>.json` — icon/desktop/wrapper paths, cached box metadata (`name`, `tagline`, `command`, `type`), OpenClaw `proxy_port`. `_wire_agent()` refreshes metadata on every launcher rewrite/box edit; `_migrate_runtime_metadata()` on `system.status` repairs stale files.
 - Workspace reconciliation: `_ensure_box_started(defn)` creates `~/Agents/<id>` before starting, starts the container, then `_ensure_box_workspace(defn)` calls `_ensure_workspace_device()` (device `workspace` must be `disk`, `source=~/Agents/<id>`, `path=/workspace`; a mismatched device is removed and re-added) and `_prepare_workspace()` (ACL entries for host uid + container root's mapped host uid; deferred without widening permissions if the container is not running/uid map unavailable; `0777` fallback only when `setfacl` is absent/fails). It then calls `_ensure_workspace_link()` which creates `/root/workspace -> /workspace` only when `/root/workspace` is absent — never overwriting a real directory/file or a different symlink — and returns a best-effort `present|created|blocked|other|error` status. Used by install wiring, `--attach`/`--open`, `agent.open`, `agent.shell`, `agent.setup`, and `agent.gateway`; snapshot restore re-reconciles if it starts the box. All launch commands still start in `/workspace`.
 - Never delete the workspace folder on remove.
 

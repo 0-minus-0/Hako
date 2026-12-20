@@ -272,7 +272,11 @@ launching manually).
 For every non-empty box Hako writes:
 
 - `~/.local/bin/hako-<agent>` — runs `hako.py --attach <agent>` (TUI) or
-  `--open <agent>` (GUI/dashboard). The wrapper carries `Managed by hako`.
+  `--open <agent>` (GUI/dashboard). The wrapper carries `Managed by hako` and
+  targets the installed plugin under `~/.config/omarchy/plugins/<plugin-id>/`
+  when present (never a temporary dev checkout); `system.status` migrates old
+  managed wrappers to that stable target and keeps cached runtime metadata in
+  sync with box definitions.
 - `~/.local/share/applications/hako-<agent>.desktop` — `Name=<Name> (Hako)`,
   `Icon=~/.local/share/icons/hako/<agent>.png`, `X-Hako-Managed=true`, and
   metadata keys `X-Hako-Agent`, `X-Hako-Container`, `X-Hako-Type`,
@@ -362,7 +366,7 @@ gateway is ensured running.
 | `~/.local/state/hako/` | Private state dir (`0700`) |
 | `~/.local/state/hako/install.log` | UI job log (noise filtered, secrets redacted) |
 | `~/.local/state/hako/install.full.log` | Full streaming log (secrets redacted) |
-| `~/.local/state/hako/runtime/<id>.json` | Launcher paths, OpenClaw proxy port |
+| `~/.local/state/hako/runtime/<id>.json` | Launcher paths, cached box metadata and OpenClaw proxy port |
 | `~/.local/state/hako/custom/<id>.json` | Custom box and named Empty box (`empty-<slug>.json`) definitions |
 | `~/.local/state/hako/meta/<id>.json` | Display-name/tagline/description overrides for built-in boxes |
 | `~/.local/state/hako/settings.json` | Profile resource limits from Settings |
