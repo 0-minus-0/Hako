@@ -707,6 +707,25 @@ Item {
     }
   }
 
+  // Left/Right in a single-line field edits the caret first; at the field's
+  // start/end (or when empty) they move between the three New box tabs.
+  function fieldArrowNav(field, dir, event) {
+    if (!field || !event) return
+    var selected = field.selectedText ? String(field.selectedText) : ""
+    if (selected.length > 0) { event.accepted = false; return }
+    var pos = Number(field.cursorPosition)
+    var len = String(field.text || "").length
+    if (dir < 0) {
+      if (pos > 0) { event.accepted = false; return }
+      root.cycleCreateMode(-1)
+      event.accepted = true
+    } else {
+      if (pos < len) { event.accepted = false; return }
+      root.cycleCreateMode(1)
+      event.accepted = true
+    }
+  }
+
   function submitCreate() {
     if (root.createMode === "empty") { root.submitEmpty(); return }
     if (root.createMode === "app") { root.submitAdd(); return }
@@ -2358,6 +2377,8 @@ Item {
               text: root.emptyName
               hasCursor: true
               onTextEdited: { root.emptyName = text; root.emptyError = "" }
+              Keys.onLeftPressed: function(event) { root.fieldArrowNav(emptyField, -1, event) }
+              Keys.onRightPressed: function(event) { root.fieldArrowNav(emptyField, 1, event) }
               Keys.onEscapePressed: function(event) { root.closeCreate(); event.accepted = true }
               Keys.onReturnPressed: function(event) { root.submitEmpty(); event.accepted = true }
               Keys.onTabPressed: function(event) { root.cycleCreateMode(1); event.accepted = true }
@@ -2403,6 +2424,8 @@ Item {
               text: root.addPackage
               hasCursor: true
               onTextEdited: { root.addPackage = text; root.schedulePackageSearch() }
+              Keys.onLeftPressed: function(event) { root.fieldArrowNav(addField, -1, event) }
+              Keys.onRightPressed: function(event) { root.fieldArrowNav(addField, 1, event) }
               Keys.onEscapePressed: function(event) { root.closeCreate(); event.accepted = true }
               Keys.onUpPressed: function(event) {
                 if (root.pkgResults.length > 0) { root.movePkgSel(-1); event.accepted = true }
@@ -2544,6 +2567,8 @@ Item {
               text: root.addCommand
               hasCursor: false
               onTextEdited: root.addCommand = text
+              Keys.onLeftPressed: function(event) { root.fieldArrowNav(addCmdField, -1, event) }
+              Keys.onRightPressed: function(event) { root.fieldArrowNav(addCmdField, 1, event) }
               Keys.onEscapePressed: function(event) { root.closeCreate(); event.accepted = true }
               Keys.onTabPressed: function(event) { addField.forceActiveFocus(); event.accepted = true }
               Keys.onReturnPressed: function(event) { root.submitAdd(); event.accepted = true }
@@ -2569,12 +2594,12 @@ Item {
               anchors.rightMargin: Style.space(10)
               anchors.verticalCenter: parent.verticalCenter
               text: root.createMode === "agent"
-                ? "↑↓ pick agent   Enter box   Esc cancel"
+                ? "↑↓ pick agent   ←→ tabs   Enter box   Esc cancel"
                 : (root.createMode === "empty"
-                  ? (root.emptyError !== "" ? "Enter retry   Tab next   Esc cancel" : "Enter create   Tab next   Esc cancel")
+                  ? (root.emptyError !== "" ? "Enter retry   ←→ tabs   Esc cancel" : "Enter create   ←→ tabs   Esc cancel")
                   : (root.addSuggestOpen && root.pkgResults.length > 0
-                    ? "↑↓ choose   Tab fill   Enter box app"
-                    : "Type to search   Tab command   Enter box app   Esc cancel"))
+                    ? "↑↓ choose   ←→ tabs   Tab fill   Enter box app"
+                    : "Type to search   ←→ tabs   Tab command   Enter box app   Esc cancel"))
               color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Math.max(9, Style.font.caption - 1)

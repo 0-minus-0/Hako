@@ -199,13 +199,15 @@ first line).
   characters and wait ~200 ms (debounce). If the error says “package search
   failed”, check that `pacman -Ss btop` works in a terminal (sync/repair repos).
   The dialog still lets you press `Enter` to try the exact typed name.
-- **Keys do nothing in the New box dialog** — while a text field is focused it
-  owns typing: in Any app `↑`/`↓` choose suggestions, `Tab` fills the
-  suggestion or moves to the command override, `Enter` installs, `Esc` closes.
-  In Empty box, `Tab` moves to the next tab and `Enter` creates. When no field
-  is focused, `1`/`2`/`3` switch tabs, `←`/`→` cycle tabs, `↑`/`↓` pick an
-  agent, `Enter` runs the primary action and `Esc` closes. After closing focus
-  returns to the grid.
+- **Keys do nothing in the New box dialog** — `←`/`→` always move between
+  Agent box, Empty box and Any app: in a text field they edit the caret first
+  and switch tabs when the caret is at the field's start/end (empty fields
+  switch immediately). `1`/`2`/`3` jump straight to a tab from anywhere. While
+  a text field is focused it owns typing: in Any app `↑`/`↓` choose
+  suggestions, `Tab` fills the suggestion or moves to the command override,
+  `Enter` installs, `Esc` closes. In Empty box, `Tab` moves to the next tab and
+  `Enter` creates. In Agent box, `↑`/`↓` pick an agent; `Enter` runs the
+  primary action and `Esc` closes. After closing focus returns to the grid.
 - **Progress bar during container creation** — the solid fill advances at step
   boundaries and with pacman counters; a highlight sweeps continuously across
   the track during phases without a percentage, and the detail line shows

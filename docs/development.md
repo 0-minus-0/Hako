@@ -195,10 +195,15 @@ separate add/empty placeholder cards and dialogs were removed. Relevant state:
 `emptyError`, `pkgResults`, `pkgSearching`, `pkgSearchError`, `pkgSel`,
 `pkgQuery`, `pkgNavigated`, `addSuggestOpen`. Helpers: `openCreate(mode)`,
 `closeCreate()`, `setCreateMode(mode)`, `cycleCreateMode(dir)`,
-`focusCreateMode()`, `nextBoxableAgent()`, `moveCreateAgent()`,
-`submitCreate()`, `resetPkgSearch()`. `root.agentChoices` filters built-in
+`focusCreateMode()`, `fieldArrowNav(field, dir, event)`, `nextBoxableAgent()`,
+`moveCreateAgent()`, `submitCreate()`, `resetPkgSearch()`. `root.agentChoices` filters built-in
 agents for the Agent box tab; `root.hasBoxableAgent` controls whether an
 unboxed agent can be created. The debounce timer is `pkgSearchTimer` (180 ms).
+
+`←`/`→` cycle the three tabs from every mode. `emptyField`, `addField` and
+`addCmdField` call `fieldArrowNav()`: arrow keys move the caret while there is
+text to traverse, and switch to the previous/next tab at the field's start/end
+(or immediately when empty). Keep new text fields wired the same way.
 
 Keep Enter semantics:
 

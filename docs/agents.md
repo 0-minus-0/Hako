@@ -97,8 +97,8 @@ and the new box is selected when the job finishes.
 
 | Input | Result |
 |---|---|
-| `1` / `2` / `3` | Switch between Agent box, Empty box and Any app (when focus is not in a text field) |
-| `←` / `→` | Cycle tabs when the chooser (not a text field) has focus |
+| `1` / `2` / `3` | Switch between Agent box, Empty box and Any app (always) |
+| `←` / `→` | Cycle tabs from every mode. In a text field they move the caret while there is room, then switch tabs at the start/end; an empty field switches immediately |
 | `Tab` | In Empty box: move to the next tab. In Any app: fill highlighted suggestion / move to launch-command field; from launch command, back to package field |
 | `↑` / `↓` | Agent box: move between unboxed agents. Any app: move through suggestions |
 | `Enter` | Primary action: box selected agent / create named Empty box / box app (in text fields it submits; in Any app with a selected suggestion it installs the suggestion when appropriate) |

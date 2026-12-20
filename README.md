@@ -96,7 +96,7 @@ Hako is mouse-friendly — every card, action row, snapshot button and dialog is
 | `r` / `F5` | Refresh |
 | `?` | Help |
 
-Inside the **New box** dialog: `1` / `2` / `3` pick Agent box, Empty box or Any app (`←`/`→` cycle when the chooser has focus; `Tab` moves to the next mode from the Empty box field). `↑`/`↓` pick an agent or package suggestion, `Enter` runs the primary action, `Esc` closes. In Any app, type 2+ letters to search, `Tab` fills a suggestion or moves to the command override, and double-clicking a suggestion installs it directly.
+Inside the **New box** dialog: `1` / `2` / `3` pick Agent box, Empty box or Any app, and `←`/`→` move between the three tabs from every mode — in text fields they move the caret first and switch tabs at the field's start/end (or immediately when the field is empty). `↑`/`↓` pick an agent or package suggestion, `Enter` runs the primary action, `Esc` closes. In Any app, type 2+ letters to search, `Tab` fills a suggestion or moves to the command override, and double-clicking a suggestion installs it directly.
 
 Inside the job overlay: `d` toggles the log, `c` copies it, `q` backgrounds a running job, `Enter` closes a finished one.
 
