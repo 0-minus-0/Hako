@@ -25,13 +25,14 @@ Inside the box, the agent **can still**:
 - use the Wayland, X11 and PulseAudio proxy sockets that Hako exposes for GUI
   and audio apps;
 - read and write everything in `/workspace`, which is your `~/Agents/<agent>`
-  folder on the host.
+  folder on the host (also accessible inside the box via the convenience
+  symlink `/root/workspace -> /workspace`).
 
 ## What is shared with the host
 
 | Surface | Scope |
 |---|---|
-| Workspace folder | Only `~/Agents/<agent>` is bind-mounted at `/workspace`. Host home, SSH keys, browser profiles, credentials and other folders are **not** mounted. |
+| Workspace folder | Only `~/Agents/<agent>` is bind-mounted at `/workspace`, with the in-box symlink `/root/workspace -> /workspace` (created only when absent, never overwriting a real path). The rest of `/root` inside the container, the host home, SSH keys, browser profiles, credentials and other folders are **not** mounted. |
 | GUI / audio proxy devices | Wayland socket, X11 socket, PulseAudio socket, bound to your user. GUI apps inside the box can interact with the display/audio server as your user (including the shared Wayland clipboard via `wl-clipboard`), exactly like a host GUI app would. |
 | GPU device | GPU device node access is passed through for rendering. |
 | Network | The box has its own network stack and outbound network access through Incus. OpenClaw's dashboard proxy listens only on `127.0.0.1` on the host. |

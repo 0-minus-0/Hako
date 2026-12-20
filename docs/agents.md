@@ -165,7 +165,15 @@ the workspace first.
   works for every boxed agent, including the Empty box.
 - `w` opens the host side (`~/Agents/<agent>`) in your file manager.
 - Both host user and container root can read/write `/workspace` thanks to ACLs
-  applied when the box is created.
+  applied when the box is created. `/workspace` is the canonical path;
+  `/root/workspace -> /workspace` is a convenience alias created when absent
+  so apps/file pickers starting in `$HOME` (`/root`) can find the workspace.
+  `/root` otherwise stays private to the box. Hako never overwrites an
+  existing real `/root/workspace` directory/file or different symlink.
+- Opening a box (terminal, setup, agent/app open, gateway) checks and repairs
+  the host folder, Incus `workspace` device (`source`/`path`), ACLs while
+  running, and the `/root/workspace` alias. Raw `incus exec` starts in `/root`
+  by Incus default; use `incus exec --cwd /workspace <box> -- bash` manually.
 - **Clipboard:** box terminals use `TUI.hako.*` app IDs so Hyprland tags them
   as terminals and Omarchy's universal clipboard (`SUPER+C` / `SUPER+V`, or
   `Ctrl+Shift+C/V` directly) works with the host. Every box also has

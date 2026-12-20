@@ -46,6 +46,8 @@ def _containers_map():
                     "profiles": list(row.get("profiles") or []),
                     "config": dict(row.get("config") or {}),
                     "expanded_config": dict(row.get("expanded_config") or {}),
+                    "devices": dict(row["devices"]) if isinstance(row.get("devices"), dict) else {},
+                    "expanded_devices": dict(row["expanded_devices"]) if isinstance(row.get("expanded_devices"), dict) else {},
                 }
         except ValueError:
             pass
@@ -202,14 +204,17 @@ def _container_root_host_uid(container):
 
 def _prepare_workspace(container, path):
     """Shared folder writable by both the host user and the container's root."""
-    os.makedirs(path, exist_ok=True)
     try:
-        os.chmod(path, 0o755)
-    except OSError:
-        pass
+        os.makedirs(path, exist_ok=True)
+    except OSError as exc:
+        raise SandboxError("could not create workspace folder: %s" % exc) from exc
     host_uid = os.getuid()
     root_host_uid = _container_root_host_uid(container)
-    if config.SETFACL and root_host_uid is not None:
+    if config.SETFACL:
+        if root_host_uid is None:
+            # Container is stopped or its uid map is unavailable. Leave any
+            # existing permissions/ACLs alone; reapply when it is running.
+            return
         try:
             _run([config.SETFACL, "-m",
                   "u::rwx,u:%d:rwx,u:%d:rwx,g::rwx,m::rwx,o::---" % (host_uid, root_host_uid),
@@ -226,22 +231,41 @@ def _prepare_workspace(container, path):
         pass
 
 
+def _workspace_device_matches(device, path):
+    if not isinstance(device, dict):
+        return False
+    return (
+        str(device.get("type") or "") == "disk"
+        and str(device.get("path") or "") == "/workspace"
+        and os.path.normpath(str(device.get("source") or "")) == os.path.normpath(path)
+    )
+
+
 def _ensure_workspace_device(container, agent_id):
+    if not _valid_container(container):
+        raise SandboxError("bad container name")
+    if not _valid_id(agent_id):
+        raise SandboxError("bad agent id")
     path = _workspace_path(agent_id)
-    os.makedirs(path, exist_ok=True)
-    exists = False
     try:
-        rc, out, _ = _incus(["config", "device", "list", container], timeout=20)
-        if rc == 0:
-            for token in re.split(r"[\s│|]+", out or ""):
-                if token.strip() == config.WORKSPACE_DEVICE:
-                    exists = True
-                    break
-    except SandboxError:
-        pass
-    if not exists:
+        os.makedirs(path, exist_ok=True)
+    except OSError as exc:
+        raise SandboxError("could not create workspace folder: %s" % exc) from exc
+    state = _container_state(container)
+    devices = state.get("devices") if isinstance(state.get("devices"), dict) else {}
+    existing = devices.get(config.WORKSPACE_DEVICE)
+    if existing is not None and not _workspace_device_matches(existing, path):
         rc, out, err = _incus(
-            ["config", "device", "add", container, config.WORKSPACE_DEVICE, "disk", "source=" + path, "path=/workspace"],
+            ["config", "device", "remove", container, config.WORKSPACE_DEVICE],
+            timeout=30,
+        )
+        if rc != 0:
+            raise SandboxError("failed to reset workspace device: %s" % (err or out).strip())
+        existing = None
+    if existing is None:
+        rc, out, err = _incus(
+            ["config", "device", "add", container, config.WORKSPACE_DEVICE, "disk",
+             "source=" + path, "path=/workspace"],
             timeout=30,
         )
         if rc != 0:
@@ -250,4 +274,66 @@ def _ensure_workspace_device(container, agent_id):
     return path
 
 
-__all__ = ['_containers_map', '_container_state', '_wait_ready', '_ensure_container', '_ensure_started', '_container_memory', '_snapshots', '_workspace_path', '_container_root_host_uid', '_prepare_workspace', '_ensure_workspace_device']
+def _ensure_workspace_link(container):
+    """Best-effort /root/workspace -> /workspace alias; never clobbers user paths."""
+    script = (
+        'if [ -L /root/workspace ]; then\n'
+        '  if [ "$(readlink /root/workspace)" = "/workspace" ]; then echo present; else echo other; fi\n'
+        'elif [ -e /root/workspace ]; then\n'
+        '  echo blocked\n'
+        'else\n'
+        '  ln -s /workspace /root/workspace 2>/dev/null || true\n'
+        '  if [ -L /root/workspace ] && [ "$(readlink /root/workspace)" = "/workspace" ]; then echo created\n'
+        '  elif [ -L /root/workspace ]; then echo other\n'
+        '  elif [ -e /root/workspace ]; then echo blocked\n'
+        '  else echo error; fi\n'
+        'fi\n'
+    )
+    try:
+        rc, out, _ = _incus(["exec", container, "--", "sh", "-c", script], timeout=20)
+    except SandboxError:
+        return "error"
+    if rc != 0:
+        return "error"
+    lines = [line.strip() for line in (out or "").splitlines() if line.strip()]
+    status = lines[-1] if lines else "error"
+    return status if status in ("present", "created", "blocked", "other") else "error"
+
+
+def _workspace_targets(defn):
+    if not isinstance(defn, dict):
+        raise SandboxError("invalid box definition")
+    agent_id = str(defn.get("id") or "").strip()
+    container = str(defn.get("container") or "").strip()
+    if not _valid_id(agent_id):
+        raise SandboxError("invalid agent id")
+    if not _valid_container(container):
+        raise SandboxError("bad container name")
+    return agent_id, container
+
+
+def _ensure_box_workspace(defn):
+    """Reconcile the host folder, Incus workspace device, ACLs and /root/workspace alias."""
+    agent_id, container = _workspace_targets(defn)
+    path = _ensure_workspace_device(container, agent_id)
+    link = _ensure_workspace_link(container)
+    return {"path": path, "link": link}
+
+
+def _ensure_box_started(defn):
+    """Start a box and reconcile its shared workspace before opening anything."""
+    agent_id, container = _workspace_targets(defn)
+    state = _container_state(container)
+    if not state["exists"]:
+        raise SandboxError("box %s does not exist — box the agent first" % container)
+    path = _workspace_path(agent_id)
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError as exc:
+        raise SandboxError("could not create workspace folder: %s" % exc) from exc
+    _ensure_started(container)
+    _ensure_box_workspace(defn)
+    return container
+
+
+__all__ = ['_containers_map', '_container_state', '_wait_ready', '_ensure_container', '_ensure_started', '_container_memory', '_snapshots', '_workspace_path', '_container_root_host_uid', '_prepare_workspace', '_workspace_device_matches', '_ensure_workspace_device', '_ensure_workspace_link', '_ensure_box_workspace', '_ensure_box_started']

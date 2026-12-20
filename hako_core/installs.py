@@ -215,7 +215,7 @@ def _do_install(agent_id, params=None):
         _set_job(detail="Wiring workspace /workspace…" if empty else "Wiring launcher and workspace…")
 
         _container_root(container, "mkdir -p /root/.hako && chmod 700 /root/.hako", timeout=30)
-        _ensure_workspace_device(container, agent_id)
+        _ensure_box_workspace(defn)
 
         if custom or empty:
             os.makedirs(config.CUSTOM_DIR, exist_ok=True)

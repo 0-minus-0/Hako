@@ -127,13 +127,19 @@ job). The newly created box is selected automatically when the job completes.
 | Location | What it is |
 |---|---|
 | `hako-hermes`, `hako-openclaw`, `hako-empty-<name>`, `hako-custom-*` | Incus containers (one per box) |
-| `~/Agents/<agent>` | Host folder shared with the box at `/workspace` |
+| `~/Agents/<agent>` | Host folder shared with the box at `/workspace` (also linked as `/root/workspace` inside the box) |
 | `~/.local/share/applications/hako-<agent>.desktop` | Badged app launcher (`<Name> (Hako)`) |
 | `~/.local/bin/hako-<agent>` | Wrapper that starts the box and opens the agent |
 | `~/.local/share/icons/hako/<agent>.png` | Launcher icon (app icon + Hako badge) |
 | `~/.local/state/hako/` | Private logs, runtime state, custom box defs (including `custom/empty-<slug>.json`), icons, profile hash |
 | Incus profile `hako-agent` | Rendered from `profile/hako-agent.yaml` for this host; defaults for all Hako boxes |
 | Box local Incus config | Per-box overrides for `limits.memory`, `limits.cpu`, `limits.processes`, `limits.memory.swap`, `boot.autostart` from Settings → This box |
+
+Hako opens terminals and agents at the canonical `/workspace` path. Incus's
+raw `incus exec` default is `/root` (the box's private config home); the
+`/root/workspace -> /workspace` symlink makes the shared folder reachable from
+home-based file pickers too. Use `incus exec --cwd /workspace <box> -- bash`
+for manual commands.
 
 Named Empty boxes deliberately get **no app-menu launcher** — open one from
 Hako with `t` or `Enter`.
@@ -144,8 +150,8 @@ Hako with `t` or `Enter`.
 2. Press `c` to create a checkpoint (Incus snapshot) before letting it work.
 3. If the agent breaks its own machine, press `R` to restore the checkpoint.
    Your shared workspace folder is untouched by snapshots.
-4. Keep work products in `/workspace` (`~/Agents/<agent>`), which survives
-   restores and box removal.
+4. Keep work products in `/workspace` (`~/Agents/<agent>`, also linked as
+   `/root/workspace` inside the box), which survives restores and box removal.
 
 ## Updating and removing
 

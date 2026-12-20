@@ -137,12 +137,36 @@ the New box dialog previews the resulting container and workspace).
   ```
   The workspace `~/Agents/empty-<slug>` is never deleted automatically.
 
+## Where is the workspace? Why does a shell start at `/root`?
+
+- The shared folder inside every box is `/workspace`, mounted from
+  `~/Agents/<agent>` on the host. Hako's box terminal, Empty box open,
+  TUI/GUI agents, setup wizards and dashboard gateway start in `/workspace`.
+- A convenience symlink `/root/workspace -> /workspace` is created on install
+  and when opening older boxes, so file pickers/tools that start in
+  `$HOME` (`/root`) can reach the same files. It is only a symlink: the rest of
+  `/root` stays private to the box, and `HOME` is not moved.
+- Raw `incus exec <box> -- bash` starts in `/root` because that is Incus's
+  default working directory, not a Hako setting. Use
+  `incus exec --cwd /workspace <box> -- bash` or `cd /workspace`. Opening the
+  box from Hako reconciles the workspace device, ACLs and symlink.
+- If `/root/workspace` already existed as a real file/directory or a symlink to
+  somewhere else, Hako leaves it untouched. Move/remove it yourself, then
+  reopen the box to create the alias.
+
 ## Workspace permissions
 
 `~/Agents/<agent>` should be writable both by your host user and by container
 root. Hako applies ACLs using the host uid that container root maps to. If
 files created inside the box show as UID `1000000` on the host, that is
 expected; ACL entries should still let you edit/delete them.
+
+Opening a box also ensures the host folder exists before start, verifies the
+Incus `workspace` device points to `~/Agents/<agent>` at `/workspace`, repairs
+a missing/mismatched device, and reapplies ACLs while the container is running.
+Hako never widens an existing folder to `0777` just because the container is
+stopped; ACL setup is deferred until the box runs (the `0777` fallback only
+applies when `setfacl` is unavailable or fails).
 
 To re-apply permissions for a box (example: named Empty box
 `hako-empty-scratch` / `empty-scratch`):

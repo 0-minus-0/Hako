@@ -400,6 +400,8 @@ class ProfileTests(unittest.TestCase):
         self.assertIn("limits.memory: 4GiB", rendered)
         self.assertIn('limits.memory.swap: "true"', rendered)
         self.assertIn('boot.autostart: "false"', rendered)
+        self.assertIn("This is a Hako box", rendered)
+        self.assertIn("/root/workspace links to it", rendered)
         # The profile must not introduce privileged user rules of its own.
         self.assertNotIn("passwordless", rendered.lower())
         self.assertNotIn("NOPASS" + "WD", rendered.upper())
@@ -429,6 +431,205 @@ class ProfileTests(unittest.TestCase):
         self.assertIn("limits.memory: 6GiB", rendered)
         self.assertNotIn("limits.cpu:", rendered)
         self.assertNotIn("limits.processes:", rendered)
+
+
+class WorkspaceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._saved = hako_config.AGENTS_ROOT
+        hako_config.AGENTS_ROOT = os.path.join(self.tmp.name, "Agents")
+        os.makedirs(hako_config.AGENTS_ROOT)
+
+    def tearDown(self):
+        hako_config.AGENTS_ROOT = self._saved
+        self.tmp.cleanup()
+
+    def test_containers_map_keeps_devices(self):
+        row = {
+            "name": "hako-demo", "status": "Running", "profiles": ["default", "hako-agent"],
+            "config": {}, "expanded_config": {},
+            "devices": {"workspace": {"type": "disk", "path": "/workspace", "source": "/tmp/demo"}},
+            "expanded_devices": {
+                "workspace": {"type": "disk", "path": "/workspace", "source": "/tmp/demo"},
+                "eth0": {"type": "nic"},
+            },
+        }
+        with mock.patch.object(hako_containers, "_incus", return_value=(0, json.dumps([row]), "")):
+            state = hako_containers._containers_map()
+        self.assertEqual(state["hako-demo"]["devices"]["workspace"]["source"], "/tmp/demo")
+        self.assertEqual(state["hako-demo"]["expanded_devices"]["eth0"]["type"], "nic")
+
+    def test_workspace_device_added_when_missing(self):
+        path = os.path.join(hako_config.AGENTS_ROOT, "demo")
+        calls = []
+
+        def fake_incus(args, timeout=120, input_text=None, binary=False):
+            calls.append(args)
+            return 0, "", ""
+
+        with mock.patch.object(hako_containers, "_container_state", return_value={
+            "exists": True, "status": "running", "devices": {},
+        }), mock.patch.object(hako_containers, "_incus", side_effect=fake_incus), \
+             mock.patch.object(hako_containers, "_prepare_workspace") as prepare:
+            got = hako_containers._ensure_workspace_device("hako-demo", "demo")
+        self.assertEqual(got, path)
+        self.assertTrue(os.path.isdir(path))
+        self.assertIn(
+            ["config", "device", "add", "hako-demo", "workspace", "disk",
+             "source=" + path, "path=/workspace"],
+            calls,
+        )
+        prepare.assert_called_once_with("hako-demo", path)
+
+    def test_workspace_device_repaired_when_path_or_source_differs(self):
+        path = os.path.join(hako_config.AGENTS_ROOT, "demo")
+        wrong_devices = (
+            {"type": "disk", "path": "/old", "source": path},
+            {"type": "disk", "path": "/workspace", "source": "/tmp/other"},
+            {"type": "proxy", "path": "/workspace", "source": path},
+        )
+        for wrong in wrong_devices:
+            calls = []
+
+            def fake_incus(args, timeout=120, input_text=None, binary=False):
+                calls.append(args)
+                return 0, "", ""
+
+            with self.subTest(wrong=wrong), \
+                 mock.patch.object(hako_containers, "_container_state", return_value={
+                     "exists": True, "status": "running", "devices": {"workspace": wrong},
+                 }), mock.patch.object(hako_containers, "_incus", side_effect=fake_incus), \
+                 mock.patch.object(hako_containers, "_prepare_workspace"):
+                hako_containers._ensure_workspace_device("hako-demo", "demo")
+            self.assertEqual(calls[0], ["config", "device", "remove", "hako-demo", "workspace"])
+            self.assertEqual(calls[1], [
+                "config", "device", "add", "hako-demo", "workspace", "disk",
+                "source=" + path, "path=/workspace",
+            ])
+
+    def test_workspace_device_matches_without_changes(self):
+        path = os.path.join(hako_config.AGENTS_ROOT, "demo")
+        device = {"type": "disk", "path": "/workspace", "source": path}
+        with mock.patch.object(hako_containers, "_container_state", return_value={
+            "exists": True, "status": "running", "devices": {"workspace": device},
+        }), mock.patch.object(hako_containers, "_incus", side_effect=AssertionError("unexpected incus call")), \
+             mock.patch.object(hako_containers, "_prepare_workspace") as prepare:
+            got = hako_containers._ensure_workspace_device("hako-demo", "demo")
+        self.assertEqual(got, path)
+        prepare.assert_called_once_with("hako-demo", path)
+
+    def test_workspace_link_is_safe_and_idempotent(self):
+        outputs = {
+            "present\n": "present",
+            "created\n": "created",
+            "blocked\n": "blocked",
+            "other\n": "other",
+            "unexpected\n": "error",
+        }
+        for output, expected in outputs.items():
+            with self.subTest(output=output), \
+                 mock.patch.object(hako_containers, "_incus", return_value=(0, output, "")) as incus:
+                got = hako_containers._ensure_workspace_link("hako-demo")
+            self.assertEqual(got, expected)
+            args = incus.call_args.args[0]
+            self.assertEqual(args[:4], ["exec", "hako-demo", "--", "sh"])
+            script = args[-1]
+            self.assertIn("ln -s /workspace /root/workspace", script)
+            self.assertLess(script.index("-L /root/workspace"), script.index("-e /root/workspace"))
+            self.assertNotIn("rm ", script)
+        with mock.patch.object(hako_containers, "_incus", return_value=(1, "", "failed")):
+            self.assertEqual(hako_containers._ensure_workspace_link("hako-demo"), "error")
+        with mock.patch.object(hako_containers, "_incus", side_effect=hako.SandboxError("no exec")):
+            self.assertEqual(hako_containers._ensure_workspace_link("hako-demo"), "error")
+
+    def test_ensure_box_workspace_reconciles_device_then_link(self):
+        defn = {"id": "demo", "container": "hako-demo"}
+        with mock.patch.object(hako_containers, "_ensure_workspace_device", return_value="/host/ws") as device, \
+             mock.patch.object(hako_containers, "_ensure_workspace_link", return_value="created") as link:
+            got = hako_containers._ensure_box_workspace(defn)
+        self.assertEqual(got, {"path": "/host/ws", "link": "created"})
+        device.assert_called_once_with("hako-demo", "demo")
+        link.assert_called_once_with("hako-demo")
+
+    def test_ensure_box_started_creates_host_dir_then_reconciles(self):
+        defn = {"id": "demo", "container": "hako-demo"}
+        path = os.path.join(hako_config.AGENTS_ROOT, "demo")
+        events = []
+
+        def fake_started(container):
+            events.append(("start", container, os.path.isdir(path)))
+
+        with mock.patch.object(hako_containers, "_container_state", return_value={
+            "exists": True, "status": "stopped",
+        }), mock.patch.object(hako_containers, "_ensure_started", side_effect=fake_started), \
+             mock.patch.object(hako_containers, "_ensure_box_workspace",
+                               side_effect=lambda d: events.append(("workspace", d["id"]))):
+            got = hako_containers._ensure_box_started(defn)
+        self.assertEqual(got, "hako-demo")
+        self.assertEqual(events, [("start", "hako-demo", True), ("workspace", "demo")])
+
+    def test_ensure_box_started_rejects_missing_box(self):
+        defn = {"id": "demo", "container": "hako-demo"}
+        path = os.path.join(hako_config.AGENTS_ROOT, "demo")
+        with mock.patch.object(hako_containers, "_container_state", return_value={"exists": False}):
+            with self.assertRaises(hako.SandboxError):
+                hako_containers._ensure_box_started(defn)
+        self.assertFalse(os.path.exists(path))
+
+    def test_prepare_workspace_defers_acl_when_container_not_running(self):
+        path = os.path.join(self.tmp.name, "ws-defer")
+        os.makedirs(path)
+        os.chmod(path, 0o750)
+        with mock.patch.object(hako_config, "SETFACL", "/usr/bin/setfacl"), \
+             mock.patch.object(hako_containers, "_container_root_host_uid", return_value=None), \
+             mock.patch.object(hako_containers, "_run") as run:
+            hako_containers._prepare_workspace("hako-demo", path)
+        run.assert_not_called()
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o750)
+
+    def test_prepare_workspace_applies_acls_when_running(self):
+        path = os.path.join(self.tmp.name, "ws-acl")
+        os.makedirs(path)
+        with mock.patch.object(hako_config, "SETFACL", "/usr/bin/setfacl"), \
+             mock.patch.object(hako_containers, "_container_root_host_uid", return_value=1000000), \
+             mock.patch.object(hako_containers, "_run") as run:
+            hako_containers._prepare_workspace("hako-demo", path)
+        self.assertEqual(run.call_count, 2)
+        first = run.call_args_list[0].args[0]
+        second = run.call_args_list[1].args[0]
+        self.assertEqual(first[:2], ["/usr/bin/setfacl", "-m"])
+        self.assertIn("u:%d:rwx" % os.getuid(), first[2])
+        self.assertIn("u:1000000:rwx", first[2])
+        self.assertEqual(second[:3], ["/usr/bin/setfacl", "-d", "-m"])
+        self.assertTrue(first[-1] == path and second[-1] == path)
+
+    def test_shell_and_open_entrypoints_reconcile_workspace_before_launch(self):
+        empty = {"id": "empty-demo", "container": "hako-empty-demo", "name": "Demo", "type": "empty"}
+        with mock.patch.object(hako_rpc, "_get_def", return_value=empty), \
+             mock.patch.object(hako_rpc, "_ensure_box_started") as started, \
+             mock.patch.object(hako_rpc, "_ensure_clipboard_tools_async"), \
+             mock.patch.object(hako_rpc, "_spawn_terminal") as terminal:
+            res = hako_rpc.rpc_agent_shell({"id": "empty-demo"})
+        self.assertEqual(res, {"started": True})
+        started.assert_called_once_with(empty)
+        self.assertEqual(terminal.call_args.args[2][-1], "cd /workspace && exec bash")
+
+        with mock.patch.object(hako_runtime, "_get_def", return_value=empty), \
+             mock.patch.object(hako_runtime, "_ensure_box_started") as started, \
+             mock.patch.object(hako_runtime, "_ensure_clipboard_tools_async"), \
+             mock.patch.object(hako_runtime, "_spawn_terminal") as terminal:
+            res = hako_runtime._open_rpc("empty-demo")
+        self.assertEqual(res, {"opened": "terminal"})
+        started.assert_called_once_with(empty)
+        self.assertEqual(terminal.call_args.args[2][-1], "cd /workspace && exec bash")
+
+        with mock.patch.object(hako_runtime, "_get_def", return_value=empty), \
+             mock.patch.object(hako_runtime, "_ensure_box_started") as started, \
+             mock.patch.object(hako_runtime, "_ensure_clipboard_tools_async"), \
+             mock.patch.object(hako_runtime.os, "execvp") as execvp:
+            hako_runtime._attach_cli("empty-demo")
+        started.assert_called_once_with(empty)
+        self.assertEqual(execvp.call_args.args[1][-1], "cd /workspace && exec bash")
 
 
 class SettingsTests(unittest.TestCase):

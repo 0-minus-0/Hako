@@ -201,7 +201,7 @@ def rpc_agent_setup(params):
     defn = _get_def(agent_id)
     if not defn.get("setup_cmd"):
         raise SandboxError("%s has no setup wizard" % defn.get("name", agent_id))
-    _ensure_started(defn["container"])
+    _ensure_box_started(defn)
     _ensure_clipboard_tools_async(defn["container"])
     _spawn_setup_terminal(agent_id, defn)
     return {"started": True, "id": agent_id}
@@ -220,7 +220,7 @@ def rpc_agent_shell(params):
     agent_id = str(params.get("id", "")).strip()
     defn = _get_def(agent_id)
     container = defn["container"]
-    _ensure_started(container)
+    _ensure_box_started(defn)
     _ensure_clipboard_tools_async(container)
     name = _clean_meta(defn.get("name", agent_id), 60)
     _spawn_terminal(
@@ -259,7 +259,7 @@ def rpc_agent_gateway(params):
     defn = _get_def(agent_id)
     action = str(params.get("action", "status")).strip()
     container = defn["container"]
-    _ensure_started(container)
+    _ensure_box_started(defn)
     if action == "start":
         _ensure_gateway(container)
     elif action == "stop":
@@ -308,6 +308,10 @@ def rpc_agent_snapshot(params):
             raise SandboxError("restore failed: %s" % (err or out).strip())
         if was_running:
             _incus(["start", container], timeout=180)
+            try:
+                _ensure_box_workspace(defn)
+            except SandboxError:
+                pass
         return {"snapshots": _snapshots(container), "restored": name}
     raise SandboxError("unknown snapshot action: %s" % action)
 

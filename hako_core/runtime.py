@@ -233,7 +233,7 @@ def _open_gui(container, command, workdir="/workspace"):
 def _attach_cli(agent_id):
     defn = _get_def(agent_id)
     container = defn["container"]
-    _ensure_started(container)
+    _ensure_box_started(defn)
     _ensure_clipboard_tools_async(container)
     if defn.get("type") == "empty":
         os.execvp(config.INCUS, [config.INCUS, "exec", container, "--", "bash", "-lc", "cd /workspace && exec bash"])
@@ -254,7 +254,7 @@ def _attach_cli(agent_id):
 def _open_rpc(agent_id):
     defn = _get_def(agent_id)
     container = defn["container"]
-    _ensure_started(container)
+    _ensure_box_started(defn)
     _ensure_clipboard_tools_async(container)
     if defn.get("type") == "empty":
         _spawn_terminal(

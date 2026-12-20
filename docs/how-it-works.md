@@ -89,7 +89,8 @@ The profile gives every container:
   `PATH` including `/root/.local/bin`, `/root/.openclaw/bin` and
   `/usr/local/bin`.
 - **About file**: `/root/.hako/about` reminds the agent it is root inside a
-  box and that `/workspace` is the shared folder.
+  box and that `/workspace` is the shared folder, with `/root/workspace`
+  linking to it while the rest of `/root` is private.
 
 The profile contains no passwordless sudo rules and no download-and-execute
 installers.
@@ -240,8 +241,31 @@ incus config device add <container> workspace disk source=~/Agents/<agent> path=
 Hako then applies a default ACL (`setfacl`) granting the host uid and the
 host uid that container root maps to (read from `/proc/self/uid_map` inside the
 container, typically `1000000`) access to the folder and new files. If `setfacl`
-is unavailable, the folder is `chmod 0777`. Nothing else from the host home is
-mounted into a box.
+is unavailable, the folder is `chmod 0777`. If the container is stopped or its
+uid map cannot be read, ACL setup is deferred (existing permissions are left
+alone and reapplied when the box is running). Nothing else from the host home
+is mounted into a box.
+
+`/workspace` is the canonical shared path. For tools and file pickers that
+start in `$HOME` (`/root` inside a box), Hako also creates the convenience
+symlink `/root/workspace -> /workspace`. It is only created when
+`/root/workspace` is absent — a real file/directory or different symlink there
+is never overwritten. The rest of `/root` remains private box state (agent
+config, keys, histories), and `HOME` is never moved to `/workspace`.
+
+Hako reconciles the workspace on install and whenever it opens a box (shell,
+setup, TUI/GUI, dashboard, or host launcher via `--attach`/`--open`):
+
+1. Ensure the host folder `~/Agents/<agent>` exists before starting the box.
+2. Verify the Incus `workspace` device is `type=disk`, `source=~/Agents/<agent>`
+   and `path=/workspace`; remove and re-add it if it differs.
+3. Reapply ACLs while the container is running.
+4. Best-effort create `/root/workspace -> /workspace` if that path is free.
+
+Hako's own terminals and agent launches start in `/workspace`; raw
+`incus exec <box> -- bash` still starts in `/root` because that is Incus's
+default working directory (use `incus exec --cwd /workspace <box> -- bash` when
+launching manually).
 
 ## Launchers and icons
 

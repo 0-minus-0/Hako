@@ -85,7 +85,8 @@ config:
         permissions: '0600'
         content: |
           This is a Hako box: a full Arch Linux machine inside Incus.
-          You are root here. Your workspace is /workspace (host: ~/Agents).
+          You are root here. Your shared workspace is /workspace (host: ~/Agents).
+          /root/workspace links to it; the rest of /root is private to this box.
           The host home is not mounted. Break things freely — snapshots undo.
     runcmd:
       - [ pacman-key, --recv-keys, 40DFB630FF42BCFFB047046CF0134EE680CAC571, --keyserver, keys.openpgp.org ]

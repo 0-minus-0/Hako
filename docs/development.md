@@ -12,7 +12,7 @@ hako_core/              backend modules (stdlib only, no third-party packages)
   config.py             paths, tool discovery, catalog, defaults, constants
   common.py             subprocess/Incus helpers, validation, private JSON, logs/jobs
   profiles.py           host resources, settings validation, Incus profiles/inventory, per-box overrides & effective resolution, profile render/import
-  containers.py         Incus containers, snapshots, workspace ACL sharing
+  containers.py         Incus containers, snapshots, workspace device/ACL reconciliation & /root/workspace alias
   icons.py              icon validation/fetch/cache/badge/monogram/overrides
   apps.py               package search, .desktop parsing, command detection/env
   launchers.py          wrapper/desktop writers, migrations, icon refresh
@@ -277,6 +277,24 @@ container/cloud-init phases.
 
 ## Host wiring and ownership
 
+- **Workspace lifecycle:** `_containers_map()` retains each box's local and
+  expanded `devices` from `incus list --format json`. `_ensure_workspace_device(container, agent_id)`
+  validates ids, creates `~/Agents/<id>`, checks that the local `workspace`
+  device is a `disk` with `path=/workspace` and `source=~/Agents/<id>`, removes
+  and re-adds a mismatched device, and calls `_prepare_workspace()`.
+  `_prepare_workspace()` grants ACLs to the host uid and the host uid mapped to
+  container root while the container is running; if that uid map is
+  unavailable it returns without widening permissions. `0777` is only a
+  fallback when `setfacl` is absent or fails. `_ensure_workspace_link(container)`
+  runs an idempotent `sh` check inside the box, creates
+  `/root/workspace -> /workspace` only when `/root/workspace` is absent, never
+  replaces a real directory/file or different symlink, and returns
+  `present|created|blocked|other|error` best-effort. `_ensure_box_started(defn)`
+  creates the host folder before starting, starts the box, and then calls
+  `_ensure_box_workspace(defn)` (device + ACL + alias). Used by install wiring,
+  `runtime._attach_cli`, `runtime._open_rpc`, `agent.shell`, `agent.setup`,
+  `agent.gateway`; snapshot restore re-reconciles when it restarts a box.
+  `/workspace` remains canonical; `/root` is never mounted or moved.
 - `_wire_agent(defn)` composites `<icon> + assets/badge.png` into
   `~/.local/share/icons/hako/<id>.png`, writes the wrapper
   `~/.local/bin/hako-<id>` and desktop file

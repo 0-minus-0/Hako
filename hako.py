@@ -10,7 +10,8 @@ Incus system container:
     hako-empty-<name>   a named empty workbench box (git, Node, Python, ...)
 
 The app is root *inside* its box and the host home is sealed; only an
-explicit workspace folder (``~/Agents/<agent>`` -> ``/workspace``) is shared.
+explicit workspace folder (``~/Agents/<agent>`` -> ``/workspace``, with a
+``/root/workspace`` convenience link) is shared.
 Each box is created from profiles ``default`` + ``hako-agent`` (Arch + Omarchy
 repo, systemd, Wayland/X11/Pulse proxies), may carry per-box local Incus
 resource overrides, and can be checkpointed/restored with Incus snapshots.

@@ -25,7 +25,7 @@ Rectangle {
     }
     Text {
       width: parent.width
-      text: "Hako runs AI agents and apps in separate Arch Linux machines inside Incus. Each box has root inside its own machine; only ~/Agents/<agent> is shared as /workspace, the host home stays sealed, and Incus snapshots make mistakes reversible."
+      text: "Hako runs AI agents and apps in separate Arch Linux machines inside Incus. Each box has root inside its own machine; only ~/Agents/<agent> is shared as /workspace (also linked at /root/workspace), the host home stays sealed, and Incus snapshots make mistakes reversible."
       color: app.dim
       font.family: app.fontFamily; font.pixelSize: Style.font.caption
       wrapMode: Text.WordWrap

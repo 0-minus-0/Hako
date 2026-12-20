@@ -20,7 +20,7 @@ An Omarchy shell plugin (`io.github.0-minus-0.hako`, kinds `bar-widget` + `overl
 - Containers: `hako-hermes`, `hako-openclaw`, named `hako-empty-<slug>`, `hako-custom-<slug>` (prefix `hako-`).
 - Profile: `hako-agent` rendered from `profile/hako-agent.yaml` (placeholders `__UID__`, `__GID__`, `__RUNTIME_DIR__`, `__WAYLAND_DISPLAY__`, `__X11_SOCKET__`, `__LIMITS_MEMORY__`, `__LIMITS_SWAP__`, `__LIMITS_EXTRA__`, `__BOOT_AUTOSTART__`), imported automatically by `_prepare_profile()`.
 - Image: `images:archlinux/cloud`.
-- Workspace: `~/Agents/<agent>` ↔ `/workspace`, shared with ACLs (`_prepare_workspace`).
+- Workspace: `~/Agents/<agent>` ↔ `/workspace`, shared with ACLs (`_prepare_workspace`), plus the convenience symlink `/root/workspace -> /workspace`. `/workspace` is canonical; `/root/workspace` is created only when absent (never clobbers a real path/other symlink). Workspace device/ACLs/alias are reconciled on install and every Hako open/shell/setup/gateway path (`_ensure_box_started` / `_ensure_box_workspace`); `/root` otherwise holds private container config.
 - State: `~/.local/state/hako/` (`install.log`, `install.full.log`, `settings.json`, `profile.sha256`, `icons.version`, `custom/<id>.json`, `meta/<id>.json`, `runtime/<id>.json`, `icons/<id>.png`, `icons/overrides/<id>-<hash>.png`).
 - Icons: `assets/badge.svg` → `badge.png` (colored teal box-spirit tile used on the main page, setup/working overlay and launcher composites), `assets/bar-mark.svg` (compact bold colored badge mark for the ~10px bar slot), `assets/logo.svg` → `logo.png`/`icon.png` (monochrome master mark), `assets/agents/{hermes,openclaw,empty}.png` (Empty box = amber crate + `>_`). Regenerate rasters with `scripts/make-icons.sh`; launcher/custom icon refresh is versioned by `ICON_VERSION = "4"`.
 - Bar widget: `BarWidget.qml` uses `BarIconButton` with Omarchy's `Style.bar.*` icon slot/canvas/size tokens, shows the boxed count with `fontSize: Style.font.bodySmall`, and does not draw a running-dot animation.
@@ -74,8 +74,8 @@ App.qml ───────┘   (one bridge process per component)      (thre
 | `packages.search` | `{query, limit?}` | `{query, results: [{name, repo, version, description, installed}]}` from host `pacman -Ss` |
 | `agent.install` | `{id:"hermes"\|"openclaw"}`, `{id:"empty", name}`, or `{id:"custom", package, command?}` | validates, seeds the job synchronously (`_begin_job`), starts background box job |
 | `agent.setup` | `{id}` | runs the agent's setup wizard in a terminal inside the box (OpenClaw watcher marks setup done when config appears); errors if the box has no setup wizard |
-| `agent.open` | `{id}` | TUI → terminal; OpenClaw → gateway + proxy + browser dashboard; custom GUI → launches app; Empty box → root terminal in the box |
-| `agent.shell` | `{id}` | root terminal in box at `/workspace` |
+| `agent.open` | `{id}` | reconciles workspace, then TUI → terminal; OpenClaw → gateway + proxy + browser dashboard; custom GUI → launches app; Empty box → root terminal in the box at `/workspace` |
+| `agent.shell` | `{id}` | reconciles workspace, then root terminal in box at `/workspace` |
 | `agent.workspace` | `{id}` | opens `~/Agents/<id>` with `xdg-open` |
 | `agent.gateway` | `{id, action: start\|stop\|status}` | `{gateway: bool}` (OpenClaw) |
 | `agent.snapshot` | `{id, action: list\|create\|restore\|delete, name?}` | `{snapshots: [...]}` |
@@ -117,6 +117,7 @@ Setup-done marker: `/root/.hako/setup-done` (touched after wizard; Hermes has de
 - `~/.local/state/hako/icons/<id>.png` — extracted app icon for a custom box card (fallback monogram tile); `~/.local/state/hako/icons/overrides/<id>-<hash>.png` — validated/converted user icon override chosen via `agent.update_box` (private 0600; `_box_icon_effective()` prefers it for cards and `_wire_agent` badged launchers). `_refresh_icons_if_needed()` updates launcher composites and legacy custom boxes once per `ICON_VERSION` (`"4"` currently, stored in `STATE_DIR/icons.version`). Named Empty boxes get no launcher files.
 - Per-box resource overrides live on the Incus instance's local config (`incus config set <box> limits.memory=…`, `limits.cpu`, `limits.processes`, `limits.memory.swap`, `boot.autostart`; unset via `incus config unset`). The `hako-agent` profile supplies defaults; Incus applies `default` → `hako-agent` → local config. All profile inventory is read with `incus profile list --format json`.
 - `~/.local/state/hako/runtime/<id>.json` — icon/desktop/wrapper paths, OpenClaw `proxy_port`.
+- Workspace reconciliation: `_ensure_box_started(defn)` creates `~/Agents/<id>` before starting, starts the container, then `_ensure_box_workspace(defn)` calls `_ensure_workspace_device()` (device `workspace` must be `disk`, `source=~/Agents/<id>`, `path=/workspace`; a mismatched device is removed and re-added) and `_prepare_workspace()` (ACL entries for host uid + container root's mapped host uid; deferred without widening permissions if the container is not running/uid map unavailable; `0777` fallback only when `setfacl` is absent/fails). It then calls `_ensure_workspace_link()` which creates `/root/workspace -> /workspace` only when `/root/workspace` is absent — never overwriting a real directory/file or a different symlink — and returns a best-effort `present|created|blocked|other|error` status. Used by install wiring, `--attach`/`--open`, `agent.open`, `agent.shell`, `agent.setup`, and `agent.gateway`; snapshot restore re-reconciles if it starts the box. All launch commands still start in `/workspace`.
 - Never delete the workspace folder on remove.
 
 ## 9. Test sequence for any change
@@ -132,7 +133,7 @@ omarchy-shell shell summon io.github.0-minus-0.hako '{}'
 omarchy-shell shell hide io.github.0-minus-0.hako
 ```
 
-Verify a real box when touching install/open paths: open the overlay, check the grid header **New box** button and unified dialog (`n`, `a`, tabs 1/2/3, invalid/duplicate Empty box name error, package search suggestions), then create a named Empty box (~35 s), OpenClaw (~70 s) or Hermes (~4 min). During container creation/cloud-init confirm the progress line's highlight keeps moving and `detail` updates (no QML warnings in `journalctl --user`). Check `~/Agents/<id>` is writable from host and `incus exec <box> -- ... /workspace`, test snapshot create/restore, then `agent.remove` and confirm launcher/def cleanup. Check `scripts/host-prepare.sh` with `bash -n`. Remember to restart the shell so long-lived bridge processes pick up new code. Live UI can be driven with `wtype` and verified with `grim` screenshots; clean up test boxes/workspaces afterward.
+Verify a real box when touching install/open paths: open the overlay, check the grid header **New box** button and unified dialog (`n`, `a`, tabs 1/2/3, invalid/duplicate Empty box name error, package search suggestions), then create a named Empty box (~35 s), OpenClaw (~70 s) or Hermes (~4 min). During container creation/cloud-init confirm the progress line's highlight keeps moving and `detail` updates (no QML warnings in `journalctl --user`). Check `~/Agents/<id>` is writable from host and `incus exec <box> -- ... /workspace`, confirm `/root/workspace` is a symlink to `/workspace` (and a pre-existing real path is left untouched), test snapshot create/restore, then `agent.remove` and confirm launcher/def cleanup. Check `scripts/host-prepare.sh` with `bash -n`. Remember to restart the shell so long-lived bridge processes pick up new code. Live UI can be driven with `wtype` and verified with `grim` screenshots; clean up test boxes/workspaces afterward.
 
 ## 10. Never-do list
 
@@ -140,7 +141,7 @@ Verify a real box when touching install/open paths: open the overlay, check the 
 - No `omarchy.*` plugin id, no symlinks in the plugin folder.
 - Never write host launchers without validating the command and sanitizing metadata first.
 - Never overwrite/delete host files lacking Hako's ownership marker.
-- Never mount the host home into a box; only the workspace folder.
+- Never mount the host home into a box; only the per-box workspace folder at `/workspace`. Do not move the mount or set `HOME=/workspace`: `/root/workspace` is only a symlink alias, never overwrite a real directory/file there.
 - Never run an install wizard through QML text fields — launch it in a terminal inside the box (secrets stay in the container).
 - Never treat container-sourced icon names/metadata as trusted text: validate icon names, formats and size before converting them.
 - Avoid adding download-and-pipe installers or passwordless permission rules anywhere in this repo.
