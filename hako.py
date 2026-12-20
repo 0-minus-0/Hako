@@ -1,0 +1,1788 @@
+#!/usr/bin/env python3
+"""hako backend — stdlib-only JSON-RPC bridge over stdio.
+
+Hako gives every AI agent its own full Arch Linux machine inside an Incus
+system container:
+
+    hako-hermes     Hermes Agent (Nous Research)
+    hako-openclaw   OpenClaw gateway + Control UI
+    hako-<id>       any agent / app package you add
+
+The agent is root *inside* its box and the host home is sealed; only an
+explicit workspace folder (``~/Agents/<agent>`` -> ``/workspace``) is shared.
+Each box is created from the ``hako-agent`` profile (Arch + Omarchy repo,
+systemd, Wayland/X11/Pulse proxies) and can be checkpointed/restored with
+Incus snapshots.
+
+Wire protocol: newline-delimited JSON on stdin/stdout.
+
+    request : {"id": <str>, "method": "<name>", "params": {…}}
+    response: {"id": <str>, "result": <json>}
+              {"id": <str>, "error": {"message": "…"}}
+
+No third-party Python. Only subprocess + the standard library.
+"""
+
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+# ---------------------------------------------------------------- constants
+
+PLUGIN_ID = "io.github.0-minus-0.hako"
+PREFIX = os.environ.get("HAKO_PREFIX", "hako-")
+PROFILE = os.environ.get("HAKO_PROFILE", "hako-agent")
+IMAGE = os.environ.get("HAKO_IMAGE", "images:archlinux/cloud")
+PROXY_DEVICE = "hako-ui"
+WORKSPACE_DEVICE = "workspace"
+SETUP_MARKER = "/root/.hako/setup-done"
+
+HOME = os.path.expanduser("~")
+APPS_DIR = os.path.join(HOME, ".local/share/applications")
+BIN_DIR = os.path.join(HOME, ".local/bin")
+ICON_DIR = os.path.join(HOME, ".local/share/icons/hako")
+STATE_DIR = os.environ.get("HAKO_STATE_DIR", os.path.join(HOME, ".local/state/hako"))
+AGENTS_ROOT = os.environ.get("HAKO_AGENTS_ROOT", os.path.join(HOME, "Agents"))
+CUSTOM_DIR = os.path.join(STATE_DIR, "custom")
+RUNTIME_DIR = os.path.join(STATE_DIR, "runtime")
+BASELINE_DIR = os.path.join(STATE_DIR, "baseline")
+LOG = os.path.join(STATE_DIR, "install.log")
+FULL_LOG = os.path.join(STATE_DIR, "install.full.log")
+PROFILE_HASH_FILE = os.path.join(STATE_DIR, "profile.sha256")
+
+PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
+PROFILE_TEMPLATE = os.path.join(PLUGIN_DIR, "profile", "hako-agent.yaml")
+ASSETS_DIR = os.path.join(PLUGIN_DIR, "assets")
+BADGE = os.path.join(ASSETS_DIR, "badge.png")
+
+INCUS = shutil.which("incus") or "/usr/bin/incus"
+MAGICK = shutil.which("magick") or "/usr/bin/magick"
+RSVG = shutil.which("rsvg-convert") or "/usr/bin/rsvg-convert"
+UPD_DB = shutil.which("update-desktop-database") or "/usr/bin/update-desktop-database"
+XDG_TERM = shutil.which("xdg-terminal-exec") or "/usr/bin/xdg-terminal-exec"
+OMARCHY_BROWSER = shutil.which("omarchy-launch-browser") or ""
+XDG_OPEN = shutil.which("xdg-open") or "/usr/bin/xdg-open"
+SETFACL = shutil.which("setfacl") or ""
+
+REQUIRED_HOST_TOOLS = ["incus", "magick", "rsvg-convert", "xdg-terminal-exec", "update-desktop-database"]
+
+# Built-in agent catalogue. Custom agents are stored in STATE_DIR/custom.
+CATALOG = {
+    "hermes": {
+        "name": "Hermes",
+        "vendor": "Nous Research",
+        "tagline": "The self-improving agent that grows with you.",
+        "description": "Hermes Agent in its own Arch machine: TUI chat, memory, "
+                       "skills, cron and its messaging gateway. Run the setup "
+                       "wizard once — keys and memory stay inside the box.",
+        "type": "tui",
+        "icon": os.path.join(ASSETS_DIR, "agents", "hermes.png"),
+        "icon_name": "hermes-desktop",
+        "widget": "hermes",
+        "gateway_port": 0,
+        "setup_cmd": "cd /workspace && hermes setup",
+        "open_cmd": "cd /workspace && exec hermes",
+        "packages": ["hermes-desktop"],
+        "host_config": ".hermes",
+        "host_config_check": ".hermes/config.yaml",
+    },
+    "openclaw": {
+        "name": "OpenClaw",
+        "vendor": "OpenClaw Foundation",
+        "tagline": "Your AI assistant on your own hardware, in every chat app.",
+        "description": "The OpenClaw gateway and Control UI in its own Arch "
+                       "machine. Chat from the browser dashboard or connect "
+                       "Telegram, Discord, Signal, WhatsApp and more. Published "
+                       "on 127.0.0.1 only.",
+        "type": "gui",
+        "icon": os.path.join(ASSETS_DIR, "agents", "openclaw.png"),
+        "icon_name": "openclaw",
+        "widget": "openclaw",
+        "gateway_port": 18789,
+        "setup_cmd": "cd /workspace && openclaw onboard --flow quickstart --skip-daemon --skip-ui",
+        "open_cmd": "",
+        "packages": ["openclaw"],
+        "host_config": ".openclaw",
+        "host_config_check": ".openclaw/openclaw.json",
+    },
+}
+
+# ---------------------------------------------------------------- plumbing
+
+
+class SandboxError(Exception):
+    pass
+
+
+def _run(args, timeout=120, input_text=None, binary=False):
+    try:
+        kwargs = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        if input_text is None:
+            kwargs["stdin"] = subprocess.DEVNULL
+        else:
+            kwargs["input"] = input_text.encode("utf-8") if isinstance(input_text, str) else input_text
+        p = subprocess.run(args, **kwargs)
+    except FileNotFoundError as exc:
+        raise SandboxError("command not found: %s" % args[0]) from exc
+    except subprocess.TimeoutExpired:
+        raise SandboxError("timeout after %ss: %s" % (timeout, " ".join(str(a) for a in args[:3])))
+    out = p.stdout if binary else p.stdout.decode("utf-8", "replace")
+    err = b"" if binary else p.stderr.decode("utf-8", "replace")
+    return p.returncode, out, err
+
+
+def _incus(args, timeout=120, input_text=None, binary=False):
+    return _run([INCUS] + args, timeout=timeout, input_text=input_text, binary=binary)
+
+
+def _container_root(container, command, timeout=300):
+    """Run a shell command as root inside a box (login shell so /etc/profile applies)."""
+    return _incus(["exec", container, "--", "bash", "-lc", command], timeout=timeout)
+
+
+def _ensure_state_dirs():
+    for d in (STATE_DIR, CUSTOM_DIR, RUNTIME_DIR, BASELINE_DIR, AGENTS_ROOT):
+        try:
+            os.makedirs(d, exist_ok=True)
+        except OSError:
+            pass
+    try:
+        os.chmod(STATE_DIR, 0o700)
+    except OSError:
+        pass
+
+
+def _write_private(path, text, mode=0o600):
+    _ensure_state_dirs()
+    tmp = path + ".tmp.%d" % os.getpid()
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    try:
+        os.chmod(tmp, mode)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+
+
+def _read_json(path, default=None):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
+def _runtime_get(agent_id, key, default=None):
+    data = _read_json(os.path.join(RUNTIME_DIR, "%s.json" % agent_id), {}) or {}
+    return data.get(key, default)
+
+
+def _runtime_set(agent_id, **kw):
+    path = os.path.join(RUNTIME_DIR, "%s.json" % agent_id)
+    data = _read_json(path, {}) or {}
+    data.update(kw)
+    _write_private(path, json.dumps(data, indent=2))
+
+
+# ---------------------------------------------------------------- validation
+
+_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,48}$")
+_PKG_RE = re.compile(r"^[a-z0-9@_+][a-z0-9@_+.-]{0,79}$")
+_SNAP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$")
+_CONTAINER_RE = re.compile(r"^hako-[a-z0-9][a-z0-9._-]{0,48}$")
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def _valid_id(value):
+    return isinstance(value, str) and bool(_ID_RE.match(value)) and ".." not in value
+
+
+def _valid_pkg(value):
+    return isinstance(value, str) and bool(_PKG_RE.match(value))
+
+
+def _valid_snapshot(value):
+    return isinstance(value, str) and bool(_SNAP_RE.match(value)) and ".." not in value
+
+
+def _valid_container(name):
+    return isinstance(name, str) and bool(_CONTAINER_RE.match(name)) and ".." not in name
+
+
+def _slug_for(value):
+    return re.sub(r"[^a-z0-9._-]+", "-", str(value).lower()).strip("-")[:40] or "agent"
+
+
+def _clean_meta(value, limit=200):
+    text = str(value or "").replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    text = "".join(ch for ch in text if ord(ch) >= 32 and ord(ch) != 127)
+    return text.strip()[:limit]
+
+
+# ---------------------------------------------------------------- profile
+
+
+def _detect_wayland(runtime_dir):
+    try:
+        entries = [n for n in os.listdir(runtime_dir) if n.startswith("wayland-") and not n.endswith(".lock")]
+        if entries:
+            entries.sort(key=lambda n: os.path.getmtime(os.path.join(runtime_dir, n)), reverse=True)
+            return entries[0]
+    except OSError:
+        pass
+    return "wayland-1"
+
+
+def _render_profile():
+    uid, gid = os.getuid(), os.getgid()
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % uid
+    wayland = os.environ.get("WAYLAND_DISPLAY") or _detect_wayland(runtime_dir)
+    wayland = os.path.basename(wayland) or "wayland-1"
+    display = os.environ.get("DISPLAY", ":0")
+    match = re.search(r":(\d+)", display)
+    x11_socket = "/tmp/.X11-unix/X%s" % (match.group(1) if match else "0")
+    with open(PROFILE_TEMPLATE, "r", encoding="utf-8") as fh:
+        text = fh.read()
+    replacements = {
+        "__UID__": str(uid),
+        "__GID__": str(gid),
+        "__RUNTIME_DIR__": runtime_dir,
+        "__WAYLAND_DISPLAY__": wayland,
+        "__X11_SOCKET__": x11_socket,
+    }
+    for key, value in replacements.items():
+        text = text.replace(key, value)
+    return text
+
+
+def _profile_exists():
+    rc, _, _ = _incus(["profile", "show", PROFILE], timeout=30)
+    return rc == 0
+
+
+def _prepare_profile(force=False):
+    """Ensure the Incus profile exists and matches this host's rendered template."""
+    if not os.path.exists(PROFILE_TEMPLATE):
+        raise SandboxError("profile template missing: %s" % PROFILE_TEMPLATE)
+    rendered = _render_profile()
+    digest = hashlib.sha256(rendered.encode("utf-8")).hexdigest()
+    exists = _profile_exists()
+    try:
+        with open(PROFILE_HASH_FILE, "r", encoding="utf-8") as fh:
+            stored = fh.read().strip()
+    except OSError:
+        stored = ""
+    if exists and stored == digest and not force:
+        return {"ok": True, "exists": True, "updated": False}
+    if exists:
+        rc, out, err = _incus(["profile", "edit", PROFILE], timeout=60, input_text=rendered)
+        if rc != 0:
+            raise SandboxError("failed to update Incus profile %s: %s" % (PROFILE, (err or out).strip()))
+        updated = True
+    else:
+        rc, out, err = _incus(["profile", "create", PROFILE], timeout=60, input_text=rendered)
+        if rc != 0:
+            raise SandboxError("failed to create Incus profile %s: %s" % (PROFILE, (err or out).strip()))
+        updated = True
+    try:
+        _write_private(PROFILE_HASH_FILE, digest)
+    except OSError:
+        pass
+    return {"ok": True, "exists": True, "updated": updated}
+
+
+def _missing_tools():
+    return [tool for tool in REQUIRED_HOST_TOOLS if shutil.which(tool) is None]
+
+
+def _incus_available():
+    if shutil.which("incus") is None and not os.path.exists(INCUS):
+        return False, "incus is not installed"
+    try:
+        rc, out, err = _incus(["info"], timeout=15)
+    except SandboxError as exc:
+        return False, str(exc)
+    if rc != 0:
+        msg = (err or out).strip().splitlines()
+        return False, (msg[0] if msg else "cannot talk to the Incus daemon")
+    return True, ""
+
+
+# ---------------------------------------------------------------- containers
+
+
+def _containers_map():
+    try:
+        rc, out, _ = _incus(["list", "--format", "json"], timeout=30)
+    except SandboxError:
+        return {}
+    result = {}
+    if rc == 0:
+        try:
+            for row in json.loads(out or "[]"):
+                name = row.get("name", "")
+                if not name.startswith(PREFIX):
+                    continue
+                ipv4 = ""
+                for addr in ((row.get("state") or {}).get("network") or {}).get("eth0", {}).get("addresses", []):
+                    if addr.get("family") == "inet":
+                        ipv4 = addr.get("address", "")
+                        break
+                result[name] = {"exists": True, "status": (row.get("status") or "").lower(), "ipv4": ipv4}
+        except ValueError:
+            pass
+    return result
+
+
+def _container_state(name):
+    state = _containers_map().get(name)
+    if state:
+        return state
+    return {"exists": False, "status": "missing", "ipv4": ""}
+
+
+def _wait_ready(name, timeout=900):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            rc, out, _ = _incus(["exec", name, "--", "cloud-init", "status"], timeout=30)
+        except SandboxError:
+            time.sleep(5)
+            continue
+        txt = (out or "").strip()
+        if "status: done" in txt:
+            return True
+        if "status: error" in txt:
+            raise SandboxError("cloud-init failed in %s" % name)
+        time.sleep(5)
+    raise SandboxError("timed out waiting for %s to finish bootstrapping" % name)
+
+
+def _ensure_container(name, log=None):
+    if not _valid_container(name):
+        raise SandboxError("invalid container name: %s" % name)
+    _prepare_profile()
+    state = _container_state(name)
+    if not state["exists"]:
+        if log:
+            log("Creating box %s (first boot installs the base system)…" % name)
+        rc, out, err = _incus(
+            ["launch", IMAGE, name, "-p", "default", "-p", PROFILE, "-c", "boot.autostart=false"],
+            timeout=900,
+        )
+        if rc != 0:
+            raise SandboxError("failed to create %s: %s" % (name, (err or out).strip()))
+        _wait_ready(name)
+        state = _container_state(name)
+    elif state["status"] != "running":
+        if log:
+            log("Starting box %s…" % name)
+        rc, out, err = _incus(["start", name], timeout=300)
+        if rc != 0:
+            raise SandboxError("failed to start %s: %s" % (name, (err or out).strip()))
+        state = _container_state(name)
+    return state
+
+
+def _ensure_started(container):
+    state = _container_state(container)
+    if not state["exists"]:
+        raise SandboxError("box %s does not exist — box the agent first" % container)
+    if state["status"] != "running":
+        rc, out, err = _incus(["start", container], timeout=300)
+        if rc != 0:
+            raise SandboxError("failed to start %s: %s" % (container, (err or out).strip()))
+    return container
+
+
+def _container_memory(name):
+    empty = {"current": 0, "anon": 0, "file": 0}
+    script = (
+        "if [ -f /sys/fs/cgroup/memory.current ]; then "
+        "cur=$(cat /sys/fs/cgroup/memory.current); "
+        "anon=$(awk '/^anon /{print $2}' /sys/fs/cgroup/memory.stat); "
+        "file=$(awk '/^file /{print $2}' /sys/fs/cgroup/memory.stat); "
+        "else cur=$(cat /sys/fs/cgroup/memory/memory.usage_in_bytes 2>/dev/null); "
+        "anon=$(awk '/^total_rss /{print $2}' /sys/fs/cgroup/memory/memory.stat); "
+        "file=$(awk '/^total_cache /{print $2}' /sys/fs/cgroup/memory/memory.stat); fi; "
+        "echo \"${cur:-0} ${anon:-0} ${file:-0}\""
+    )
+    try:
+        rc, out, _ = _incus(["exec", name, "--", "sh", "-c", script], timeout=20)
+    except SandboxError:
+        return empty
+    if rc != 0:
+        return empty
+    try:
+        parts = (out or "").split()
+        return {"current": int(parts[0]), "anon": int(parts[1]), "file": int(parts[2])}
+    except (ValueError, IndexError):
+        return empty
+
+
+def _snapshots(container):
+    try:
+        rc, out, _ = _incus(["snapshot", "list", container, "--format", "json"], timeout=30)
+    except SandboxError:
+        return []
+    if rc != 0:
+        return []
+    try:
+        rows = json.loads(out or "[]")
+    except ValueError:
+        return []
+    result = []
+    for row in rows:
+        result.append({
+            "name": row.get("name", ""),
+            "created": row.get("created_at", "") or row.get("creation_date", ""),
+            "stateful": bool(row.get("stateful", False)),
+        })
+    result.sort(key=lambda r: r.get("created", ""), reverse=True)
+    return result
+
+
+# ---------------------------------------------------------------- workspaces
+
+
+def _workspace_path(agent_id):
+    return os.path.join(AGENTS_ROOT, agent_id)
+
+
+def _container_root_host_uid(container):
+    """Host uid that container root maps to (from the container's uid_map)."""
+    try:
+        rc, out, _ = _incus(["exec", container, "--", "cat", "/proc/self/uid_map"], timeout=15)
+    except SandboxError:
+        return None
+    if rc != 0:
+        return None
+    line = (out or "").strip().splitlines()[0] if (out or "").strip() else ""
+    parts = line.split()
+    if len(parts) >= 2:
+        try:
+            return int(parts[1])
+        except ValueError:
+            return None
+    return None
+
+
+def _prepare_workspace(container, path):
+    """Shared folder writable by both the host user and the container's root."""
+    os.makedirs(path, exist_ok=True)
+    try:
+        os.chmod(path, 0o755)
+    except OSError:
+        pass
+    host_uid = os.getuid()
+    root_host_uid = _container_root_host_uid(container)
+    if SETFACL and root_host_uid is not None:
+        try:
+            _run([SETFACL, "-m",
+                  "u::rwx,u:%d:rwx,u:%d:rwx,g::rwx,m::rwx,o::---" % (host_uid, root_host_uid),
+                  path], timeout=15)
+            _run([SETFACL, "-d", "-m",
+                  "u::rw-,u:%d:rw-,u:%d:rw-,g::rw-,m::rw-,o::---" % (host_uid, root_host_uid),
+                  path], timeout=15)
+            return
+        except SandboxError:
+            pass
+    try:
+        os.chmod(path, 0o777)
+    except OSError:
+        pass
+
+
+def _ensure_workspace_device(container, agent_id):
+    path = _workspace_path(agent_id)
+    os.makedirs(path, exist_ok=True)
+    exists = False
+    try:
+        rc, out, _ = _incus(["config", "device", "list", container], timeout=20)
+        if rc == 0:
+            for token in re.split(r"[\s│|]+", out or ""):
+                if token.strip() == WORKSPACE_DEVICE:
+                    exists = True
+                    break
+    except SandboxError:
+        pass
+    if not exists:
+        rc, out, err = _incus(
+            ["config", "device", "add", container, WORKSPACE_DEVICE, "disk", "source=" + path, "path=/workspace"],
+            timeout=30,
+        )
+        if rc != 0:
+            raise SandboxError("failed to share workspace folder: %s" % (err or out).strip())
+    _prepare_workspace(container, path)
+    return path
+
+
+# ---------------------------------------------------------------- host wiring
+
+
+def _refresh_desktop_db():
+    if os.path.isdir(APPS_DIR):
+        try:
+            _run([UPD_DB, APPS_DIR], timeout=30)
+        except SandboxError:
+            pass
+
+
+def _badge_icon(src, dest):
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if not os.path.exists(src):
+        src = os.path.join(ASSETS_DIR, "badge.png")
+    if shutil.which("magick") and os.path.exists(BADGE):
+        try:
+            rc, _, _ = _run([
+                MAGICK, src, "-resize", "512x512", "-background", "none",
+                "-gravity", "center", "-extent", "512x512",
+                "(", BADGE, "-resize", "160x160", ")",
+                "-gravity", "SouthEast", "-geometry", "+8+8", "-composite", dest,
+            ], timeout=60)
+            if rc == 0 and os.path.exists(dest):
+                return dest
+        except SandboxError:
+            pass
+    try:
+        shutil.copyfile(src, dest)
+        return dest
+    except OSError:
+        return src
+
+
+def _write_wrapper(agent_id, defn):
+    os.makedirs(BIN_DIR, exist_ok=True)
+    path = os.path.join(BIN_DIR, "hako-%s" % agent_id)
+    mode = "--attach" if defn.get("type", "tui") == "tui" else "--open"
+    body = (
+        "#!/bin/bash\n"
+        "# Managed by hako — %s in its own box.\n"
+        "exec /usr/bin/python3 %s %s %s\n"
+    ) % (_clean_meta(defn.get("name", agent_id), 60), shlex.quote(os.path.join(PLUGIN_DIR, "hako.py")),
+         mode, shlex.quote(agent_id))
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(body)
+    os.chmod(path, 0o755)
+    return path
+
+
+def _write_desktop(agent_id, defn, icon_path):
+    os.makedirs(APPS_DIR, exist_ok=True)
+    name = _clean_meta(defn.get("name", agent_id), 80)
+    container = defn.get("container", PREFIX + agent_id)
+    app_type = defn.get("type", "tui")
+    wrapper = os.path.join(BIN_DIR, "hako-%s" % agent_id)
+    if app_type == "tui":
+        exec_value = "%s --app-id=Hako.%s -- %s" % (XDG_TERM, agent_id, shlex.quote(wrapper))
+        generic = "Boxed AI agent"
+    else:
+        exec_value = wrapper
+        generic = "Boxed AI agent" if defn.get("builtin", False) else "Boxed app"
+    lines = [
+        "[Desktop Entry]",
+        "Version=1.0",
+        "Type=Application",
+        "Name=%s (Hako)" % name,
+        "GenericName=%s" % generic,
+        "Comment=%s — in its own Incus box" % (_clean_meta(defn.get("tagline", ""), 120) or name),
+        "Exec=%s" % exec_value,
+        "Icon=%s" % icon_path,
+        "Terminal=false",
+        "Categories=Development;Utility;",
+        "Keywords=ai;agent;hako;box;incus;container;%s;" % _slug_for(agent_id),
+        "StartupNotify=true",
+        "X-Hako-Managed=true",
+        "X-Hako-Agent=%s" % agent_id,
+        "X-Hako-Container=%s" % container,
+        "X-Hako-Type=%s" % app_type,
+        "X-Incus-Container=%s" % container,
+    ]
+    path = os.path.join(APPS_DIR, "hako-%s.desktop" % agent_id)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return path
+
+
+def _wire_agent(defn):
+    agent_id = defn["id"]
+    name = defn.get("name", agent_id)
+    src_icon = defn.get("icon") or os.path.join(ASSETS_DIR, "badge.png")
+    icon_path = _badge_icon(src_icon, os.path.join(ICON_DIR, "%s.png" % agent_id))
+    wrapper = _write_wrapper(agent_id, defn)
+    desktop = _write_desktop(agent_id, defn, icon_path)
+    _refresh_desktop_db()
+    _runtime_set(agent_id, icon=icon_path, desktop=desktop, wrapper=wrapper)
+    _log("launcher: %s" % desktop)
+    return {"wrapper": wrapper, "desktop": desktop, "icon": icon_path}
+
+
+def _file_is_ours(path, marker):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            return marker in fh.read()
+    except OSError:
+        return False
+
+
+def _remove_launcher(agent_id):
+    removed = []
+    desktop = os.path.join(APPS_DIR, "hako-%s.desktop" % agent_id)
+    wrapper = os.path.join(BIN_DIR, "hako-%s" % agent_id)
+    icon = os.path.join(ICON_DIR, "%s.png" % agent_id)
+    if os.path.exists(desktop) and _file_is_ours(desktop, "X-Hako-Managed=true"):
+        try:
+            os.remove(desktop)
+            removed.append(desktop)
+        except OSError:
+            pass
+    if os.path.exists(wrapper) and _file_is_ours(wrapper, "Managed by hako"):
+        try:
+            os.remove(wrapper)
+            removed.append(wrapper)
+        except OSError:
+            pass
+    if os.path.exists(icon):
+        try:
+            os.remove(icon)
+            removed.append(icon)
+        except OSError:
+            pass
+    _refresh_desktop_db()
+    return removed
+
+
+# ---------------------------------------------------------------- agent defs
+
+
+def _load_custom_defs():
+    result = []
+    if not os.path.isdir(CUSTOM_DIR):
+        return result
+    for name in sorted(os.listdir(CUSTOM_DIR)):
+        if not name.endswith(".json"):
+            continue
+        data = _read_json(os.path.join(CUSTOM_DIR, name), None)
+        if not isinstance(data, dict):
+            continue
+        aid = data.get("id", "")
+        if not _valid_id(aid):
+            continue
+        data["builtin"] = False
+        data.setdefault("container", PREFIX + aid)
+        data.setdefault("type", "tui")
+        data.setdefault("tagline", "Boxed package · %s" % data.get("package", ""))
+        result.append(data)
+    return result
+
+
+def _builtin_def(agent_id):
+    base = CATALOG.get(agent_id)
+    if not base:
+        return None
+    d = dict(base)
+    d["id"] = agent_id
+    d["builtin"] = True
+    d["container"] = PREFIX + agent_id
+    return d
+
+
+def _get_def(agent_id):
+    if not _valid_id(agent_id):
+        raise SandboxError("invalid agent id")
+    d = _builtin_def(agent_id)
+    if d:
+        return d
+    for custom in _load_custom_defs():
+        if custom.get("id") == agent_id:
+            return custom
+    raise SandboxError("unknown agent: %s" % agent_id)
+
+
+def _all_defs():
+    out = [_builtin_def(aid) for aid in CATALOG]
+    out += _load_custom_defs()
+    return out
+
+
+def _has_host_config(defn):
+    rel = defn.get("host_config") or ""
+    if not rel:
+        return False
+    check = defn.get("host_config_check") or rel
+    path = os.path.join(HOME, check)
+    return os.path.exists(path) or os.path.isdir(os.path.join(HOME, rel))
+
+
+# ---------------------------------------------------------------- logging
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_NOISE = re.compile(
+    r"uevent|Permission denied|Failed to write 'change'|Failed generating key type|"
+    r"lock_passwd|Failed to set locale|Could not resolve|is up to date -- reinstalling|"
+    r"^\s*$",
+    re.IGNORECASE,
+)
+_SECRET_RE = re.compile(
+    r"(sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
+    r"xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|(?i:bearer\s+[A-Za-z0-9._-]{16,}))"
+)
+
+
+def _strip_ansi(text):
+    return _ANSI.sub("", text)
+
+
+def _redact(text):
+    return _SECRET_RE.sub("[redacted]", text)
+
+
+def _log_reset():
+    _ensure_state_dirs()
+    for path in (LOG, FULL_LOG):
+        with open(path, "w", encoding="utf-8"):
+            pass
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+
+def _append_log(path, line):
+    _ensure_state_dirs()
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(line.rstrip("\n") + "\n")
+
+
+def _log(msg):
+    _append_log(LOG, _redact(str(msg)))
+
+
+def _log_full(msg):
+    _append_log(FULL_LOG, _redact(str(msg)))
+
+
+# ---------------------------------------------------------------- job model
+
+
+_job_lock = threading.Lock()
+_job = {
+    "running": False, "agent": "", "name": "", "container": "", "phase": "",
+    "steps": [], "step": "", "progress": 0.0, "success": None, "message": "",
+    "detail": "", "started": 0, "finished": 0,
+}
+
+
+def _set_job(**kw):
+    with _job_lock:
+        _job.update(kw)
+
+
+def _job_snapshot():
+    with _job_lock:
+        return {
+            "running": _job["running"], "agent": _job["agent"], "name": _job["name"],
+            "container": _job["container"], "phase": _job["phase"],
+            "steps": [dict(s) for s in _job["steps"]], "step": _job["step"],
+            "progress": _job["progress"], "success": _job["success"],
+            "message": _job["message"], "detail": _job["detail"],
+            "started": _job["started"], "finished": _job["finished"],
+        }
+
+
+def _steps(names):
+    steps = [{"name": n, "state": "pending"} for n in names]
+    if steps:
+        steps[0]["state"] = "active"
+    return steps
+
+
+def _mark(step=None, done=None, state=None):
+    with _job_lock:
+        order = [s["name"] for s in _job["steps"]]
+        if step is not None and step in order:
+            idx = order.index(step)
+            for i in range(idx):
+                if _job["steps"][i]["state"] != "failed":
+                    _job["steps"][i]["state"] = "done"
+            _job["steps"][idx]["state"] = state or "active"
+            _job["step"] = step
+        if done is not None and done in order:
+            idx = order.index(done)
+            _job["steps"][idx]["state"] = state or "done"
+            if idx + 1 < len(_job["steps"]):
+                _job["steps"][idx + 1]["state"] = "active"
+        total = len(order) or 1
+        completed = sum(1 for s in _job["steps"] if s["state"] in ("done", "failed"))
+        _job["progress"] = min(1.0, completed / total)
+
+
+def _stream(cmd, timeout=3600, phase=None):
+    """Run a host command, streaming its output into the job log."""
+    _ensure_state_dirs()
+    with open(FULL_LOG, "a", encoding="utf-8") as full:
+        full.write("$ %s\n" % " ".join(str(c) for c in cmd))
+        full.flush()
+        try:
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, bufsize=1)
+        except FileNotFoundError as exc:
+            raise SandboxError("command not found: %s" % cmd[0]) from exc
+        got = total = 0
+        try:
+            for raw in proc.stdout:
+                clean = _strip_ansi(raw.rstrip("\n")).rstrip()
+                line = _redact(clean)
+                full.write(line + "\n")
+                full.flush()
+                if not clean:
+                    continue
+                if _NOISE.search(clean):
+                    if phase:
+                        _set_job(detail=line[:160])
+                    continue
+                _log(clean)
+                match = re.search(r"\((\d+)/(\d+)\)", clean)
+                if match:
+                    got, total = int(match.group(1)), int(match.group(2))
+                    if total:
+                        _set_job(progress=min(0.97, 0.18 + 0.6 * got / total), detail=line[:160])
+                elif phase:
+                    _set_job(detail=line[:160])
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            return proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            return 124
+
+
+# ---------------------------------------------------------------- installs
+
+
+def _install_hermes(container):
+    rc = _stream([INCUS, "exec", container, "--", "bash", "-lc",
+                  "pacman -S --noconfirm --needed hermes-desktop"], timeout=1800, phase="install")
+    if rc != 0:
+        raise SandboxError("installing hermes-desktop failed (exit %s)" % rc)
+    rc, out, _ = _container_root(container, "cat /opt/hermes-desktop/resources/install-stamp.json", timeout=30)
+    commit, branch = "", "main"
+    if rc == 0:
+        try:
+            stamp = json.loads(out or "{}")
+            candidate = str(stamp.get("commit", ""))
+            if re.match(r"^[0-9a-f]{40}$", candidate):
+                commit = candidate
+            candidate_branch = str(stamp.get("branch", "main") or "main")
+            if re.match(r"^[A-Za-z0-9._/-]{1,40}$", candidate_branch) and ".." not in candidate_branch:
+                branch = candidate_branch
+        except ValueError:
+            pass
+    if commit:
+        inner = (
+            "export HOME=/root PATH=/root/.local/bin:/usr/local/bin:$PATH; "
+            "npm_config_yes=true bash /usr/share/hermes-desktop/install.sh "
+            "--skip-setup --branch %s --commit %s --force-commit --hermes-home /root/.hermes"
+        ) % (shlex.quote(branch), shlex.quote(commit))
+    else:
+        inner = (
+            "export HOME=/root PATH=/root/.local/bin:/usr/local/bin:$PATH; "
+            "npm_config_yes=true bash /usr/share/hermes-desktop/install.sh "
+            "--skip-setup --hermes-home /root/.hermes"
+        )
+    rc = _stream([INCUS, "exec", container, "--", "bash", "-lc", inner], timeout=2400, phase="install")
+    if rc != 0:
+        raise SandboxError("Hermes runtime setup failed (exit %s)" % rc)
+
+
+def _install_openclaw(container):
+    rc = _stream([INCUS, "exec", container, "--", "bash", "-lc",
+                  "pacman -S --noconfirm --needed openclaw"], timeout=1800, phase="install")
+    if rc != 0:
+        raise SandboxError("installing openclaw failed (exit %s)" % rc)
+    inner = (
+        "export HOME=/root; "
+        "bash /usr/share/openclaw/install-cli.sh --install-method npm "
+        "--prefix /root/.openclaw --version /usr/share/openclaw/openclaw.tgz --no-onboard"
+    )
+    rc = _stream([INCUS, "exec", container, "--", "bash", "-lc", inner], timeout=1800, phase="install")
+    if rc != 0:
+        raise SandboxError("OpenClaw runtime setup failed (exit %s)" % rc)
+
+
+def _parse_desktop_meta(text):
+    data = {"Name": "", "GenericName": "", "Comment": "", "Exec": "", "Icon": "",
+            "Categories": "", "Keywords": "", "Terminal": ""}
+    in_entry = False
+    seen_section = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("["):
+            if seen_section and not in_entry:
+                break
+            seen_section = True
+            in_entry = stripped == "[Desktop Entry]"
+            continue
+        if not in_entry or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        base = re.sub(r"\[.*\]$", "", key.strip())
+        if base in data and not data[base]:
+            data[base] = value.strip()
+    return data
+
+
+def _clean_exec_line(exec_line):
+    value = str(exec_line or "").split(";")[0]
+    value = re.sub(r"\s%[fFuUdDnNickvm]", "", value)
+    value = value.replace("%%", "%")
+    return value.strip().strip('"')
+
+
+def _resolve_package_command(container, package):
+    rc, out, _ = _incus(["exec", container, "--", "bash", "-lc",
+                         "pacman -Qlq %s" % shlex.quote(package)], timeout=120)
+    if rc != 0:
+        return "", "tui", {}
+    files = [ln.strip() for ln in (out or "").splitlines() if ln.strip()]
+    desktops = [f for f in files if f.endswith(".desktop") and "/applications/" in f]
+    meta = {}
+    if desktops:
+        desktops.sort(key=lambda p: sum(10 for bad in ("-config", "-settings", "kcmshell", "-helper", "open-with")
+                                        if bad in p.lower()))
+        rc2, text, _ = _incus(["exec", container, "--", "cat", desktops[0]], timeout=30)
+        if rc2 == 0:
+            meta = _parse_desktop_meta(text or "")
+    command = _clean_exec_line(meta.get("Exec", "")) if meta.get("Exec") else ""
+    if command and not _command_valid(container, command):
+        command = ""
+    if not command:
+        bins = []
+        for f in files:
+            if re.match(r"^/usr(/local)?/(s?bin)/[^/]+$", f) or re.match(r"^/opt/[^/]+/(s?bin)/[^/]+$", f):
+                bins.append(f)
+        stems = [package]
+        for suffix in ("-bin", "-git", "-nightly", "-app", "-desktop"):
+            if package.endswith(suffix):
+                stems.append(package[:-len(suffix)])
+
+        def rank(path):
+            name = os.path.basename(path)
+            for i, stem in enumerate(stems):
+                if name == stem:
+                    return i
+            for i, stem in enumerate(stems):
+                if name.startswith(stem):
+                    return 10 + i
+            return 50 + len(name)
+
+        bins.sort(key=rank)
+        for candidate in bins[:8]:
+            name = os.path.basename(candidate)
+            if _command_valid(container, name):
+                command = name
+                break
+    app_type = "tui"
+    if desktops and str(meta.get("Terminal", "")).lower() != "true":
+        app_type = "gui"
+    return command, app_type, meta
+
+
+def _command_valid(container, command):
+    if not command:
+        return False
+    exe = shlex.split(command)[0] if shlex.split(command) else ""
+    if not exe:
+        return False
+    probe = "test -x %s && echo ok" % shlex.quote(exe) if exe.startswith("/") else \
+            "command -v %s >/dev/null 2>&1 && echo ok" % shlex.quote(exe)
+    rc, out, _ = _incus(["exec", container, "--", "bash", "-lc", probe], timeout=30)
+    return rc == 0 and "ok" in (out or "")
+
+
+def _do_install(agent_id, params=None):
+    params = params or {}
+    custom = params.get("custom") is True or agent_id == "custom"
+    try:
+        if custom:
+            package = str(params.get("package", "")).strip()
+            if not _valid_pkg(package):
+                raise SandboxError("invalid package name: %s" % package)
+            slug = _slug_for(package)
+            agent_id = "custom-" + slug
+            if os.path.exists(os.path.join(CUSTOM_DIR, "%s.json" % agent_id)):
+                raise SandboxError("%s is already boxed" % package)
+            defn = {
+                "id": agent_id,
+                "name": package,
+                "vendor": "Custom agent",
+                "tagline": "Boxed package · %s" % package,
+                "description": "Installed from the Arch/Omarchy repositories into its own "
+                               "Hako box, with a badged launcher in your menu.",
+                "type": "auto",
+                "icon": os.path.join(ASSETS_DIR, "badge.png"),
+                "builtin": False,
+                "container": PREFIX + agent_id,
+                "package": package,
+                "command": str(params.get("command", "")).strip(),
+                "host_config": "",
+            }
+        else:
+            defn = _get_def(agent_id)
+            container_existing = _container_state(defn["container"])
+            if container_existing["exists"]:
+                raise SandboxError("%s is already boxed" % defn["name"])
+            package = ""
+
+        container = defn["container"]
+        if not _valid_container(container):
+            raise SandboxError("bad container name")
+        name = defn.get("name", agent_id)
+
+        _log_reset()
+        _set_job(
+            running=True, agent=agent_id, name=name, container=container, phase="prepare",
+            steps=_steps([
+                "Preparing",
+                "Container: " + container,
+                "Installing " + name,
+                "Wiring launcher",
+            ]),
+            step="Preparing", progress=0.0, success=None, message="", detail="",
+            started=int(time.time()), finished=0,
+        )
+        _log("Boxing %s into %s" % (name, container))
+
+        _mark(step="Preparing")
+        _log("Checking Incus profile %s…" % PROFILE)
+        _prepare_profile()
+        _mark(done="Preparing")
+        _log("Preparing box %s…" % container)
+        _ensure_container(container, log=_log)
+        _log("Container %s ready" % container)
+        _mark(done="Container: " + container)
+        _mark(step="Installing " + name)
+
+        if agent_id == "hermes":
+            _install_hermes(container)
+        elif agent_id == "openclaw":
+            _install_openclaw(container)
+        else:
+            rc = _stream([INCUS, "exec", container, "--", "bash", "-lc",
+                          "HOME=/root pacman -S --noconfirm --needed %s" % shlex.quote(package)],
+                         timeout=1800, phase="install")
+            if rc != 0:
+                raise SandboxError("installing %s failed (exit %s)" % (package, rc))
+            command, app_type, meta = _resolve_package_command(container, package)
+            override = str(defn.get("command", "")).strip()
+            if override:
+                if not _command_valid(container, override):
+                    raise SandboxError("command not found in box: %s" % override)
+                command = override
+            if not command:
+                raise SandboxError("could not find a launch command for %s" % package)
+            defn["command"] = command
+            defn["type"] = app_type
+            if meta.get("Name"):
+                defn["name"] = _clean_meta(meta["Name"], 60)
+            if meta.get("Comment"):
+                defn["tagline"] = _clean_meta(meta["Comment"], 120)
+            _runtime_set(agent_id, command=command, type=app_type,
+                         name=defn["name"], tagline=defn["tagline"])
+
+        _mark(done="Installing " + name)
+        _mark(step="Wiring launcher")
+
+        _container_root(container, "mkdir -p /root/.hako && chmod 700 /root/.hako", timeout=30)
+        _ensure_workspace_device(container, agent_id)
+
+        if custom:
+            os.makedirs(CUSTOM_DIR, exist_ok=True)
+            _write_private(os.path.join(CUSTOM_DIR, "%s.json" % agent_id), json.dumps(defn, indent=2))
+
+        info = _wire_agent(defn)
+        _mark(done="Wiring launcher")
+        _log("Done: %s is boxed in %s" % (name, container))
+        _set_job(
+            running=False, phase="done", success=True, progress=1.0,
+            message="%s is boxed in %s" % (name, container),
+            finished=int(time.time()),
+        )
+    except Exception as exc:  # noqa: BLE001
+        _log("ERROR: %s" % exc)
+        with _job_lock:
+            for step in _job["steps"]:
+                if step["name"] == _job["step"]:
+                    step["state"] = "failed"
+        _set_job(running=False, phase="failed", success=False, message=str(exc),
+                 finished=int(time.time()))
+
+
+# ---------------------------------------------------------------- opening agents
+
+
+def _spawn_detached(args):
+    subprocess.Popen(
+        args,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+def _spawn_terminal(app_id, title, argv, hold=False):
+    args = [XDG_TERM, "--app-id=%s" % app_id]
+    if title:
+        args += ["--title=%s" % title]
+    if hold:
+        args.append("--hold")
+    args += ["--"] + list(argv)
+    _spawn_detached(args)
+
+
+def _open_browser(url):
+    if OMARCHY_BROWSER:
+        _spawn_detached([OMARCHY_BROWSER, url])
+    else:
+        _spawn_detached([XDG_OPEN, url])
+
+
+def _gateway_running(container):
+    rc, out, _ = _incus(["exec", container, "--", "sh", "-c",
+                         "pgrep -f 'openclaw-gatewa[y]' >/dev/null 2>&1 && echo yes || echo no"], timeout=20)
+    return rc == 0 and "yes" in (out or "")
+
+
+def _dashboard_json(container):
+    rc, out, _ = _container_root(container, "openclaw dashboard --json 2>/dev/null", timeout=30)
+    if rc != 0:
+        return None
+    text = (out or "").strip()
+    if not text:
+        return None
+    for candidate in (text, text.splitlines()[-1]):
+        try:
+            data = json.loads(candidate)
+            if isinstance(data, dict):
+                return data
+        except ValueError:
+            continue
+    start = text.find("{")
+    if start >= 0:
+        try:
+            data = json.loads(text[start:])
+            if isinstance(data, dict):
+                return data
+        except ValueError:
+            pass
+    return None
+
+
+def _ensure_gateway(container):
+    if _gateway_running(container):
+        return True
+    _log("Starting OpenClaw gateway inside %s…" % container)
+    inner = (
+        "cd /workspace && setsid nohup openclaw gateway run --allow-unconfigured "
+        "--bind loopback --port 18789 >/var/log/hako-gateway.log 2>&1 </dev/null &"
+    )
+    rc, out, err = _container_root(container, inner, timeout=30)
+    if rc != 0:
+        raise SandboxError("failed to start gateway: %s" % (err or out).strip())
+    deadline = time.time() + 35
+    while time.time() < deadline:
+        data = _dashboard_json(container)
+        if data and data.get("ok"):
+            return True
+        time.sleep(2)
+    raise SandboxError("OpenClaw gateway did not become ready — check agent logs")
+
+
+def _device_exists(container, device):
+    try:
+        rc, out, _ = _incus(["config", "device", "list", container], timeout=20)
+    except SandboxError:
+        return False
+    if rc != 0:
+        return False
+    return device in re.split(r"[\s│|]+", out or "")
+
+
+def _port_free(port):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def _ensure_proxy(container, agent_id, guest_port):
+    stored = _runtime_get(agent_id, "proxy_port")
+    if _device_exists(container, PROXY_DEVICE) and isinstance(stored, int) and stored > 0:
+        return stored
+    if _device_exists(container, PROXY_DEVICE):
+        try:
+            _incus(["config", "device", "remove", container, PROXY_DEVICE], timeout=30)
+        except SandboxError:
+            pass
+    host_port = guest_port if _port_free(guest_port) else 0
+    if not host_port:
+        for _ in range(40):
+            candidate = 18800 + int(time.time()) % 500
+            if _port_free(candidate):
+                host_port = candidate
+                break
+            time.sleep(0.05)
+    if not host_port:
+        raise SandboxError("no free localhost port for the OpenClaw dashboard")
+    rc, out, err = _incus([
+        "config", "device", "add", container, PROXY_DEVICE, "proxy",
+        "listen=tcp:127.0.0.1:%d" % host_port,
+        "connect=tcp:127.0.0.1:%d" % guest_port,
+    ], timeout=30)
+    if rc != 0:
+        raise SandboxError("failed to publish dashboard on 127.0.0.1: %s" % (err or out).strip())
+    _runtime_set(agent_id, proxy_port=host_port)
+    return host_port
+
+
+def _rewrite_port(url, guest_port, host_port):
+    if host_port == guest_port:
+        return url
+    return url.replace(":%d" % guest_port, ":%d" % host_port).replace(
+        "%%3A%d" % guest_port, "%%3A%d" % host_port)
+
+
+def _open_web(agent_id, defn):
+    container = defn["container"]
+    _ensure_started(container)
+    _ensure_gateway(container)
+    guest_port = int(defn.get("gateway_port") or 18789)
+    host_port = _ensure_proxy(container, agent_id, guest_port)
+    data = _dashboard_json(container) or {}
+    url = data.get("browserUrl") or data.get("url") or ""
+    if not url:
+        raise SandboxError("could not read the OpenClaw dashboard URL")
+    url = _rewrite_port(url, guest_port, host_port)
+    _open_browser(url)
+    return {"opened": "browser", "url": url}
+
+
+def _open_gui(container, command):
+    inner = "cd /workspace && setsid nohup %s >/dev/null 2>&1 </dev/null &" % command
+    rc, out, err = _container_root(container, inner, timeout=30)
+    if rc != 0:
+        raise SandboxError("launch failed: %s" % (err or out).strip())
+
+
+def _attach_cli(agent_id):
+    defn = _get_def(agent_id)
+    container = defn["container"]
+    _ensure_started(container)
+    if defn.get("type", "tui") == "gui":
+        if defn.get("builtin") and agent_id == "openclaw":
+            _open_web(agent_id, defn)
+        else:
+            command = defn.get("command") or ""
+            if not command:
+                raise SandboxError("no launch command recorded for %s" % agent_id)
+            _open_gui(container, command)
+        return
+    command = defn.get("open_cmd") or ("cd /workspace && exec %s" % (defn.get("command") or "bash"))
+    os.execvp(INCUS, [INCUS, "exec", container, "--", "bash", "-lc", command])
+
+
+def _open_rpc(agent_id):
+    defn = _get_def(agent_id)
+    container = defn["container"]
+    _ensure_started(container)
+    if defn.get("builtin") and agent_id == "openclaw":
+        return _open_web(agent_id, defn)
+    wrapper = os.path.join(BIN_DIR, "hako-%s" % agent_id)
+    if defn.get("type", "tui") == "tui":
+        if not os.path.exists(wrapper):
+            _wire_agent(defn)
+        _spawn_terminal("Hako.%s" % agent_id, "%s · Hako" % defn.get("name", agent_id), [wrapper])
+        return {"opened": "terminal"}
+    command = defn.get("command") or ""
+    if not command:
+        if agent_id == "openclaw":
+            return _open_web(agent_id, defn)
+        raise SandboxError("no launch command recorded for %s" % agent_id)
+    _open_gui(container, command)
+    return {"opened": "gui"}
+
+
+# ---------------------------------------------------------------- terminal scripts
+
+
+def _terminal_finish_script(agent_id):
+    return (
+        'echo; read -r -p "Press Enter to close this window…" _ || true; '
+        'omarchy-shell shell summon %s "{}" >/dev/null 2>&1 || true'
+    ) % shlex.quote(PLUGIN_ID)
+
+
+def _setup_script(agent_id, defn):
+    container = defn["container"]
+    name = _clean_meta(defn.get("name", agent_id), 60)
+    setup_cmd = defn.get("setup_cmd") or ""
+    if not setup_cmd:
+        raise SandboxError("%s has no setup wizard" % name)
+    if agent_id == "openclaw":
+        # OpenClaw's classic wizard writes its config but can stay alive on an
+        # open socket; watch for the fresh config, mark setup done, and stop it.
+        watch = (
+            "incus exec {c} -- bash -lc 'touch /tmp/hako-setup-start'\n"
+            "incus exec -t {c} -- bash -lc {setup} <&0 &\n"
+            "wpid=$!\n"
+            "while kill -0 $wpid 2>/dev/null; do\n"
+            "  sleep 2\n"
+            "  if incus exec {c} -- sh -c '[ /root/.openclaw/openclaw.json -nt /tmp/hako-setup-start ]' 2>/dev/null; then\n"
+            "    echo; echo '  OpenClaw is set up.'\n"
+            "    incus exec {c} -- bash -lc 'mkdir -p /root/.hako && touch {marker}'\n"
+            "    sleep 2; kill $wpid 2>/dev/null || true\n"
+            "    incus exec {c} -- bash -lc \"pkill -f 'openclaw onboar[d]' || true\" 2>/dev/null || true\n"
+            "    break\n"
+            "  fi\n"
+            "done\n"
+            "wait $wpid 2>/dev/null || true\n"
+        ).format(c=shlex.quote(container), setup=shlex.quote(setup_cmd), marker=SETUP_MARKER)
+    else:
+        watch = (
+            "incus exec -t {c} -- bash -lc {setup} || true\n"
+            "incus exec {c} -- bash -lc 'mkdir -p /root/.hako && touch {marker}'\n"
+        ).format(c=shlex.quote(container), setup=shlex.quote(setup_cmd), marker=SETUP_MARKER)
+    return (
+        "printf '\\n\\033[1;36m  ▣ Hako · {name} setup\\033[0m\\n"
+        "  Runs inside {container} — your host stays untouched.\\n\\n'\n"
+        "{watch}"
+        "{finish}"
+    ).format(name=name, container=container, watch=watch, finish=_terminal_finish_script(agent_id))
+
+
+def _spawn_setup_terminal(agent_id, defn):
+    name = _clean_meta(defn.get("name", agent_id), 60)
+    title = "%s setup · Hako" % name
+    script = _setup_script(agent_id, defn)
+    _spawn_terminal("Hako.setup", title, ["bash", "-c", script])
+
+
+# ---------------------------------------------------------------- status rows
+
+
+def _agent_row(defn, containers):
+    agent_id = defn["id"]
+    container = defn["container"]
+    state = containers.get(container, {"exists": False, "status": "missing", "ipv4": ""})
+    workspace = _workspace_path(agent_id)
+    row = {
+        "id": agent_id,
+        "name": defn.get("name", agent_id),
+        "vendor": defn.get("vendor", ""),
+        "tagline": defn.get("tagline", ""),
+        "description": defn.get("description", ""),
+        "builtin": bool(defn.get("builtin", False)),
+        "container": container,
+        "type": defn.get("type", "tui"),
+        "icon": defn.get("icon", os.path.join(ASSETS_DIR, "badge.png")),
+        "boxed": bool(state["exists"]),
+        "exists": bool(state["exists"]),
+        "status": state["status"],
+        "ipv4": state.get("ipv4", ""),
+        "configured": False,
+        "gateway": False,
+        "mem_anon": 0,
+        "mem_file": 0,
+        "mem_current": 0,
+        "workspace": workspace,
+        "workspace_exists": os.path.isdir(workspace),
+        "snapshots": [],
+        "has_host_config": _has_host_config(defn),
+        "package": defn.get("package", ""),
+    }
+    if not state["exists"]:
+        return row
+    row["snapshots"] = _snapshots(container)
+    if state["status"] == "running":
+        markers = ""
+        try:
+            rc, out, _ = _incus([
+                "exec", container, "--", "sh", "-c",
+                "echo c:$([ -f /root/.openclaw/openclaw.json ] && echo 1 || echo 0); "
+                "echo m:$([ -f %s ] && echo 1 || echo 0); "
+                "echo g:$(pgrep -f 'openclaw-gatewa[y]' >/dev/null 2>&1 && echo 1 || echo 0)" % SETUP_MARKER,
+            ], timeout=20)
+            if rc == 0:
+                markers = out or ""
+        except SandboxError:
+            markers = ""
+        configured = "m:1" in markers
+        if agent_id == "openclaw" and "c:1" in markers:
+            configured = True
+        if not defn.get("builtin", False):
+            configured = True  # custom packages have no setup wizard
+        row["configured"] = configured
+        row["gateway"] = "g:1" in markers
+        mem = _container_memory(container)
+        row["mem_anon"], row["mem_file"], row["mem_current"] = mem["anon"], mem["file"], mem["current"]
+    return row
+
+
+# ---------------------------------------------------------------- rpc methods
+
+
+def rpc_ping(params):
+    return {"ok": True}
+
+
+def rpc_system_status(params):
+    have_bin = bool(shutil.which("incus"))
+    incus_ok, incus_err = _incus_available() if have_bin else (False, "incus is not installed")
+    info = {
+        "incus_present": have_bin,
+        "incus_ok": incus_ok,
+        "incus_error": incus_err,
+        "tools_missing": _missing_tools(),
+        "uid": os.getuid(),
+        "profile": PROFILE,
+        "profile_ok": False,
+        "profile_updated": False,
+        "profile_error": "",
+        "ready": False,
+        "job": _job_snapshot(),
+    }
+    if incus_ok:
+        try:
+            prepared = _prepare_profile()
+            info["profile_ok"] = bool(prepared.get("ok"))
+            info["profile_updated"] = bool(prepared.get("updated"))
+        except Exception as exc:  # noqa: BLE001
+            info["profile_error"] = str(exc)
+    info["ready"] = bool(info["incus_ok"] and info["profile_ok"])
+    return info
+
+
+def rpc_system_host_setup(params):
+    script = os.path.join(PLUGIN_DIR, "scripts", "host-prepare.sh")
+    if not os.path.exists(script):
+        raise SandboxError("host setup script missing")
+    _spawn_terminal("Hako.hostsetup", "Hako · Incus setup", ["bash", script])
+    return {"started": True}
+
+
+def rpc_agents_list(params):
+    containers = _containers_map()
+    rows = []
+    for defn in _all_defs():
+        try:
+            rows.append(_agent_row(defn, containers))
+        except Exception:  # noqa: BLE001
+            continue
+    return rows
+
+
+def rpc_agent_install(params):
+    agent_id = str(params.get("id", "")).strip()
+    if agent_id == "custom":
+        package = str(params.get("package", "")).strip()
+        if not _valid_pkg(package):
+            raise SandboxError("package name must be a valid Arch package (lowercase, no spaces)")
+        if not _job_snapshot()["running"]:
+            threading.Thread(target=_do_install, args=("custom", {
+                "custom": True, "package": package,
+                "command": str(params.get("command", "")).strip(),
+            }), daemon=True).start()
+            return {"started": True, "id": "custom-" + _slug_for(package)}
+        raise SandboxError("another box job is already running")
+    defn = _get_def(agent_id)
+    if _container_state(defn["container"])["exists"]:
+        raise SandboxError("%s is already boxed" % defn["name"])
+    if _job_snapshot()["running"]:
+        raise SandboxError("another box job is already running")
+    threading.Thread(target=_do_install, args=(agent_id, {}), daemon=True).start()
+    return {"started": True, "id": agent_id}
+
+
+def rpc_agent_setup(params):
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    _ensure_started(defn["container"])
+    _spawn_setup_terminal(agent_id, defn)
+    return {"started": True, "id": agent_id}
+
+
+def rpc_agent_open(params):
+    agent_id = str(params.get("id", "")).strip()
+    return _open_rpc(agent_id)
+
+
+def rpc_agent_open_cli(params):
+    return _open_rpc(str(params.get("id", "")).strip())
+
+
+def rpc_agent_shell(params):
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    container = defn["container"]
+    _ensure_started(container)
+    name = _clean_meta(defn.get("name", agent_id), 60)
+    _spawn_terminal(
+        "Hako.shell",
+        "%s · box shell" % name,
+        [INCUS, "exec", container, "--", "bash", "-lc", "cd /workspace && exec bash"],
+    )
+    return {"started": True}
+
+
+def rpc_agent_workspace(params):
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    path = _workspace_path(agent_id)
+    os.makedirs(path, exist_ok=True)
+    _spawn_detached([XDG_OPEN, path])
+    return {"path": path}
+
+
+def rpc_agent_gateway(params):
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    action = str(params.get("action", "status")).strip()
+    container = defn["container"]
+    _ensure_started(container)
+    if action == "start":
+        _ensure_gateway(container)
+    elif action == "stop":
+        _container_root(container, "pkill -f 'openclaw-gatewa[y]' || true", timeout=20)
+        time.sleep(1)
+    return {"gateway": _gateway_running(container)}
+
+
+def rpc_agent_snapshot(params):
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    container = defn["container"]
+    action = str(params.get("action", "list")).strip()
+    name = str(params.get("name", "")).strip()
+    if not _container_state(container)["exists"]:
+        raise SandboxError("box does not exist")
+    if action == "list":
+        return {"snapshots": _snapshots(container)}
+    if action == "create":
+        if not name:
+            name = "checkpoint-" + time.strftime("%Y%m%d-%H%M%S")
+        if not _valid_snapshot(name):
+            raise SandboxError("invalid checkpoint name")
+        rc, out, err = _incus(["snapshot", "create", container, name], timeout=300)
+        if rc != 0:
+            raise SandboxError("checkpoint failed: %s" % (err or out).strip())
+        return {"snapshots": _snapshots(container), "created": name}
+    if not _valid_snapshot(name):
+        raise SandboxError("invalid checkpoint name")
+    if action == "delete":
+        rc, out, err = _incus(["snapshot", "delete", container, name], timeout=120)
+        if rc != 0:
+            raise SandboxError("delete checkpoint failed: %s" % (err or out).strip())
+        return {"snapshots": _snapshots(container)}
+    if action == "restore":
+        state = _container_state(container)
+        was_running = state["status"] == "running"
+        if was_running:
+            rc, out, err = _incus(["stop", container], timeout=180)
+            if rc != 0:
+                raise SandboxError("stop before restore failed: %s" % (err or out).strip())
+        rc, out, err = _incus(["snapshot", "restore", container, name], timeout=600)
+        if rc != 0:
+            if was_running:
+                _incus(["start", container], timeout=180)
+            raise SandboxError("restore failed: %s" % (err or out).strip())
+        if was_running:
+            _incus(["start", container], timeout=180)
+        return {"snapshots": _snapshots(container), "restored": name}
+    raise SandboxError("unknown snapshot action: %s" % action)
+
+
+def rpc_agent_import_host(params):
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    container = defn["container"]
+    _ensure_started(container)
+    rel = defn.get("host_config") or ""
+    if not rel or agent_id not in ("hermes", "openclaw"):
+        raise SandboxError("%s has no host config to import" % defn.get("name", agent_id))
+    src = os.path.join(HOME, rel)
+    if not os.path.isdir(src):
+        raise SandboxError("no %s folder on this PC" % rel)
+    if agent_id == "hermes":
+        names = ["config.yaml", ".env", "SOUL.md", "USER.md", "MEMORY.md", "memories",
+                 "skills", "cron", "plugins", "sessions", "state.db", "projects.db"]
+    else:
+        names = ["openclaw.json", "credentials", "credentials.json", "agents", "memory",
+                 "workspace", "devices", "identity", "skills"]
+    members = ["%s/%s" % (rel, name) for name in names if os.path.exists(os.path.join(src, name))]
+    if not members:
+        raise SandboxError("nothing to import from ~/%s" % rel)
+    excludes = ["--exclude=node_modules", "--exclude=logs", "--exclude=cache",
+                "--exclude=browser", "--exclude=*.log"]
+    tar = subprocess.Popen(["tar", "-C", HOME] + excludes + ["-cf", "-"] + members,
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    inc = subprocess.Popen([INCUS, "exec", container, "--", "tar", "-xf", "-", "-C", "/root"],
+                           stdin=tar.stdout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if tar.stdout:
+        tar.stdout.close()
+    inc_rc = inc.wait()
+    tar.wait()
+    if inc_rc != 0:
+        raise SandboxError("importing host config failed")
+    _container_root(container, "mkdir -p /root/.hako && touch %s" % SETUP_MARKER, timeout=20)
+    if agent_id == "openclaw":
+        _ensure_gateway(container)
+    return {"imported": True, "from": src}
+
+
+def rpc_agent_remove(params):
+    agent_id = str(params.get("id", "")).strip()
+    if not _valid_id(agent_id):
+        raise SandboxError("invalid agent id")
+    defn = _get_def(agent_id)
+    container = defn["container"]
+    removed = []
+    removed += _remove_launcher(agent_id)
+    if _container_state(container)["exists"]:
+        rc, out, err = _incus(["delete", container, "-f"], timeout=600)
+        if rc != 0:
+            raise SandboxError("delete box failed: %s" % (err or out).strip())
+        removed.append(container)
+    for path in (
+        os.path.join(RUNTIME_DIR, "%s.json" % agent_id),
+        os.path.join(CUSTOM_DIR, "%s.json" % agent_id),
+    ):
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError:
+            pass
+    return {"removed": removed, "workspace_kept": _workspace_path(agent_id)}
+
+
+def rpc_install_status(params):
+    return _job_snapshot()
+
+
+def rpc_log_tail(params):
+    try:
+        lines = int(params.get("lines", 200))
+    except (TypeError, ValueError):
+        lines = 200
+    lines = max(1, min(lines, 1500))
+    if not os.path.exists(LOG):
+        return {"text": ""}
+    with open(LOG, "r", encoding="utf-8", errors="replace") as fh:
+        content = fh.readlines()
+    return {"text": "".join(content[-lines:])}
+
+
+_METHODS = {
+    "ping": rpc_ping,
+    "system.status": rpc_system_status,
+    "system.host_setup": rpc_system_host_setup,
+    "agents.list": rpc_agents_list,
+    "agent.install": rpc_agent_install,
+    "agent.setup": rpc_agent_setup,
+    "agent.open": rpc_agent_open,
+    "agent.shell": rpc_agent_shell,
+    "agent.workspace": rpc_agent_workspace,
+    "agent.gateway": rpc_agent_gateway,
+    "agent.snapshot": rpc_agent_snapshot,
+    "agent.import_host": rpc_agent_import_host,
+    "agent.remove": rpc_agent_remove,
+    "install.status": rpc_install_status,
+    "log.tail": rpc_log_tail,
+}
+
+
+def _handle(req):
+    if not isinstance(req, dict):
+        return {"id": None, "error": {"message": "request must be an object"}}
+    rid = req.get("id")
+    method = req.get("method", "")
+    params = req.get("params") or {}
+    if not isinstance(params, dict):
+        return {"id": rid, "error": {"message": "params must be an object"}}
+    fn = _METHODS.get(method)
+    if fn is None:
+        return {"id": rid, "error": {"message": "unknown method: %s" % method}}
+    try:
+        return {"id": rid, "result": fn(params)}
+    except SandboxError as exc:
+        return {"id": rid, "error": {"message": str(exc)}}
+    except Exception as exc:  # noqa: BLE001 — keep the bridge alive
+        return {"id": rid, "error": {"message": "%s: %s" % (type(exc).__name__, exc)}}
+
+
+def _main_cli(argv):
+    """Standalone helper invoked by host launchers (no bridge process)."""
+    try:
+        if len(argv) >= 3 and argv[1] == "--attach":
+            _attach_cli(argv[2])
+            return 0
+        if len(argv) >= 3 and argv[1] == "--open":
+            result = _open_rpc(argv[2])
+            if result.get("opened") == "browser" and result.get("url"):
+                return 0
+            return 0
+        print("usage: hako.py [--attach <agent> | --open <agent>]", file=sys.stderr)
+        return 2
+    except SandboxError as exc:
+        print("hako: %s" % exc, file=sys.stderr)
+        return 1
+    except Exception as exc:  # noqa: BLE001
+        print("hako: %s: %s" % (type(exc).__name__, exc), file=sys.stderr)
+        return 1
+
+
+def main():
+    if len(sys.argv) > 1:
+        sys.exit(_main_cli(sys.argv))
+    _ensure_state_dirs()
+    pool = ThreadPoolExecutor(max_workers=6)
+    write_lock = threading.Lock()
+    for raw in sys.stdin:
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            req = json.loads(raw)
+        except ValueError:
+            continue
+
+        def respond(req=req):
+            resp = _handle(req)
+            line = json.dumps(resp) + "\n"
+            with write_lock:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+
+        pool.submit(respond)
+
+
+if __name__ == "__main__":
+    main()

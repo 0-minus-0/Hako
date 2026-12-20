@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Portable checks for Hako's stdlib backend (no Incus or desktop needed)."""
+
+import os
+import sys
+import tempfile
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
+import hako  # noqa: E402
+
+
+class ValidationTests(unittest.TestCase):
+    def test_packages(self):
+        self.assertTrue(hako._valid_pkg("btop"))
+        self.assertTrue(hako._valid_pkg("opencode-bin"))
+        self.assertTrue(hako._valid_pkg("python-foo_bar"))
+        self.assertFalse(hako._valid_pkg("--overwrite"))
+        self.assertFalse(hako._valid_pkg("-S"))
+        self.assertFalse(hako._valid_pkg("foo bar"))
+        self.assertFalse(hako._valid_pkg("foo;rm"))
+        self.assertFalse(hako._valid_pkg(""))
+
+    def test_ids_and_containers(self):
+        self.assertTrue(hako._valid_id("hermes"))
+        self.assertTrue(hako._valid_id("custom-btop"))
+        self.assertFalse(hako._valid_id("../etc"))
+        self.assertFalse(hako._valid_id("Hermes"))
+        self.assertTrue(hako._valid_container("hako-openclaw"))
+        self.assertFalse(hako._valid_container("sandbox"))
+        self.assertFalse(hako._valid_container("hako-x/../y"))
+        self.assertTrue(hako._valid_snapshot("checkpoint-20261220-101500"))
+        self.assertFalse(hako._valid_snapshot("../x"))
+
+    def test_clean_meta(self):
+        dirty = "Name\nExec=/bin/sh\t\x07evil"
+        clean = hako._clean_meta(dirty)
+        self.assertNotIn("\n", clean)
+        self.assertNotIn("\t", clean)
+        self.assertNotIn("\x07", clean)
+
+    def test_desktop_parser_only_reads_desktop_entry(self):
+        text = (
+            "[Desktop Entry]\nName=Good\nExec=/usr/bin/good %U\nTerminal=false\n"
+            "[Desktop Action evil]\nName=Evil\nExec=/bin/evil\n"
+        )
+        meta = hako._parse_desktop_meta(text)
+        self.assertEqual(meta["Name"], "Good")
+        self.assertEqual(meta["Exec"], "/usr/bin/good %U")
+        self.assertEqual(hako._clean_exec_line(meta["Exec"]), "/usr/bin/good")
+
+    def test_clean_exec_line(self):
+        self.assertEqual(hako._clean_exec_line("env A=1 /usr/bin/app %F"), "env A=1 /usr/bin/app")
+        self.assertEqual(hako._clean_exec_line("/usr/bin/app --x 100%% %U"), "/usr/bin/app --x 100%")
+
+
+class ProfileTests(unittest.TestCase):
+    def test_render_profile_replaces_every_placeholder(self):
+        rendered = hako._render_profile()
+        for token in ("__UID__", "__GID__", "__RUNTIME_DIR__", "__WAYLAND_DISPLAY__", "__X11_SOCKET__"):
+            self.assertNotIn(token, rendered)
+        self.assertIn("stable-mirror.omarchy.org", rendered)
+        self.assertIn("omarchy-keyring", rendered)
+        # The profile must not introduce privileged user rules of its own.
+        self.assertNotIn("passwordless", rendered.lower())
+        self.assertNotIn("NOPASS" + "WD", rendered.upper())
+
+
+class WireTests(unittest.TestCase):
+    def test_rewrite_port(self):
+        url = "http://127.0.0.1:18789/#t=1&gatewayUrl=ws%3A%2F%2F127.0.0.1%3A18789"
+        out = hako._rewrite_port(url, 18789, 18888)
+        self.assertIn("127.0.0.1:18888", out)
+        self.assertIn("%3A18888", out)
+        self.assertNotIn("18789", out)
+        self.assertEqual(hako._rewrite_port(url, 18789, 18789), url)
+
+    def test_redact(self):
+        line = "export OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwxyz123456"
+        red = hako._redact(line)
+        self.assertNotIn("sk-abcdefghijklmnopqrstuvwxyz", red)
+        self.assertIn("[redacted]", red)
+        self.assertEqual(hako._redact("plain text"), "plain text")
+
+    def test_slug(self):
+        self.assertEqual(hako._slug_for("OpenCode Bin!"), "opencode-bin")
+        self.assertEqual(hako._slug_for("---"), "agent")
+
+
+class LauncherOwnershipTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = self.tmp.name
+        self._saved = (hako.APPS_DIR, hako.BIN_DIR, hako.ICON_DIR)
+        hako.APPS_DIR = os.path.join(base, "applications")
+        hako.BIN_DIR = os.path.join(base, "bin")
+        hako.ICON_DIR = os.path.join(base, "icons")
+        os.makedirs(hako.APPS_DIR)
+        os.makedirs(hako.BIN_DIR)
+        os.makedirs(hako.ICON_DIR)
+
+    def tearDown(self):
+        hako.APPS_DIR, hako.BIN_DIR, hako.ICON_DIR = self._saved
+        self.tmp.cleanup()
+
+    def test_unowned_desktop_is_not_removed(self):
+        path = os.path.join(hako.APPS_DIR, "hako-hermes.desktop")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("[Desktop Entry]\nName=Someone else\nExec=/bin/true\n")
+        hako._remove_launcher("hermes")
+        self.assertTrue(os.path.exists(path))
+
+    def test_managed_desktop_is_removed(self):
+        path = os.path.join(hako.APPS_DIR, "hako-hermes.desktop")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("[Desktop Entry]\nName=Hermes (Hako)\nX-Hako-Managed=true\n")
+        wrapper = os.path.join(hako.BIN_DIR, "hako-hermes")
+        with open(wrapper, "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/bash\n# Managed by hako — test\nexit 0\n")
+        removed = hako._remove_launcher("hermes")
+        self.assertFalse(os.path.exists(path))
+        self.assertFalse(os.path.exists(wrapper))
+        self.assertEqual(len(removed), 2)
+
+    def test_desktop_metadata_is_single_line(self):
+        defn = {
+            "id": "custom-x", "name": "Evil\nExec=/bin/sh", "tagline": "line1\nline2",
+            "type": "gui", "container": "hako-custom-x",
+        }
+        icon = os.path.join(hako.ICON_DIR, "custom-x.png")
+        open(icon, "w").close()
+        path = hako._write_desktop("custom-x", defn, icon)
+        with open(path, encoding="utf-8") as fh:
+            content = fh.read()
+        execs = [ln for ln in content.splitlines() if ln.startswith("Exec=")]
+        self.assertEqual(len(execs), 1)
+        self.assertTrue(execs[0].endswith("hako-custom-x"))
+        for line in content.splitlines():
+            if line.startswith("Name="):
+                self.assertNotIn("\n", line)
+                self.assertIn("Exec=/bin/sh", line)  # neutralized on the Name line
+
+    def test_remove_launcher_ignores_unowned_wrapper(self):
+        wrapper = os.path.join(hako.BIN_DIR, "hako-x")
+        with open(wrapper, "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/bash\necho user file\n")
+        hako._remove_launcher("x")
+        self.assertTrue(os.path.exists(wrapper))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Hako mark: an isometric box with a spark (an agent inside its own machine). -->
+  <defs>
+    <mask id="hako-cut">
+      <rect width="256" height="256" fill="#000"/>
+      <!-- solid cube silhouette -->
+      <path d="M128 20 L224 76 L224 180 L128 236 L32 180 L32 76 Z" fill="#fff"/>
+      <!-- cube edges as negative space -->
+      <g stroke="#000" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" fill="none">
+        <path d="M128 128 L32 76"/>
+        <path d="M128 128 L224 76"/>
+        <path d="M128 128 L128 236"/>
+      </g>
+      <!-- four-point spark -->
+      <path d="M128 70 C131 101 137 107 168 110 C137 113 131 119 128 150 C125 119 119 113 88 110 C119 107 125 101 128 70 Z" fill="#000"/>
+    </mask>
+  </defs>
+  <rect width="256" height="256" fill="#ffffff" mask="url(#hako-cut)"/>
+</svg>

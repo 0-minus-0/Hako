@@ -1,0 +1,132 @@
+# Hako agent box profile — rendered by hako.py before import.
+#
+# Placeholders are replaced with the host user's real ids and socket paths:
+#   __UID__ __GID__ __RUNTIME_DIR__ __WAYLAND_DISPLAY__ __X11_SOCKET__
+#
+# Each agent gets its own full system container built from this profile:
+# Arch Linux + Omarchy repo + systemd, with Wayland/X11/Pulse proxies and a
+# 4 GiB memory ceiling. The agent works as root inside the box. Nothing from
+# the host home is mounted except the workspace folder added per container.
+config:
+  cloud-init.vendor-data: |
+    #cloud-config
+    users:
+      - name: arch
+        groups: [wheel]
+        shell: /bin/bash
+        lock_passwd: true
+    bootcmd:
+      - [ systemctl, disable, --now, pacman-init.service ]
+      - [ sh, -c, "gpgconf --kill gpg-agent 2>/dev/null; rm -rf /etc/pacman.d/gnupg" ]
+      - [ pacman-key, --init ]
+      - [ pacman-key, --populate, archlinux ]
+    packages:
+      - base-devel
+      - git
+      - curl
+      - fzf
+      - gum
+      - jq
+      - plocate
+      - pulseaudio
+      - mesa-utils
+      - less
+      - nano
+      - which
+    write_files:
+      - path: /etc/pacman.d/mirrorlist
+        permissions: '0644'
+        content: |
+          Server = https://stable-mirror.omarchy.org/$repo/os/$arch
+      - path: /etc/pacman.conf
+        permissions: '0644'
+        content: |
+          [options]
+          Color
+          ILoveCandy
+          VerbosePkgLists
+          HoldPkg = pacman glibc
+          Architecture = auto
+          CheckSpace
+          ParallelDownloads = 5
+          DownloadUser = alpm
+          SigLevel = Required DatabaseOptional
+          LocalFileSigLevel = Optional
+
+          [core]
+          Include = /etc/pacman.d/mirrorlist
+
+          [extra]
+          Include = /etc/pacman.d/mirrorlist
+
+          [multilib]
+          Include = /etc/pacman.d/mirrorlist
+
+          [omarchy]
+          Server = https://pkgs.omarchy.org/stable/$arch
+      - path: /etc/tmpfiles.d/hako-gui.conf
+        content: |
+          d /tmp/.X11-unix 1777 - - -
+          L /tmp/.X11-unix/X0 - - - - /mnt/X0
+          d /run/user/1000 0700 arch arch -
+          L /run/user/1000/__WAYLAND_DISPLAY__ - - - - /mnt/wayland
+      - path: /etc/profile
+        append: true
+        content: |
+          export DISPLAY=:0
+          export PULSE_SERVER=/mnt/pulse.sock
+          export WAYLAND_DISPLAY=__WAYLAND_DISPLAY__
+          export XDG_SESSION_TYPE=wayland
+          export XDG_RUNTIME_DIR=/run/user/1000
+          export PATH="/root/.local/bin:/root/.openclaw/bin:/usr/local/bin:$PATH"
+      - path: /root/.hako/about
+        permissions: '0600'
+        content: |
+          This is a Hako box: a full Arch Linux machine inside Incus.
+          You are root here. Your workspace is /workspace (host: ~/Agents).
+          The host home is not mounted. Break things freely — snapshots undo.
+    runcmd:
+      - [ pacman-key, --recv-keys, 40DFB630FF42BCFFB047046CF0134EE680CAC571, --keyserver, keys.openpgp.org ]
+      - [ pacman-key, --lsign-key, 40DFB630FF42BCFFB047046CF0134EE680CAC571 ]
+      - [ pacman, -Sy ]
+      - [ pacman, -S, --noconfirm, --needed, omarchy-keyring, archlinux-keyring ]
+      - [ pacman, -Sy ]
+      - [ sh, -c, "mkdir -p /root/.hako && chmod 700 /root/.hako" ]
+  environment.XDG_RUNTIME_DIR: /run/user/1000
+  limits.memory: 4GiB
+description: "Hako agent box — Arch + Omarchy repo, systemd, root inside, host sealed; Wayland/X11/Pulse proxies"
+devices:
+  gpu:
+    gid: "__GID__"
+    type: gpu
+    uid: "__UID__"
+  pulse:
+    bind: instance
+    connect: unix:__RUNTIME_DIR__/pulse/native
+    gid: "__GID__"
+    listen: unix:/mnt/pulse.sock
+    mode: "0700"
+    security.gid: "__GID__"
+    security.uid: "__UID__"
+    type: proxy
+    uid: "__UID__"
+  wayland:
+    bind: instance
+    connect: unix:__RUNTIME_DIR__/__WAYLAND_DISPLAY__
+    gid: "__GID__"
+    listen: unix:/mnt/wayland
+    mode: "0700"
+    security.gid: "__GID__"
+    security.uid: "__UID__"
+    type: proxy
+    uid: "__UID__"
+  x11:
+    bind: instance
+    connect: unix:__X11_SOCKET__
+    gid: "__GID__"
+    listen: unix:/mnt/X0
+    mode: "0700"
+    security.gid: "__GID__"
+    security.uid: "__UID__"
+    type: proxy
+    uid: "__UID__"

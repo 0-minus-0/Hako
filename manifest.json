@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.0-minus-0.hako",
+  "name": "Hako",
+  "version": "1.0.0",
+  "author": "0-minus-0",
+  "license": "MIT",
+  "description": "Every AI agent gets its own full Arch Linux machine inside Incus: root inside, host home sealed, snapshots undo mistakes. Box Hermes, OpenClaw or any package and launch it from your menu.",
+  "kinds": ["bar-widget", "overlay"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "barWidget": "BarWidget.qml",
+    "overlay": "App.qml"
+  },
+  "barWidget": {
+    "displayName": "Hako",
+    "description": "Boxed AI agents count with a live dot; opens Hako — your agents, in a box.",
+    "category": "AI",
+    "aliases": ["hako", "agent", "box", "sandbox", "hermes", "openclaw", "incus", "ai"],
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "refreshIntervalSec": 10
+    },
+    "schema": [
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Refresh interval (seconds)",
+        "min": 3,
+        "max": 120,
+        "step": 1,
+        "defaultValue": 10
+      }
+    ]
+  }
+}

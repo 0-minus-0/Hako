@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Hako app/badge tile: dark rounded square, teal isometric box, spark. -->
+  <rect x="0" y="0" width="256" height="256" rx="56" fill="#1C2228"/>
+  <rect x="10" y="10" width="236" height="236" rx="48" fill="none" stroke="#3FB8AF" stroke-width="9"/>
+  <g transform="translate(128 128) scale(0.62) translate(-128 -128)">
+    <!-- top face -->
+    <path d="M128 20 L224 76 L128 128 L32 76 Z" fill="#7FE3D8"/>
+    <!-- left face -->
+    <path d="M32 76 L128 128 L128 236 L32 180 Z" fill="#2E9C93"/>
+    <!-- right face -->
+    <path d="M224 76 L224 180 L128 236 L128 128 Z" fill="#3FB8AF"/>
+    <!-- spark -->
+    <path d="M128 64 C132 99 139 106 174 110 C139 114 132 121 128 156 C124 121 117 114 82 110 C117 106 124 99 128 64 Z" fill="#1C2228"/>
+  </g>
+</svg>
