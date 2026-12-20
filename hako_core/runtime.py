@@ -127,16 +127,22 @@ def _ensure_gateway(container):
         "cd /workspace && setsid nohup openclaw gateway run --allow-unconfigured "
         "--bind loopback --port 18789 >/var/log/hako-gateway.log 2>&1 </dev/null &"
     )
-    rc, out, err = _container_root(container, inner, timeout=30)
-    if rc != 0:
-        raise SandboxError("failed to start gateway: %s" % (err or out).strip())
-    deadline = time.time() + 35
+    deadline = time.time() + 120
+    last_launch = 0.0
     while time.time() < deadline:
+        # OpenClaw may briefly refuse a new gateway while its offline SQLite
+        # maintenance finishes after a stop; if the process exits, relaunch
+        # once the maintenance window has passed instead of failing at once.
+        if not _gateway_running(container) and time.time() - last_launch >= 6:
+            rc, out, err = _container_root(container, inner, timeout=30)
+            if rc != 0:
+                raise SandboxError("failed to start gateway: %s" % (err or out).strip())
+            last_launch = time.time()
         data = _dashboard_json(container)
         if data and data.get("ok"):
             return True
         time.sleep(2)
-    raise SandboxError("OpenClaw gateway did not become ready — check agent logs")
+    raise SandboxError("OpenClaw gateway did not become ready — check /var/log/hako-gateway.log inside the box")
 
 
 def _device_exists(container, device):

@@ -1471,6 +1471,34 @@ class QmlSafetyTests(unittest.TestCase):
             if "Animation" in text:
                 self.assertIn("Style.duration(", text, path)
 
+    def test_ensure_gateway_retries_after_early_gateway_exit(self):
+        state = {"t": 0.0}
+        launches = []
+
+        def fake_time():
+            return state["t"]
+
+        def fake_sleep(dt):
+            state["t"] += dt
+
+        def fake_running(container):
+            return len(launches) >= 2
+
+        def fake_root(container, inner, timeout=30):
+            launches.append(inner)
+            return 0, "", ""
+
+        def fake_dashboard(container):
+            return {"ok": True} if len(launches) >= 2 else None
+
+        with mock.patch.object(hako_runtime.time, "time", side_effect=fake_time), \
+             mock.patch.object(hako_runtime.time, "sleep", side_effect=fake_sleep), \
+             mock.patch.object(hako_runtime, "_gateway_running", side_effect=fake_running), \
+             mock.patch.object(hako_runtime, "_container_root", side_effect=fake_root), \
+             mock.patch.object(hako_runtime, "_dashboard_json", side_effect=fake_dashboard):
+            self.assertTrue(hako_runtime._ensure_gateway("hako-openclaw"))
+        self.assertEqual(len(launches), 2)
+
     def test_container_shell_commands_use_home_not_config_home(self):
         for rel in ("hako_core/installs.py", "hako_core/runtime.py"):
             with open(os.path.join(REPO, rel), "r", encoding="utf-8") as fh:
