@@ -291,10 +291,14 @@ first line).
 - **Single GUI app does not appear** — open its launcher again, then inspect
   output inside the box:
   `incus exec <box> -- cat /root/.hako/gui.log`. Edit its launch command via
-  `m` (for example extra flags a browser needs in a container). The box already
-  proxies Wayland, X11, PulseAudio and the GPU; it does not run a full desktop
-  session, so apps that require desktop portals, a system tray or keyring may
-  need flags or may not work.
+  `m` (for example extra flags a browser needs in a container). Apps that
+  explicitly refuse to run as root (such as Zed:
+  `Error: Running Zed as root or via sudo is unsupported`) need their
+  documented override, for example `ZED_ALLOW_ROOT=true zeditor` (Hako adds
+  this automatically for Zed on install and migrates existing custom boxes).
+  The box already proxies Wayland, X11, PulseAudio and the GPU; it does not
+  run a full desktop session, so apps that require desktop portals, a system
+  tray or keyring may need flags or may not work.
 
 ## Resetting Hako state
 

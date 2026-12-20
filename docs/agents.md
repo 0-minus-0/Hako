@@ -134,6 +134,9 @@ its primary action is disabled; use Empty box or Single app.
   entries), takes the first valid `Exec=` (field codes stripped), and falls
   back to a binary matched from `pacman -Qlq <package>` validated inside the box.
   If no command is found the install fails with a clear error instead of guessing.
+  Known GUI apps that reject root get an `env` compatibility prefix (Zed →
+  `env ZED_ALLOW_ROOT=true zeditor`); existing custom boxes are migrated when
+  status refreshes.
 - **Type**: desktop entry without `Terminal=true` → GUI (`--open`, launched as a
   background process with `StartupWMClass` recorded and output appended to
   `/root/.hako/gui.log`); otherwise TUI (`--attach`, opened in a terminal). The

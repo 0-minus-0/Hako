@@ -1458,6 +1458,27 @@ def _migrate_terminal_launchers():
     return changed
 
 
+def _migrate_root_gui_commands():
+    """Apply root-compatibility env prefixes to existing custom GUI boxes."""
+    changed = False
+    for defn in _load_custom_defs():
+        if defn.get("builtin") or defn.get("type") != "gui":
+            continue
+        command = str(defn.get("command", "")).strip()
+        updated = _apply_root_gui_env(command)
+        if not updated or updated == command:
+            continue
+        path = os.path.join(CUSTOM_DIR, "%s.json" % defn["id"])
+        data = _read_json(path, None)
+        if not isinstance(data, dict):
+            continue
+        data["command"] = updated
+        _write_private(path, json.dumps(data, indent=2))
+        _runtime_set(defn["id"], command=updated)
+        changed = True
+    return changed
+
+
 def _file_is_ours(path, marker):
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as fh:
@@ -1634,6 +1655,7 @@ def _update_box_info(agent_id, params):
         if defn.get("builtin", False) or defn.get("type") == "empty" or not defn.get("package"):
             raise SandboxError("launch command is only editable for app boxes")
         command = _clean_info_single(params.get("command", ""), "Launch command", INFO_MAX_COMMAND, required=True)
+        command = _apply_root_gui_env(command)
         container = defn["container"]
         if not _command_valid(container, command):
             raise SandboxError("command not found in box: %s" % command)
@@ -2049,16 +2071,78 @@ def _package_stems(package):
     return stems
 
 
-def _exec_program_name(exec_line):
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+# GUI apps that refuse to run as root inside Hako's root-in-box model.
+# Keyed by executable basename; values are prepended via `env` when missing.
+ROOT_GUI_ENV = {
+    "zeditor": "ZED_ALLOW_ROOT=true",
+}
+
+
+def _command_tokens(command):
     try:
-        tokens = shlex.split(exec_line or "")
+        return shlex.split(str(command or ""))
     except ValueError:
-        return ""
-    for token in tokens:
-        if token == "env" or ("=" in token and not token.startswith("/")):
+        return []
+
+
+def _command_executable(command):
+    """Return the executable token, skipping `env` wrappers/assignments."""
+    tokens = _command_tokens(command)
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "env":
+            i += 1
+            while i < len(tokens):
+                opt = tokens[i]
+                if opt == "--":
+                    i += 1
+                    break
+                if opt in ("-u", "--unset", "-C", "--chdir"):
+                    i += 2
+                    continue
+                if opt.startswith("-") or _ENV_ASSIGN_RE.match(opt):
+                    i += 1
+                    continue
+                break
             continue
-        return os.path.basename(token).lower()
+        if _ENV_ASSIGN_RE.match(tok):
+            i += 1
+            continue
+        return tok
     return ""
+
+
+def _normalize_gui_command(command):
+    """Keep leading VAR=value assignments working after `nohup`."""
+    text = str(command or "").strip()
+    tokens = _command_tokens(text)
+    if tokens and _ENV_ASSIGN_RE.match(tokens[0]):
+        return "env " + text
+    return text
+
+
+def _apply_root_gui_env(command):
+    """Prepend known root-compatibility env overrides for GUI apps."""
+    text = str(command or "").strip()
+    if not text:
+        return text
+    exe = os.path.basename(_command_executable(text)).lower()
+    assignment = ROOT_GUI_ENV.get(exe)
+    if not assignment:
+        return text
+    key = assignment.split("=", 1)[0]
+    tokens = _command_tokens(text)
+    if any(_ENV_ASSIGN_RE.match(tok) and tok.startswith(key + "=") for tok in tokens):
+        return text
+    return "env %s %s" % (assignment, text)
+
+
+def _exec_program_name(exec_line):
+    exe = _command_executable(exec_line)
+    return os.path.basename(exe).lower() if exe else ""
 
 
 def _desktop_entry_score(package, path, meta):
@@ -2157,13 +2241,15 @@ def _resolve_package_command(container, package):
     app_type = "tui"
     if meta and str(meta.get("Terminal", "")).lower() != "true":
         app_type = "gui"
+    if app_type == "gui":
+        command = _apply_root_gui_env(command)
     return command, app_type, meta
 
 
 def _command_valid(container, command):
     if not command:
         return False
-    exe = shlex.split(command)[0] if shlex.split(command) else ""
+    exe = _command_executable(command)
     if not exe:
         return False
     probe = "test -x %s && echo ok" % shlex.quote(exe) if exe.startswith("/") else \
@@ -2284,6 +2370,7 @@ def _do_install(agent_id, params=None):
                 command = override
             if not command:
                 raise SandboxError("could not find a launch command for %s" % package)
+            command = _apply_root_gui_env(command)
             defn["command"] = command
             defn["type"] = app_type
             if meta.get("Name"):
@@ -2533,11 +2620,12 @@ def _open_gui(container, command, workdir="/workspace"):
     log = "/root/.hako/gui.log"
     qlog = shlex.quote(log)
     qwd = shlex.quote(wd)
+    launch = _normalize_gui_command(command)
     inner = (
         "mkdir -p /root/.hako && chmod 700 /root/.hako; "
         "cd " + qwd + " 2>/dev/null || cd /workspace; "
         "printf '\\n[%s] launch\\n' \"$(date -Is)\" >> " + qlog + "; "
-        "setsid nohup " + command + " >> " + qlog + " 2>&1 </dev/null &"
+        "setsid nohup " + launch + " >> " + qlog + " 2>&1 </dev/null &"
     )
     rc, out, err = _container_root(container, inner, timeout=30)
     if rc != 0:
@@ -2784,6 +2872,10 @@ def rpc_system_status(params):
             info["launchers_migrated"] = _migrate_terminal_launchers()
         except Exception:  # noqa: BLE001 — launcher migration is best-effort
             info["launchers_migrated"] = False
+        try:
+            info["root_gui_env_migrated"] = _migrate_root_gui_commands()
+        except Exception:  # noqa: BLE001 — command migration is best-effort
+            info["root_gui_env_migrated"] = False
     info["ready"] = bool(info["incus_ok"] and info["profile_ok"])
     return info
 

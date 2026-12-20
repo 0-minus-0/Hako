@@ -24,6 +24,7 @@
 - Empty box creation API: `agent.install` `{id:"empty", name}`; the fixed `empty` catalog definition and `hako-empty` container are gone.
 
 ### Fixed
+- **Root-rejecting GUI apps**: Single-app detection and command edits now add `env ZED_ALLOW_ROOT=true` for Zed (`zeditor`), existing custom boxes migrate automatically on status refresh, `_command_valid` checks the executable after `env` prefixes, and `_open_gui` normalizes leading `VAR=value` commands.
 - **Clipboard between host and box terminals**: Hako terminal windows now use `TUI.hako.*` app IDs so Hyprland tags them `terminal` and Omarchy's `SUPER+C/V` universal clipboard sends terminal copy/paste shortcuts; existing managed TUI launchers are migrated automatically. `wl-clipboard` is included in the profile and Empty box packages, and installed best-effort in older boxes on first terminal open so `wl-copy`/`wl-paste` work through the Wayland proxy.
 - Progress line freezing during new-container creation and first boot; pacman progress no longer jumps back to 18% when a new step starts.
 - Brief overlay flicker after starting an install (stale non-running status race).

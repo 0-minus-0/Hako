@@ -77,7 +77,7 @@ All requests: `{"id": "<str>", "method": "<name>", "params": {...}}`.
 | Method | Params | Returns |
 |---|---|---|
 | `ping` | — | `{ok: true}` |
-| `system.status` | — | Incus/tool/profile readiness, `ready`, current `job`, current `settings`, `settings_defaults` and `host` resources; auto-renders/imports profile and refreshes icons |
+| `system.status` | — | Incus/tool/profile readiness, `ready`, current `job`, current `settings`, `settings_defaults` and `host` resources; auto-renders/imports profile, refreshes icons and migrates terminal/root-GUI commands |
 | `system.host_setup` | — | starts `scripts/host-prepare.sh` in a floating terminal |
 | `settings.get` | — | `{settings, defaults, host}` for profile resource limits |
 | `settings.update` | `{memory_mib?, cpu_cores?, max_processes?, swap?, autostart?}` | validates against host, writes settings, re-renders/updates `hako-agent` profile (rolls back on error); returns settings + profile result |
@@ -280,7 +280,13 @@ container/cloud-init phases.
   stores `startup_wm_class` and safe `workdir` from `Path=`, and launches
   `_open_gui(container, command, workdir)` with appended output in
   `/root/.hako/gui.log`. `_write_desktop()` emits `StartupWMClass=` and
-  `GenericName=Single app`.
+  `GenericName=Single app`. Apps that reject root get a `ROOT_GUI_ENV` prefix
+  via `_apply_root_gui_env()` (Zed: `env ZED_ALLOW_ROOT=true zeditor`) on
+  install, command edits and `_migrate_root_gui_commands()` (called from
+  `system.status`, updates existing `custom/*.json` + runtime). `_command_valid()`
+  checks the executable after `env` prefixes/assignments using
+  `_command_executable()`, and `_open_gui()` normalizes leading `VAR=value`
+  commands with `_normalize_gui_command()` so they work after `nohup`.
 - **Profile settings:** `DEFAULT_SETTINGS` = 4096 MiB RAM, unlimited CPU (0),
   unlimited processes (0), swap on, autostart off. Settings persist privately at
   `SETTINGS_FILE` (`settings.json`); `_validate_settings()` enforces integer

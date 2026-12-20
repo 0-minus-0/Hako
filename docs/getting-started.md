@@ -99,7 +99,9 @@ and restarts the shell.
   highlighted/exact package, or double-click a suggestion. Hako creates
   `hako-custom-<package>`, installs just that package, detects a launch command
   and icon, and adds a badged launcher. GUI apps open through the box's
-  Wayland/X11 proxy; terminal apps open in a box terminal.
+  Wayland/X11 proxy; terminal apps open in a box terminal. Because boxes run
+  apps as root, Hako automatically adds documented root overrides for apps that
+  need them (Zed uses `ZED_ALLOW_ROOT=true`).
 
 The install progress overlay shows every stage, a live detail line and log,
 and a progress bar that keeps moving — a solid fill for measured steps plus a

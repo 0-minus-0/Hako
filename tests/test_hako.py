@@ -219,6 +219,99 @@ class GuiAppTests(unittest.TestCase):
         self.assertEqual(hako._safe_workdir("/opt/demo", "/workspace"), "/opt/demo")
         self.assertEqual(hako._safe_workdir("relative", "/workspace"), "/workspace")
 
+    def test_open_gui_normalizes_leading_env_assignments(self):
+        with mock.patch.object(hako, "_container_root", return_value=(0, "", "")) as root:
+            hako._open_gui("hako-custom-zed", "ZED_ALLOW_ROOT=true zeditor --new")
+        self.assertIn("setsid nohup env ZED_ALLOW_ROOT=true zeditor --new", root.call_args.args[1])
+
+
+class GuiRootCompatTests(unittest.TestCase):
+    def test_command_valid_checks_executable_after_env_prefix(self):
+        seen = []
+
+        def fake_incus(args, timeout=120, input_text=None, binary=False):
+            seen.append(args)
+            return 0, "ok\n", ""
+
+        with mock.patch.object(hako, "_incus", side_effect=fake_incus):
+            self.assertTrue(hako._command_valid("hako-demo", "env ZED_ALLOW_ROOT=true zeditor --new"))
+            self.assertTrue(hako._command_valid("hako-demo", "ZED_ALLOW_ROOT=true /usr/bin/demo"))
+            self.assertFalse(hako._command_valid("hako-demo", "env ZED_ALLOW_ROOT=true"))
+        self.assertIn("command -v zeditor", seen[0][-1])
+        self.assertIn("test -x /usr/bin/demo", seen[1][-1])
+
+    def test_apply_root_gui_env_is_idempotent(self):
+        self.assertEqual(hako._apply_root_gui_env("zeditor"), "env ZED_ALLOW_ROOT=true zeditor")
+        self.assertEqual(hako._apply_root_gui_env("/usr/bin/zeditor --new"),
+                         "env ZED_ALLOW_ROOT=true /usr/bin/zeditor --new")
+        self.assertEqual(hako._apply_root_gui_env("env ZED_ALLOW_ROOT=true zeditor"),
+                         "env ZED_ALLOW_ROOT=true zeditor")
+        self.assertEqual(hako._apply_root_gui_env("demo"), "demo")
+
+    def test_resolve_package_command_adds_zed_root_env(self):
+        desktops = {
+            "/usr/share/applications/dev.zed.Zed.desktop": (
+                "[Desktop Entry]\nName=Zed\nExec=zeditor %U\nTerminal=false\n"
+            ),
+        }
+
+        def fake_incus(args, timeout=120, input_text=None, binary=False):
+            if args[0] == "exec" and "pacman -Qlq" in args[-1]:
+                return 0, "\n".join(list(desktops) + ["/usr/bin/zeditor"]) + "\n", ""
+            if args[0] == "exec" and args[-2] == "cat":
+                return 0, desktops.get(args[-1], ""), ""
+            raise AssertionError("unexpected incus call: %r" % (args,))
+
+        with mock.patch.object(hako, "_incus", side_effect=fake_incus), \
+             mock.patch.object(hako, "_command_valid", return_value=True):
+            command, app_type, _meta = hako._resolve_package_command("hako-custom-zed", "zed")
+        self.assertEqual(command, "env ZED_ALLOW_ROOT=true zeditor")
+        self.assertEqual(app_type, "gui")
+
+    def test_migrate_root_gui_commands_updates_existing_boxes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            custom = os.path.join(tmp, "custom")
+            runtime = os.path.join(tmp, "runtime")
+            os.makedirs(custom)
+            os.makedirs(runtime)
+            path = os.path.join(custom, "custom-zed.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({
+                    "id": "custom-zed", "name": "Zed", "type": "gui",
+                    "package": "zed", "command": "zeditor", "builtin": False,
+                    "container": "hako-custom-zed",
+                }, fh)
+            with mock.patch.object(hako, "CUSTOM_DIR", custom), \
+                 mock.patch.object(hako, "RUNTIME_DIR", runtime):
+                self.assertTrue(hako._migrate_root_gui_commands())
+                self.assertFalse(hako._migrate_root_gui_commands())
+            with open(path, encoding="utf-8") as fh:
+                saved = json.load(fh)
+            self.assertEqual(saved["command"], "env ZED_ALLOW_ROOT=true zeditor")
+            with open(os.path.join(runtime, "custom-zed.json"), encoding="utf-8") as fh:
+                runtime_data = json.load(fh)
+            self.assertEqual(runtime_data["command"], "env ZED_ALLOW_ROOT=true zeditor")
+
+    def test_update_info_adds_zed_root_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            custom = os.path.join(tmp, "custom")
+            os.makedirs(custom)
+            path = os.path.join(custom, "custom-zed.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({
+                    "id": "custom-zed", "name": "Zed", "type": "gui",
+                    "package": "zed", "command": "zeditor", "builtin": False,
+                    "container": "hako-custom-zed",
+                }, fh)
+            with mock.patch.object(hako, "CUSTOM_DIR", custom), \
+                 mock.patch.object(hako, "RUNTIME_DIR", os.path.join(tmp, "runtime")), \
+                 mock.patch.object(hako, "_command_valid", return_value=True) as valid, \
+                 mock.patch.object(hako, "_wire_agent"):
+                updated = hako._update_box_info("custom-zed", {"command": "zeditor --new"})
+            valid.assert_called_once_with(
+                "hako-custom-zed", "env ZED_ALLOW_ROOT=true zeditor --new")
+            self.assertEqual(updated["command"], "env ZED_ALLOW_ROOT=true zeditor --new")
+
 
 class ProfileTests(unittest.TestCase):
     def test_render_profile_replaces_every_placeholder(self):

@@ -185,6 +185,9 @@ definition JSON.
    the box. A user-supplied override is also validated before use. Desktop
    `StartupWMClass=` and a safe absolute `Path=` are recorded. GUI apps launch
    detached with output appended to `/root/.hako/gui.log` inside the box.
+   Hako boxes run apps as root, so GUI apps that reject root get a launch env
+   prefix automatically (Zed: `env ZED_ALLOW_ROOT=true zeditor`); existing
+   custom boxes are migrated on the next status check.
 4. Icon: copies the package's icon out of the box (desktop `Icon=` or icon
    theme lookup in hicolor/Adwaita/pixmaps), converts it to a 256×256 PNG in
    `~/.local/state/hako/icons/<agent>.png`; if none exists, fetches the icon
