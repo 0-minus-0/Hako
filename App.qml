@@ -23,6 +23,7 @@ Item {
   property var settings: ({})
   property var settingsDefaults: ({})
   property var hostResources: ({})
+  property var profile: ({})
   property var agents: []
   property var cards: []
   property var currentActions: []
@@ -75,6 +76,7 @@ Item {
   property string settingsError: ""
   property string settingsBusy: ""
   property int settingsSeq: 0
+  property bool settingsShowProfile: false
   property string pendingSelectId: ""
   property var pkgResults: []
   property bool pkgSearching: false
@@ -216,8 +218,9 @@ Item {
       if (err) { root.banner = String(err); return }
       root.system = res || ({})
       root.settings = (res && res.settings) ? res.settings : ({})
-      root.settingsDefaults = (res && res.settings_defaults) ? res.settings_defaults : ({})
+      root.settingsDefaults = (res && res.defaults) ? res.defaults : ({})
       root.hostResources = (res && res.host) ? res.host : ({})
+      root.profile = (res && res.profile) ? res.profile : ({})
       var j = (root.system && root.system.job) || ({})
       if (j.running) {
         root.job = j
@@ -657,6 +660,7 @@ Item {
     root.settingsAutostart = false
     root.settingsError = ""
     root.settingsBusy = ""
+    root.settingsShowProfile = false
   }
 
   function openSettingsDialog() {
@@ -707,7 +711,7 @@ Item {
     if (procs === null) return
     var seq = root.settingsSeq + 1
     root.settingsSeq = seq
-    root.settingsBusy = "Applying to hako-agent profile…"
+    root.settingsBusy = "Applying to " + (root.profile.name || "hako-agent") + " profile…"
     Rpc.call("settings.update", {
       memory_mib: mem,
       cpu_cores: cpu,
@@ -721,6 +725,7 @@ Item {
       if (res && res.settings) root.settings = res.settings
       if (res && res.defaults) root.settingsDefaults = res.defaults
       if (res && res.host) root.hostResources = res.host
+      if (res && res.profile) root.profile = res.profile
       root.resetSettingsDialogState()
       Qt.callLater(function() { if (root.opened && !root.modalOpen) keyCatcher.forceActiveFocus() })
     })
@@ -1117,6 +1122,18 @@ Item {
     if (!a.boxed) return root.dim
     if (a.status === "running") return a.configured ? root.accent : root.warningColor
     return root.dim
+  }
+
+  function kindColor(a) {
+    if (!a) return root.dim
+    if (a.kind === "empty") return root.warningColor
+    if (a.kind === "agent" || a.kind === "gui_app") return root.accent
+    return root.foreground
+  }
+
+  function badgeLabel(a) {
+    if (!a) return ""
+    return String(a.badge_label || a.kind_label || "")
   }
 
   function formatMemory(mib) {
@@ -1883,6 +1900,24 @@ Item {
                           elide: Text.ElideRight
                         }
 
+                        Rectangle {
+                          height: Style.space(18)
+                          width: cardKindText.implicitWidth + Style.space(14)
+                          radius: height / 2
+                          color: Util.alpha(root.kindColor(modelData), 0.10)
+                          border.width: 1
+                          border.color: Util.alpha(root.kindColor(modelData), 0.30)
+                          Text {
+                            id: cardKindText
+                            anchors.centerIn: parent
+                            text: root.badgeLabel(modelData)
+                            color: root.kindColor(modelData)
+                            font.family: root.fontFamily
+                            font.pixelSize: Math.max(9, Style.font.caption - 1)
+                            font.bold: true
+                          }
+                        }
+
                         Item { width: 1; height: Style.space(2) }
 
                         // bottom facts row
@@ -2104,6 +2139,11 @@ Item {
                       topPadding: Style.space(2)
                     }
                     FactRow {
+                      label: "kind"
+                      value: root.badgeLabel(root.currentAgent())
+                      valueColor: root.kindColor(root.currentAgent())
+                    }
+                    FactRow {
                       label: "machine"
                       value: root.currentAgent() ? root.currentAgent().container + (root.currentAgent().ipv4 ? "  ·  " + root.currentAgent().ipv4 : "") : ""
                     }
@@ -2118,10 +2158,8 @@ Item {
                     FactRow {
                       visible: root.currentAgent() !== null && root.currentAgent().newBox !== true
                         && root.currentAgent().type !== "empty" && String(root.currentAgent().package || "") !== ""
-                      label: "app"
-                      value: root.currentAgent()
-                        ? (root.currentAgent().type === "gui" ? "Single GUI app · " : "Single terminal app · ") + root.currentAgent().package
-                        : ""
+                      label: "package"
+                      value: root.currentAgent() ? String(root.currentAgent().package || "") : ""
                     }
                     FactRow {
                       visible: root.currentAgent() !== null && root.currentAgent().status === "running" && (root.currentAgent().mem_current || 0) > 0
@@ -3509,7 +3547,7 @@ Item {
                 font.family: root.fontFamily; font.pixelSize: Style.font.title; font.bold: true
               }
               Text {
-                text: "Profile & resources"
+                text: "Shared profile & resources"
                 color: root.dim
                 font.family: root.fontFamily; font.pixelSize: Style.font.caption
               }
@@ -3518,15 +3556,116 @@ Item {
 
           Text {
             width: parent.width
-            text: "Resource limits for the shared hako-agent Incus profile. They apply to every Hako box using it; security isolation settings stay fixed."
+            text: "These limits come from the shared " + (root.profile.name || "hako-agent")
+              + " Incus profile. Every Hako box gets the same per-box limits — changing RAM here changes the cap for every box, not only the selected one. Hako has no per-box resource overrides."
             color: root.dim
             font.family: root.fontFamily; font.pixelSize: Style.font.caption
             wrapMode: Text.WordWrap
           }
 
+          Rectangle {
+            width: parent.width
+            height: profileCardCol.implicitHeight + Style.space(18)
+            radius: Style.space(8)
+            color: Util.alpha(root.foreground, 0.045)
+            border.width: 1
+            border.color: root.stroke
+
+            Column {
+              id: profileCardCol
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              anchors.leftMargin: Style.space(10)
+              anchors.rightMargin: Style.space(10)
+              spacing: Style.space(5)
+
+              Row {
+                width: parent.width
+                spacing: Style.space(7)
+
+                Text {
+                  id: profileLabel
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "SHARED PROFILE"
+                  color: root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: Math.max(9, Style.font.caption - 1)
+                  font.bold: true
+                  font.letterSpacing: 1.1
+                }
+                Rectangle {
+                  id: profileNamePill
+                  anchors.verticalCenter: parent.verticalCenter
+                  height: Style.space(19); radius: height / 2
+                  width: profileNameText.implicitWidth + Style.space(14)
+                  color: Util.alpha(root.selectedText, 0.13)
+                  border.width: 1; border.color: Util.alpha(root.selectedText, 0.34)
+                  Text {
+                    id: profileNameText
+                    anchors.centerIn: parent
+                    text: root.profile.name || "hako-agent"
+                    color: root.selectedText
+                    font.family: "monospace"; font.pixelSize: Math.max(9, Style.font.caption - 2)
+                    font.bold: true
+                  }
+                }
+                Item {
+                  width: Math.max(0, parent.width - profileLabel.implicitWidth - profileNamePill.width
+                    - profileToggle.width - Style.space(7) * 3)
+                  height: 1
+                }
+                Button {
+                  id: profileToggle
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: root.settingsShowProfile ? "Hide profile" : "Show profile"
+                  fontFamily: root.fontFamily; fontSize: Math.max(9, Style.font.caption - 1)
+                  foreground: root.foreground; bordered: true
+                  horizontalPadding: Style.space(8); verticalPadding: Style.space(1)
+                  onClicked: root.settingsShowProfile = !root.settingsShowProfile
+                }
+              }
+
+              Text {
+                width: parent.width
+                text: "Used by " + String(root.profile.boxes || 0)
+                  + (root.profile.boxes === 1 ? " box" : " boxes")
+                  + (Number(root.profile.running || 0) > 0 ? " (" + root.profile.running + " running)" : "")
+                  + " · same limits on every box · " + (root.profile.command || ("incus profile show " + (root.profile.name || "hako-agent")))
+                color: root.dim
+                font.family: root.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
+                wrapMode: Text.WordWrap
+              }
+
+              Column {
+                visible: root.settingsShowProfile
+                width: parent.width
+                spacing: 2
+                Rectangle { width: parent.width; height: 1; color: root.stroke }
+                Repeater {
+                  model: root.profile.limits || []
+                  delegate: Text {
+                    required property string modelData
+                    width: parent.width
+                    text: modelData
+                    color: root.foreground
+                    opacity: 0.88
+                    font.family: "monospace"; font.pixelSize: Math.max(9, Style.font.caption - 2)
+                  }
+                }
+                Text {
+                  width: parent.width
+                  text: "Security, device and mount keys stay fixed."
+                  color: root.dim
+                  font.family: root.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 2)
+                }
+              }
+            }
+          }
+
           Text {
             width: parent.width
-            text: "RAM limit (MiB)"
+            text: "RAM limit per box (MiB) · 512–" + String(root.hostResources.memory_mib || 4096)
             color: root.dim
             font.family: root.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
           }
@@ -3551,7 +3690,7 @@ Item {
               width: (parent.width - Style.space(10)) / 2
               spacing: 4
               Text {
-                text: "CPU cores (0 = unlimited)"
+                text: "CPU cores per box (0 = unlimited) · up to " + String(root.hostResources.cpus || 1)
                 color: root.dim
                 font.family: root.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
               }
@@ -3573,7 +3712,7 @@ Item {
               width: (parent.width - Style.space(10)) / 2
               spacing: 4
               Text {
-                text: "Max processes (0 = unlimited)"
+                text: "Max processes per box (0 = unlimited) · 64–65536"
                 color: root.dim
                 font.family: root.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
               }
@@ -3620,8 +3759,8 @@ Item {
 
           Text {
             width: parent.width
-            text: "Host: " + String(root.hostResources.cpus || 1) + " CPU cores · "
-              + root.formatMemory(root.hostResources.memory_mib || 4096) + " RAM. Changes apply live where Incus allows, otherwise on the next box start."
+            text: "Host capacity: " + String(root.hostResources.cpus || 1) + " CPU cores · "
+              + root.formatMemory(root.hostResources.memory_mib || 4096) + " RAM. Each box gets its own limit. Changes apply live where Incus allows, otherwise on the next box start."
             color: root.dim
             font.family: root.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 1)
             wrapMode: Text.WordWrap

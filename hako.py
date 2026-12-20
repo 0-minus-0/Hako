@@ -394,6 +394,41 @@ def _format_memory_limit(mib):
     return "%dMiB" % mib
 
 
+def _profile_limit_lines(settings):
+    """Read-only effective limits shown in Settings (matches rendered profile)."""
+    lines = [
+        "limits.memory: %s" % _format_memory_limit(settings["memory_mib"]),
+        'limits.memory.swap: "%s"' % ("true" if settings["swap"] else "false"),
+    ]
+    if settings.get("cpu_cores", 0) > 0:
+        lines.append('limits.cpu: "%d"' % settings["cpu_cores"])
+    if settings.get("max_processes", 0) > 0:
+        lines.append('limits.processes: "%d"' % settings["max_processes"])
+    lines.append('boot.autostart: "%s"' % ("true" if settings["autostart"] else "false"))
+    return lines
+
+
+def _profile_summary(settings):
+    """Shared-profile metadata for the Settings dialog (best-effort box counts)."""
+    boxes = 0
+    running = 0
+    try:
+        for state in _containers_map().values():
+            boxes += 1
+            if state.get("status") == "running":
+                running += 1
+    except Exception:  # noqa: BLE001 — profile info must not break settings
+        pass
+    return {
+        "name": PROFILE,
+        "shared": True,
+        "boxes": boxes,
+        "running": running,
+        "limits": _profile_limit_lines(settings),
+        "command": "incus profile show %s" % PROFILE,
+    }
+
+
 def _render_profile():
     uid, gid = os.getuid(), os.getgid()
     runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % uid
@@ -2740,11 +2775,51 @@ def _spawn_setup_terminal(agent_id, defn):
 # ---------------------------------------------------------------- status rows
 
 
+def _box_kind(defn):
+    """Stable user-facing box kind/interface metadata for cards and detail."""
+    app_type = str(defn.get("type", "tui") or "tui")
+    if app_type == "empty":
+        return {
+            "kind": "empty",
+            "kind_label": "Empty box",
+            "mode": "shell",
+            "mode_label": "Terminal",
+            "badge_label": "Empty box",
+        }
+    if defn.get("builtin"):
+        web = defn.get("id") == "openclaw"
+        mode = "web" if web else ("gui" if app_type == "gui" else "tui")
+        mode_label = "Web UI" if web else ("GUI" if app_type == "gui" else "TUI")
+        return {
+            "kind": "agent",
+            "kind_label": "Agent",
+            "mode": mode,
+            "mode_label": mode_label,
+            "badge_label": "Agent · " + mode_label,
+        }
+    if app_type == "gui":
+        return {
+            "kind": "gui_app",
+            "kind_label": "GUI app",
+            "mode": "gui",
+            "mode_label": "GUI",
+            "badge_label": "GUI app",
+        }
+    return {
+        "kind": "tui_app",
+        "kind_label": "TUI app",
+        "mode": "tui",
+        "mode_label": "TUI",
+        "badge_label": "TUI app",
+    }
+
+
 def _agent_row(defn, containers):
     agent_id = defn["id"]
     container = defn["container"]
     state = containers.get(container, {"exists": False, "status": "missing", "ipv4": ""})
     workspace = _workspace_path(agent_id)
+    kind_info = _box_kind(defn)
     row = {
         "id": agent_id,
         "name": defn.get("name", agent_id),
@@ -2754,6 +2829,11 @@ def _agent_row(defn, containers):
         "builtin": bool(defn.get("builtin", False)),
         "container": container,
         "type": defn.get("type", "tui"),
+        "kind": kind_info["kind"],
+        "kind_label": kind_info["kind_label"],
+        "mode": kind_info["mode"],
+        "mode_label": kind_info["mode_label"],
+        "badge_label": kind_info["badge_label"],
         "icon": _box_icon_effective(defn, agent_id),
         "custom_icon": bool(_box_icon_override(agent_id)),
         "boxed": bool(state["exists"]),
@@ -2809,10 +2889,12 @@ def rpc_ping(params):
 
 def _settings_payload():
     host = _host_resources()
+    settings = _load_settings()
     return {
-        "settings": _load_settings(),
+        "settings": settings,
         "defaults": dict(DEFAULT_SETTINGS),
         "host": host,
+        "profile": _profile_summary(settings),
     }
 
 
@@ -2836,7 +2918,7 @@ def rpc_settings_update(params):
     if updated.get("autostart") != previous.get("autostart"):
         _clear_launch_autostart_overrides()
     payload = _settings_payload()
-    payload["profile"] = prepared
+    payload["profile_result"] = prepared
     return payload
 
 

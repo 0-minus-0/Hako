@@ -360,13 +360,14 @@ class ProfileTests(unittest.TestCase):
 class SettingsTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self._saved = (hako.SETTINGS_FILE, hako._host_resources)
+        self._saved = (hako.SETTINGS_FILE, hako._host_resources, hako._containers_map)
         hako.SETTINGS_FILE = os.path.join(self.tmp.name, "settings.json")
         self.host = {"cpus": 16, "memory_bytes": 32 * 1024 ** 3, "memory_mib": 32768}
         hako._host_resources = lambda: dict(self.host)
+        hako._containers_map = lambda: {}
 
     def tearDown(self):
-        hako.SETTINGS_FILE, hako._host_resources = self._saved
+        hako.SETTINGS_FILE, hako._host_resources, hako._containers_map = self._saved
         self.tmp.cleanup()
 
     def test_settings_defaults_and_roundtrip(self):
@@ -417,6 +418,61 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(res["settings"]["cpu_cores"], 1)
         self.assertTrue(res["settings"]["autostart"])
         self.assertEqual(hako._load_settings(), res["settings"])
+        self.assertEqual(res["defaults"], hako.DEFAULT_SETTINGS)
+        self.assertEqual(res["profile"]["name"], "hako-agent")
+        self.assertIn("limits.memory: 2GiB", res["profile"]["limits"])
+        self.assertIn('limits.cpu: "1"', res["profile"]["limits"])
+
+    def test_profile_summary_reports_usage_and_limit_lines(self):
+        settings = {
+            "memory_mib": 3072, "cpu_cores": 2, "max_processes": 2048,
+            "swap": False, "autostart": True,
+        }
+        with mock.patch.object(hako, "_containers_map", return_value={
+            "hako-a": {"status": "running"},
+            "hako-b": {"status": "stopped"},
+        }):
+            info = hako._profile_summary(settings)
+        self.assertEqual(info["name"], "hako-agent")
+        self.assertTrue(info["shared"])
+        self.assertEqual(info["boxes"], 2)
+        self.assertEqual(info["running"], 1)
+        self.assertEqual(info["command"], "incus profile show hako-agent")
+        self.assertEqual(info["limits"], [
+            "limits.memory: 3GiB",
+            'limits.memory.swap: "false"',
+            'limits.cpu: "2"',
+            'limits.processes: "2048"',
+            'boot.autostart: "true"',
+        ])
+
+    def test_profile_limit_lines_omit_unlimited_cpu_and_processes(self):
+        lines = hako._profile_limit_lines(dict(hako.DEFAULT_SETTINGS))
+        self.assertEqual(lines, [
+            "limits.memory: 4GiB",
+            'limits.memory.swap: "true"',
+            'boot.autostart: "false"',
+        ])
+
+    def test_box_kind_labels(self):
+        cases = [
+            ({"id": "hermes", "builtin": True, "type": "tui"},
+             ("agent", "Agent", "tui", "TUI", "Agent · TUI")),
+            ({"id": "openclaw", "builtin": True, "type": "gui"},
+             ("agent", "Agent", "web", "Web UI", "Agent · Web UI")),
+            ({"id": "custom-zed", "type": "gui", "package": "zed"},
+             ("gui_app", "GUI app", "gui", "GUI", "GUI app")),
+            ({"id": "custom-opencode", "type": "tui", "package": "opencode"},
+             ("tui_app", "TUI app", "tui", "TUI", "TUI app")),
+            ({"id": "empty-demo", "type": "empty"},
+             ("empty", "Empty box", "shell", "Terminal", "Empty box")),
+        ]
+        for defn, expected in cases:
+            info = hako._box_kind(defn)
+            self.assertEqual((
+                info["kind"], info["kind_label"], info["mode"],
+                info["mode_label"], info["badge_label"],
+            ), expected)
 
     def test_settings_update_rolls_back_when_profile_update_fails(self):
         previous = dict(hako.DEFAULT_SETTINGS)
