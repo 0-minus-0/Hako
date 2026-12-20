@@ -21,7 +21,7 @@
 
 ### Changed
 - **Arrow-key tab navigation**: `←`/`→` move between Agent box, Empty box and Single app from every mode, including the Empty box name field, package search and launch-command override (they edit the caret first and switch tabs at the field edges; empty fields switch immediately). Footer hints and keyboard docs updated.
-- **Clean-VM demo assets**: screenshots and marketplace preview regenerated from a fresh Omarchy 4.6 VM (Hermes, OpenClaw with gateway live, opencode, Zed, and an Empty `scratch` workbench; only `default` + `hako-agent` Incus profiles) instead of the earlier personal/test boxes.
+- **Clean-VM demo assets**: screenshots and marketplace preview regenerated from a fresh Omarchy 4.6 VM (Hermes, OpenClaw with gateway live, opencode, Zed, and an Empty `scratch` workbench; only `default` + `hako-agent` Incus profiles).
 - **Default-sized bar icon**: `BarWidget.qml` now uses Omarchy's `BarIconButton` with `Style.bar.*` slot/canvas/size tokens, a compact bold colored `assets/bar-mark.svg` badge held at ~10px, a smaller boxed count (`Style.font.bodySmall`), and no pulsing running dot. The main-page header, setup screen, working overlay and New box dialog use the colored `assets/badge.png` directly.
 - Grid cards are real boxes only; the New box button lives in the grid header and the dialog switches modes with `1`/`2`/`3`, `←`/`→`, mouse tabs, and `Tab` from the Empty box field.
 - After any install, the new box is selected automatically when the job completes.

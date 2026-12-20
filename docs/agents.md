@@ -21,7 +21,7 @@ chooser that creates an **Agent box**, a named **Empty box** workbench, or a
 - **Launcher**: `Hermes (Hako)` in `SUPER + SPACE` / app grid.
 - **Card icon**: `assets/agents/hermes.png`.
 
-### OpenClaw (OpenClaw Foundation)
+### OpenClaw
 
 - **Package**: `openclaw` from the Omarchy repository; its local installer
   creates a private Node runtime under `/root/.openclaw`.
@@ -51,8 +51,8 @@ Empty boxes are created on demand — there is no fixed "Empty box" card. Open
 
 - **Name rules**: 1–32 characters; first character letter or number; then
   letters, numbers, spaces, `.`, `_` or `-`; no `..`. The name is trimmed and
-  slugged for paths/ids (e.g. `Tool Test` → `empty-tool-test`, `build-env` →
-  `empty-build-env`). Duplicate names/containers are rejected with an inline
+  slugged for paths/ids (e.g. `Build Env` → `empty-build-env`, `Data Lab` →
+  `empty-data-lab`). Duplicate names/containers are rejected with an inline
   error.
 - **Container**: `hako-empty-<slug>`; **workspace**:
   `~/Agents/empty-<slug>` ↔ `/workspace`; **definition**:
@@ -74,8 +74,8 @@ Empty boxes are created on demand — there is no fixed "Empty box" card. Open
 - **Card icon**: `assets/agents/empty.png` (amber crate with terminal prompt).
 
 If you need extra tools permanently, add them to `EMPTY_BOX_PACKAGES` in
-`hako.py` (and rebuild the box) or install them ad hoc with `pacman -S` or
-`yay -S` inside the box.
+`hako_core/config.py` (and rebuild the box) or install them ad hoc with
+`pacman -S` or `yay -S` inside the box.
 
 ## New box chooser
 
@@ -153,9 +153,9 @@ its primary action is disabled; use Empty box or Single app.
 - **Definition**: saved to `~/.local/state/hako/custom/<box>.json`.
 
 Removing a custom box deletes its container, launcher, wrapper, definition and
-cached card icon, but keeps `~/Agents/custom-<pkg>` and any snapshots? Snapshots
-belong to the container and are deleted with it — export anything valuable to
-the workspace first.
+cached card icon, but keeps `~/Agents/custom-<pkg>`. Snapshots belong to the
+container and are deleted with it — export anything valuable to the workspace
+first.
 
 ## Working with boxes
 

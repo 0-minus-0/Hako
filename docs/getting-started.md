@@ -8,8 +8,8 @@ Omarchy install to your first running box.
 ## Requirements
 
 - **Omarchy 4.6+** (Arch Linux, Hyprland, Quickshell shell).
-- **Incus** — the container engine. Hako's setup script installs and
-  initializes it for you if it is missing.
+- **Incus** — the container engine. Hako's setup script installs it if missing
+  and initializes it when it has no storage pool yet.
 - **Host tools** (checked and installed by the setup script when missing):
   - `incus` — container engine
   - `pacman` — package search on the host
@@ -66,8 +66,9 @@ and restarts the shell.
      `imagemagick`, `librsvg`, `xdg-terminal-exec`, `desktop-file-utils` and
      `acl`,
    - adds root's standard subordinate ID range to `/etc/subuid` and
-     `/etc/subgid` if missing (needed for Incus unprivileged container idmaps),
-   - enables `incus.socket`,
+     `/etc/subgid` if missing (needed for Incus unprivileged container idmaps)
+     and restarts `incus.service` if it was already running,
+   - enables/starts `incus.socket`,
    - adds you to the `incus-admin` group,
    - initializes Incus with `incus admin init --minimal` if it has no storage
      pool yet,

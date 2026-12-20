@@ -136,7 +136,7 @@ then box it again.
 
 Empty box names must be 1–32 characters: the first character must be a letter
 or number, followed by letters, numbers, spaces or `. _ -`; `..` is not
-allowed. Hako slugs the name for ids and paths (`Tool Test` → `empty-tool-test`;
+allowed. Hako slugs the name for ids and paths (`Build Env` → `empty-build-env`;
 the New box dialog previews the resulting container and workspace).
 
 - `an empty box named "..." already exists` — a definition or container for
