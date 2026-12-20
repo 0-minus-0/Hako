@@ -171,6 +171,72 @@ Hako with `t` or `Enter`.
 4. Keep work products in `/workspace` (`~/Agents/<agent>`, also linked as
    `/root/workspace` inside the box), which survives restores and box removal.
 
+## Keyboard shortcuts
+
+Hako is mouse-friendly — every card, action row, snapshot button and dialog is
+clickable. The keyboard mirrors it.
+
+| Key | Action |
+|---|---|
+| `←↑↓→` / `h j k l` | Move between boxes |
+| `Tab` | Switch boxes ↔ actions panel (or complete a suggestion in New box → Single app) |
+| `Enter` | Main action of the selected box / run the focused action |
+| `Esc` | Back to boxes, then close |
+| `q` | Hide (keep state) |
+| `n` | New box — choose Agent box, Empty box, or Single app |
+| `a` | New box → Single app (package search shortcut) |
+| `b` | Box the selected agent (install) |
+| `s` | Run its setup wizard inside the box |
+| `o` | Open the agent — TUI, dashboard or app |
+| `i` | Copy host agent settings & keys into the box |
+| `t` | Open a root terminal inside the box at `/workspace` (primary action for Empty box) |
+| `w` | Open the workspace folder on the host |
+| `e` | Edit the selected box — icon, title, tagline, notes and app launch command |
+| `,` | Settings — this box overrides, `hako-agent` defaults, and all Incus profiles |
+| `g` | Start / stop the OpenClaw gateway |
+| `c` | Checkpoint now (Incus snapshot) |
+| `R` | Restore the last checkpoint |
+| `d` | Remove box (workspace folder is kept) |
+| `r` / `F5` | Refresh |
+| `?` | Help |
+
+Inside **Settings**: `←`/`→` switch between **This box**, **All Hako boxes**
+and **Incus profiles** (`Ctrl+1/2/3` jumps directly); `↑`/`↓` or `Tab`/
+`Shift+Tab` move through fields, toggles, Reset and footer buttons. In
+**Incus profiles**, `↑`/`↓` select a profile, `Home`/`End` jump to the
+first/last, and the selection scrolls into view. `PageUp`/`PageDown` scroll any
+Settings section; `Enter` saves or activates the focused button; `Esc` closes
+from any control. In text fields, `←`/`→` move the caret first and switch tabs
+at the field edge. Reset buttons restore focus to their field.
+
+Inside **Edit box**: `Tab`/`Shift+Tab` cycle Name, Tagline, Notes, launch
+command, URL, icon buttons, Cancel and Save; `Esc` closes from any control.
+Inside **Help** (`?`): arrows and `PageUp`/`PageDown`/`Home`/`End` scroll.
+
+Inside the **New box** dialog: `1` / `2` / `3` pick Agent box, Empty box or
+Single app, and `←`/`→` move between the three tabs from every mode — in text
+fields they move the caret first and switch tabs at the field's start/end (or
+immediately when the field is empty). `↑`/`↓` pick an agent or package
+suggestion, `Tab`/`Shift+Tab` move between fields or cycle tabs where
+appropriate, `Enter` runs the primary action, `Esc` closes. In Single app, type
+2+ letters to search, `Tab` fills a suggestion or moves to the command
+override, and double-clicking a suggestion installs it directly.
+
+Inside the job overlay: `d` toggles the log, `c` copies it, `q` backgrounds a
+running job, `Enter` closes a finished one.
+
+## Optional Omarchy menu entries
+
+Add to `~/.config/omarchy/extensions/omarchy-menu.jsonc` if you also want Hako
+in the Omarchy menu:
+
+```jsonc
+"hako": {"icon":"󰐻","label":"Hako","aliases":["hako","agents","box"],"description":"AI agents in their own Incus machines"},
+"hako.manager": {"icon":"󰐻","label":"Open Hako","action":"omarchy-shell shell toggle io.github.0-minus-0.hako"},
+"hako.hermes": {"icon":"󰚩","label":"Hermes (Hako)","action":"uwsm-app -- gtk-launch hako-hermes.desktop"},
+"hako.openclaw": {"icon":"󰚩","label":"OpenClaw (Hako)","action":"uwsm-app -- gtk-launch hako-openclaw.desktop"},
+```
+
 ## Updating and removing
 
 ```bash
