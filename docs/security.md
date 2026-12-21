@@ -33,15 +33,19 @@ Inside the box, the agent **can still**:
 | Surface | Scope |
 |---|---|
 | Workspace folder | Only `~/Agents/<agent>` is bind-mounted at `/workspace`, with the in-box symlink `/root/workspace -> /workspace` (created only when absent, never overwriting a real path). The rest of `/root` inside the container, the host home, SSH keys, browser profiles, credentials and other folders are **not** mounted. |
-| Desktop access (opt-in, off by default) | The shared `hako-agent` profile defines **no** desktop devices. Only when you explicitly enable desktop session access for one box (after Hako's confirmation explains the scope) does Hako add local `gpu`, `pulse`, `wayland` and `x11` devices bound to your user. Apps in that box can then see and control windows and screen contents, read/write the shared Wayland clipboard, use audio devices and access the GPU as your user. Terminal-only agents and Empty boxes do not need it; disable it again in Settings. |
+| Desktop access (opt-in, off by default) | The shared `hako-agent` profile defines **no** desktop devices. Only when you explicitly enable desktop session access for one box (after Hako's confirmation explains the scope) does Hako add reserved local `hako-desktop-gpu`, `hako-desktop-pulse`, `hako-desktop-wayland` and `hako-desktop-x11` devices bound to your user. Apps in that box can then see and control windows and screen contents, read/write the shared Wayland clipboard, use audio devices and access the GPU as your user. Terminal-only agents and Empty boxes do not need it; disable it again in Settings. |
 | Network | The box has its own network stack and outbound network access through Incus. OpenClaw's dashboard proxy listens only on `127.0.0.1` on the host. |
 | Kernel | All containers share the host kernel. |
 
 **Desktop session access is opt-in.** A new box has no display, audio or GPU
 devices. Enabling **Settings → This box → Enable desktop access…** (or
 confirming when opening a GUI app with access off) stores an explicit per-box
-flag and attaches `gpu`, `pulse`, `wayland` and `x11` as local Incus devices;
-Hako removes them again when you disable it. The confirmation warns that apps
+flag and attaches reserved local Incus devices (`hako-desktop-gpu`,
+`hako-desktop-pulse`, `hako-desktop-wayland`, `hako-desktop-x11`); Hako removes
+them again when you disable it. Hako only treats a device as its own when the
+reserved name, type and options match the expected spec, preserves unrelated
+local devices, and verifies/read-backs state after a failed opt-in or disable,
+reporting partial cleanup instead of hiding leftover access. The confirmation warns that apps
 inside the box then connect to your Wayland/X11 displays as your user —
 including seeing/controlling windows and screen contents, shared clipboard,
 audio devices and GPU access.

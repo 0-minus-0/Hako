@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.8 — 2026-12-21
+
+### Security
+- **Desktop device ownership is explicit and unrelated local devices are preserved.** Managed opt-in devices now use reserved local names (`hako-desktop-gpu`, `hako-desktop-pulse`, `hako-desktop-wayland`, `hako-desktop-x11`) and are treated as Hako-owned only when their name, type and options match the expected spec. Reconciliation, enable and disable leave mismatched/unrelated local devices alone; enabling refuses reserved-name conflicts instead of replacing them. Legacy generic `gpu`/`pulse`/`wayland`/`x11` devices from v1.2.7 are migrated/removed only when they exactly match the plugin's expected configuration.
+- **Desktop opt-in rollback and disable verify host state and surface partial cleanup.** Every rollback command result/exit status is checked, then devices and the opt-in flag are read back and compared with the pre-change state. Failed enable/disable cleanup now raises an explicit partial-cleanup error naming leftover devices/flag and command errors instead of silently reporting failure while proxies remain active.
+
 ## 1.2.7 — 2026-12-21
 
 ### Security

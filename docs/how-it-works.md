@@ -83,12 +83,15 @@ The profile gives every container:
   `hako-agent` profile contains no display, audio or GPU devices. When you
   enable desktop session access for one box (after the confirmation explains
   that apps can see/control windows and screen contents, use the shared
-  clipboard, audio devices and GPU as your user), Hako adds local `gpu`,
-  `pulse`, `wayland` and `x11` devices to that box:
+  clipboard, audio devices and GPU as your user), Hako adds reserved local
+  `hako-desktop-gpu`, `hako-desktop-pulse`, `hako-desktop-wayland` and
+  `hako-desktop-x11` devices to that box:
   - Wayland socket → `/mnt/wayland`
   - X11 socket → `/mnt/X0`
   - PulseAudio socket → `/mnt/pulse.sock`
-  Disabling removes those local devices again.
+  Disabling removes those local devices again. Hako preserves unrelated local
+  devices and verifies rollback/cleanup from fresh host state, reporting any
+  leftover devices or flag as partial cleanup.
 - **Environment** written to `/etc/profile`: `DISPLAY=:0`,
   `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR=/run/user/1000`, `PULSE_SERVER`, and
   `PATH` including `/root/.local/bin`, `/root/.openclaw/bin` and

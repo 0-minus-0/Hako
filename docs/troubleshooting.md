@@ -400,6 +400,18 @@ first line).
   A box with desktop access enabled proxies Wayland, X11, PulseAudio and the
   GPU; it does not run a full desktop session, so apps that require desktop
   portals, a system tray or keyring may need flags or may not work.
+- **Desktop access reports a reserved device conflict or partial cleanup** —
+  Hako manages only local devices whose reserved names (`hako-desktop-gpu`,
+  `hako-desktop-pulse`, `hako-desktop-wayland`, `hako-desktop-x11`) and
+  type/options match what it created; it preserves unrelated devices, including
+  generic `gpu`/`pulse`/`wayland`/`x11` devices with different settings. If
+  enabling reports `not managed by Hako`, inspect the named device with
+  `incus config device show <box>`; rename/remove it yourself only if it is not
+  needed, then retry. If enabling/disabling reports `partial cleanup`, Hako
+  read back the box state and names the devices or flag still active — retry
+  disabling, and inspect with `incus config device show <box>` and
+  `incus config get <box> user.hako.desktop_access`; do not delete devices you
+  did not create for Hako.
 
 ## Resetting Hako state
 
