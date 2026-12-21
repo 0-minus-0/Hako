@@ -46,9 +46,13 @@ them again when you disable it. Hako only treats a device as its own when the
 reserved name/type/options match the expected spec or the device is recorded
 in the box's `user.hako.desktop_devices` tracking key (so a previously managed
 proxy is still recognized and removed after session/display endpoints change),
-preserves unrelated local devices, and verifies/read-backs devices, flag and
-tracking after a failed opt-in or disable, reporting partial cleanup instead of
-hiding leftover access. The confirmation warns that apps
+preserves unrelated local devices, never modifies or claims legacy generic
+devices (`gpu`/`pulse`/`wayland`/`x11` — unresolved legacy devices are surfaced
+with manual-removal guidance before enabling and when disabling/starting with
+desktop off), and verifies/read-backs devices, flag and tracking after a failed
+opt-in or disable, reporting partial cleanup instead of hiding leftover access.
+Timed-out add commands are read back and removed only when the resulting device
+exactly matches the attempted Hako spec. The confirmation warns that apps
 inside the box then connect to your Wayland/X11 displays as your user —
 including seeing/controlling windows and screen contents, shared clipboard,
 audio devices and GPU access.

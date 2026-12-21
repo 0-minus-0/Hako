@@ -1466,7 +1466,9 @@ class DesktopAccessTests(unittest.TestCase):
 
     def test_desktop_access_preserves_unrelated_local_devices(self):
         admin = {
-            "gpu": {"type": "gpu", "uid": "4242", "gid": "4242"},
+            "gpu": {"type": "disk", "source": "/tmp/gpu", "path": "/data-gpu"},
+            "pulse": {"type": "proxy", "listen": "unix:/mnt/custom-pulse",
+                      "connect": "unix:/tmp/custom-pulse"},
             "wayland": {"type": "disk", "source": "/tmp/admin", "path": "/data"},
             "hako-desktop-gpu": {"type": "disk", "source": "/tmp/admin2", "path": "/admin"},
             "hako-desktop-x11": {"type": "proxy", "listen": "unix:/mnt/custom",
@@ -1489,7 +1491,6 @@ class DesktopAccessTests(unittest.TestCase):
              mock.patch.object(hako_containers, "_incus", side_effect=fake_incus):
             self.assertFalse(hako_containers._set_box_desktop_access("hako-demo", False))
         self.assertFalse(any(call[:3] == ["config", "device", "remove"] for call in calls))
-
     def test_desktop_access_enable_refuses_mismatched_reserved_device(self):
         admin = {"hako-desktop-gpu": {"type": "disk", "source": "/tmp/admin",
                                       "path": "/admin"}}
@@ -1503,9 +1504,10 @@ class DesktopAccessTests(unittest.TestCase):
         self.assertIn("hako-desktop-gpu", str(raised.exception))
         incus.assert_not_called()
 
-    def test_desktop_access_enable_preserves_mismatched_legacy_devices(self):
-        admin_gpu = {"type": "gpu", "uid": "4242", "gid": "4242"}
-        admin_wayland = {"type": "disk", "source": "/tmp/admin", "path": "/data"}
+    def test_desktop_access_enable_preserves_unrelated_generic_devices(self):
+        admin_gpu = {"type": "disk", "source": "/tmp/gpu", "path": "/data-gpu"}
+        admin_wayland = {"type": "proxy", "listen": "unix:/mnt/custom",
+                         "connect": "unix:/tmp/custom"}
         state = self._state(False, {"gpu": admin_gpu, "wayland": admin_wayland})
         fresh = self._state(True, {
             **self._devices(),
@@ -1528,53 +1530,54 @@ class DesktopAccessTests(unittest.TestCase):
         )
         self.assertFalse(any(call[:3] == ["config", "device", "remove"]
                              for call in calls))
-
-    def test_desktop_access_migrates_legacy_devices_only_when_owned(self):
-        legacy = {name[len("hako-desktop-"):]: dev
-                  for name, dev in self._devices().items()}
-        state = self._state(True, legacy)
-        fresh = self._state(True, self._devices())
-        calls = []
-
-        def fake_incus(args, timeout=120, input_text=None, binary=False):
-            calls.append(args)
-            return 0, "", ""
-
+    def test_desktop_access_legacy_devices_are_unresolved_and_manual(self):
+        legacy = {
+            name[len("hako-desktop-"):]: dev
+            for name, dev in self._old_endpoint_devices().items()
+        }
+        legacy_state = self._state(True, legacy)
         with mock.patch.object(hako_containers, "_container_state",
-                               side_effect=[state, fresh]), \
-             mock.patch.object(hako_containers, "_incus", side_effect=fake_incus):
-            self.assertTrue(hako_containers._set_box_desktop_access("hako-demo", True))
-        self.assertEqual(
-            [call[4] for call in calls if call[:3] == ["config", "device", "remove"]],
-            list(hako_containers.config.DESKTOP_DEVICE_ROLES),
-        )
-        self.assertEqual(
-            [call[4] for call in calls if call[:3] == ["config", "device", "add"]],
-            list(hako_containers.config.DESKTOP_DEVICE_NAMES),
-        )
-        self.assertIn(
-            ["config", "set", "hako-demo",
-             "user.hako.desktop_devices="
-             + ",".join(hako_containers.config.DESKTOP_DEVICE_NAMES)],
-            calls,
-        )
-        self.assertFalse(any(
-            call[:3] == ["config", "set"]
-            and call[4].startswith("user.hako.desktop_access=")
-            for call in calls
-        ))
+                               return_value=legacy_state), \
+             mock.patch.object(hako_containers, "_incus") as incus:
+            with self.assertRaises(hako.SandboxError) as raised:
+                hako_containers._set_box_desktop_access("hako-demo", True)
+        msg = str(raised.exception)
+        self.assertIn("unresolved legacy desktop device(s)", msg)
+        self.assertIn("remove", msg)
+        for role in hako_containers.config.DESKTOP_DEVICE_ROLES:
+            self.assertIn(role, msg)
+        incus.assert_not_called()
 
-        calls = []
-        fresh_off = self._state(False, {})
+        startup_state = self._state(False, legacy)
+        with mock.patch.object(hako_containers, "_incus") as incus:
+            with self.assertRaises(hako.SandboxError) as raised:
+                hako_containers._ensure_box_desktop_access("hako-demo", startup_state)
+        self.assertIn("unresolved legacy desktop device(s)", str(raised.exception))
+        incus.assert_not_called()
+
+        admin = {"admin-disk": {"type": "disk", "source": "/tmp/admin", "path": "/admin"}}
+        marker = ",".join(hako_containers.config.DESKTOP_DEVICE_NAMES)
+        initial = self._state(True, {**self._devices(), **legacy, **admin}, tracked=marker)
+        state, calls, container_state, incus = self._stateful_fake(initial)
         with mock.patch.object(hako_containers, "_container_state",
-                               side_effect=[state, fresh_off, fresh_off]), \
-             mock.patch.object(hako_containers, "_incus", side_effect=fake_incus):
-            self.assertFalse(hako_containers._set_box_desktop_access("hako-demo", False))
-        self.assertEqual(
-            [call[4] for call in calls if call[:3] == ["config", "device", "remove"]],
-            list(hako_containers.config.DESKTOP_DEVICE_ROLES),
-        )
-
+                               side_effect=container_state), \
+             mock.patch.object(hako_containers, "_incus", side_effect=incus):
+            with self.assertRaises(hako.SandboxError) as raised:
+                hako_containers._set_box_desktop_access("hako-demo", False)
+        msg = str(raised.exception)
+        self.assertIn("partial cleanup", msg)
+        self.assertIn("unresolved legacy desktop device(s) require manual removal", msg)
+        for role in hako_containers.config.DESKTOP_DEVICE_ROLES:
+            self.assertIn(role, msg)
+        self.assertEqual(state["config"], {})
+        self.assertEqual(set(state["devices"]),
+                         set(list(legacy) + ["admin-disk"]))
+        removed = [call[4] for call in calls
+                   if call[:3] == ["config", "device", "remove"]]
+        self.assertEqual(sorted(removed),
+                         sorted(hako_containers.config.DESKTOP_DEVICE_NAMES))
+        for role in hako_containers.config.DESKTOP_DEVICE_ROLES:
+            self.assertNotIn(role, removed)
     def test_desktop_access_failed_enable_reports_partial_cleanup(self):
         before = self._state(False, {})
         dirty = self._state(False, {
@@ -1593,7 +1596,7 @@ class DesktopAccessTests(unittest.TestCase):
             return 0, "", ""
 
         with mock.patch.object(hako_containers, "_container_state",
-                               side_effect=[before, dirty]) as states, \
+                               side_effect=[before, dirty, dirty]) as states, \
              mock.patch.object(hako_containers, "_incus", side_effect=fake_incus):
             with self.assertRaises(hako.SandboxError) as raised:
                 hako_containers._set_box_desktop_access("hako-demo", True)
@@ -1603,39 +1606,39 @@ class DesktopAccessTests(unittest.TestCase):
         self.assertIn("hako-desktop-gpu", msg)
         self.assertIn("still attached", msg)
         self.assertIn("remove hako-desktop-gpu: device busy", msg)
-        self.assertEqual(states.call_count, 2)
+        self.assertEqual(states.call_count, 3)
+    def test_desktop_access_timed_out_add_matching_spec_is_removed_by_rollback(self):
+        before = self._state(False, {})
 
-    def test_desktop_access_failed_legacy_migration_rolls_back_and_verifies(self):
-        legacy = {name[len("hako-desktop-"):]: dev
-                  for name, dev in self._devices().items()}
-        before = self._state(True, legacy)
-        calls = []
-
-        def fake_incus(args, timeout=120, input_text=None, binary=False):
-            calls.append(args)
+        def hook(args, state):
             if (args[:3] == ["config", "device", "add"]
                     and args[4] == "hako-desktop-pulse"):
-                return 1, "", "pulse add failed"
-            return 0, "", ""
+                dev = {"type": args[5]}
+                for opt in args[6:]:
+                    key, value = opt.split("=", 1)
+                    dev[key] = value
+                state["devices"]["hako-desktop-pulse"] = dev
+                state["expanded_devices"]["hako-desktop-pulse"] = dict(dev)
+                return 1, "", "add timed out after applying"
+            return None
 
+        state, calls, container_state, incus = self._stateful_fake(before, hook=hook)
         with mock.patch.object(hako_containers, "_container_state",
-                               side_effect=[before, before]) as states, \
-             mock.patch.object(hako_containers, "_incus", side_effect=fake_incus):
+                               side_effect=container_state), \
+             mock.patch.object(hako_containers, "_incus", side_effect=incus):
             with self.assertRaises(hako.SandboxError) as raised:
                 hako_containers._set_box_desktop_access("hako-demo", True)
-        self.assertIn("failed to add desktop device hako-desktop-pulse",
-                      str(raised.exception))
-        self.assertNotIn("partial cleanup", str(raised.exception))
-        self.assertEqual(states.call_count, 2)
-        removals = [call[4] for call in calls
-                    if call[:3] == ["config", "device", "remove"]]
-        self.assertEqual(removals[:2], ["gpu", "pulse"])
-        self.assertIn("hako-desktop-gpu", removals)
-        restores = [call[4] for call in calls
-                    if call[:3] == ["config", "device", "add"]
-                    and call[4] in ("gpu", "pulse")]
-        self.assertEqual(sorted(restores), ["gpu", "pulse"])
-
+        msg = str(raised.exception)
+        self.assertIn("failed to add desktop device hako-desktop-pulse", msg)
+        self.assertIn("add timed out after applying", msg)
+        self.assertNotIn("partial cleanup", msg)
+        self.assertIn(
+            ["config", "device", "remove", "hako-demo", "hako-desktop-pulse"],
+            calls,
+        )
+        self.assertEqual(state["config"], {})
+        self.assertEqual(state["devices"], {})
+        self.assertEqual(state["expanded_devices"], {})
     def test_desktop_access_disable_reports_partial_cleanup(self):
         state = self._state(True, self._devices())
         marker = ",".join(hako_containers.config.DESKTOP_DEVICE_NAMES)
@@ -1826,20 +1829,19 @@ class DesktopAccessTests(unittest.TestCase):
             return 0, "", ""
 
         with mock.patch.object(hako_containers, "_container_state",
-                               side_effect=[state, state]) as states, \
+                               side_effect=[state, state, state]) as states, \
              mock.patch.object(hako_containers, "_incus", side_effect=fake_incus):
             with self.assertRaises(hako.SandboxError) as raised:
                 hako_containers._set_box_desktop_access("hako-demo", True)
         self.assertIn("failed to add desktop device hako-desktop-pulse",
                       str(raised.exception))
         self.assertNotIn("partial cleanup", str(raised.exception))
-        self.assertEqual(states.call_count, 2)
+        self.assertEqual(states.call_count, 3)
         restores = [call for call in calls
                     if call[:3] == ["config", "device", "add"]
                     and call[4] == "hako-desktop-pulse"
                     and "connect=unix:/run/user/1000/old/pulse/native" in call]
         self.assertEqual(len(restores), 1)
-
     def test_desktop_access_tracking_write_failure_rolls_back(self):
         before = self._state(False, {})
         calls = []
@@ -2051,8 +2053,9 @@ class DesktopAccessTests(unittest.TestCase):
         self.assertEqual(state["config"], {})
         self.assertEqual(state["devices"], admin)
 
-    def test_desktop_access_failed_add_preserves_unrelated_reserved_device(self):
-        admin = {"type": "disk", "source": "/tmp/admin", "path": "/admin"}
+    def test_desktop_access_timed_out_add_with_different_identity_is_preserved(self):
+        admin = {"type": "proxy", "listen": "unix:/mnt/other",
+                 "connect": "unix:/tmp/other"}
         before = self._state(False, {})
 
         def hook(args, state):
@@ -2060,7 +2063,7 @@ class DesktopAccessTests(unittest.TestCase):
                     and args[4] == "hako-desktop-pulse"):
                 state["devices"]["hako-desktop-pulse"] = dict(admin)
                 state["expanded_devices"]["hako-desktop-pulse"] = dict(admin)
-                return 1, "", "device exists"
+                return 1, "", "add timed out after applying"
             return None
 
         state, calls, container_state, incus = self._stateful_fake(before, hook=hook)
@@ -2077,7 +2080,6 @@ class DesktopAccessTests(unittest.TestCase):
             ["config", "device", "remove", "hako-demo", "hako-desktop-pulse"], calls)
         self.assertEqual(state["devices"], {"hako-desktop-pulse": admin})
         self.assertEqual(state["config"], {})
-
     def test_desktop_access_inherited_profile_devices_block_enable(self):
         legacy_dev = self._devices()["hako-desktop-wayland"]
         state = self._state(False, {})

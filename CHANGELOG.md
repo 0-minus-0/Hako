@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.11 — 2026-12-21
+
+### Security
+- **Legacy generic desktop devices are surface-only/manual.** Hako no longer migrates or removes generic `gpu`/`pulse`/`wayland`/`x11` local devices (including old-endpoint proxies). It manages only its reserved `hako-desktop-*` devices tracked in `user.hako.desktop_devices`. Any legacy-shaped generic device is detected without modification: enabling/startup with desktop off raises an explicit unresolved-legacy error with manual-removal guidance, and disabling removes owned managed devices/flag/tracking but still reports unresolved legacy devices and partial cleanup instead of claiming access was removed.
+- **Timed-out add cleanup verifies device identity.** Rollback now records failed add attempts and reads back the resulting local device: if Incus applied the add before timing out and the device's type/options exactly match the attempted Hako spec, rollback removes it; if the device differs, it is preserved and reported as partial cleanup. Added regression tests for unresolved legacy devices (including old endpoints), timeout-add matching cleanup, timeout-add mismatched preservation, and updated rollback read-back expectations (135 tests pass).
+
 ## 1.2.10 — 2026-12-21
 
 ### Security

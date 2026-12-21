@@ -403,11 +403,16 @@ first line).
 - **Desktop access reports a reserved device conflict or partial cleanup** —
   Hako manages only local devices whose reserved names (`hako-desktop-gpu`,
   `hako-desktop-pulse`, `hako-desktop-wayland`, `hako-desktop-x11`) and
-  type/options match what it created; it preserves unrelated devices, including
-  generic `gpu`/`pulse`/`wayland`/`x11` devices with different settings. If
-  enabling reports `not managed by Hako`, inspect the named device with
-  `incus config device show <box>`; rename/remove it yourself only if it is not
-  needed, then retry. If enabling/disabling reports `partial cleanup`, Hako
+  type/options match what it created; it preserves unrelated devices. Legacy
+  generic `gpu`/`pulse`/`wayland`/`x11` devices are never modified or removed —
+  if Hako reports `unresolved legacy desktop device(s)`, the device looks like
+  an older Hako desktop proxy/GPU device (possibly with old session endpoints);
+  inspect it with `incus config device show <box>` and remove it manually (for
+  example `incus config device remove <box> <name>`) if you do not need it. Hako
+  only reports desktop access removed after no managed or legacy desktop devices
+  remain attached. If enabling reports `not managed by Hako`, inspect the named
+  device with `incus config device show <box>`; rename/remove it yourself only
+  if it is not needed, then retry. If enabling/disabling reports `partial cleanup`, Hako
   read back the box state and names the devices or flag still active — retry
   disabling, and inspect with `incus config device show <box>` and
   `incus config get <box> user.hako.desktop_access` and

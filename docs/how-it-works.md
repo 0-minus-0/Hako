@@ -93,7 +93,10 @@ The profile gives every container:
   devices are still recognized after session endpoint changes and replaced or
   removed. Disabling removes those local devices again. Hako preserves
   unrelated local devices and verifies rollback/cleanup from fresh host state,
-  reporting any leftover devices, flag or tracking as partial cleanup.
+  reporting any leftover devices, flag or tracking as partial cleanup. Legacy
+  generic `gpu`/`pulse`/`wayland`/`x11` devices are never modified; Hako
+  surfaces unresolved legacy devices for manual removal rather than claiming
+  access was removed.
 - **Environment** written to `/etc/profile`: `DISPLAY=:0`,
   `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR=/run/user/1000`, `PULSE_SERVER`, and
   `PATH` including `/root/.local/bin`, `/root/.openclaw/bin` and

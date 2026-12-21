@@ -266,8 +266,12 @@ Disabling in Settings removes the owned local `hako-desktop-gpu`,
 `hako-desktop-pulse`, `hako-desktop-wayland` and `hako-desktop-x11` devices
 again; Hako tracks managed names in `user.hako.desktop_devices` so devices are
 still recognized if the session/display endpoints changed. Unrelated local
-devices (including generic `gpu`/`pulse`/`wayland`/`x11` devices with different
-settings) are preserved. Terminal-only agents and Empty boxes do not need
+devices are preserved. Legacy generic `gpu`/`pulse`/`wayland`/`x11` devices are
+never modified: if Hako reports `unresolved legacy desktop device(s)`, inspect
+with `incus config device show <box>` and tell the user to remove any unwanted
+legacy device manually (for example
+`incus config device remove <box> <name>`); Hako will not report access
+removed until they are gone. Terminal-only agents and Empty boxes do not need
 desktop access. If an enable/disable reports partial cleanup, check
 `incus config device show <box>`, `user.hako.desktop_access` and
 `user.hako.desktop_devices`, then retry disabling; never delete local devices

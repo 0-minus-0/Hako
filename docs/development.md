@@ -403,16 +403,21 @@ container/cloud-init phases.
   upgrades/session changes. A reserved device is owned when tracked (with the
   expected type) or when its reserved type/stable listen shape matches even if
   runtime/display endpoints differ; unrelated/mismatched local devices are
-  preserved, enabling refuses reserved-name conflicts, and legacy generic names
-  (`gpu`, `pulse`, `wayland`, `x11`) are migrated/removed only when they exactly
-  match the expected spec.
+  preserved and enabling refuses reserved-name conflicts. Legacy generic names
+  (`gpu`, `pulse`, `wayland`, `x11`) are never modified or owned:
+  `_unresolved_legacy_desktop_names()` detects old-shape devices
+  (type + stable listen / gpu type) and surfaces them for manual removal before
+  enabling and after disable/startup reconciliation instead of claiming access
+  was removed.
   `_set_box_desktop_access(container, enabled)` adds/removes owned devices
   (replacing stale tracked endpoints), maintains/clears
   `user.hako.desktop_devices`, and uses transactional rollback that checks every
   command result and reads back host state including devices, flag and tracking;
-  rollback only removes devices whose add command actually succeeded, preserving
-  unrelated devices that appeared concurrently. Inherited profile desktop
-  devices are rejected before enabling and after read-back. If rollback or
+  rollback removes confirmed successful adds and, for a timed-out add, reads
+  the resulting device back and removes it only when its type/options exactly
+  match the spec Hako attempted; differing/unrelated devices are preserved and
+  reported. Inherited profile desktop devices are rejected before enabling and
+  after read-back. If rollback or
   disable leaves devices/flag/tracking behind, it raises an explicit
   partial-cleanup error naming what remains (surfaced in the UI). Tests include
   stateful failure injection at every enable/disable command step, partial
@@ -427,7 +432,8 @@ container/cloud-init phases.
   before enabling; `SettingsDialog.qml` shows the opt-in toggle and
   `DetailDrawer.qml` shows the current state. Tests cover default-off profile,
   enable/disable/rollback, ownership preservation/conflicts, partial-cleanup
-  errors, legacy migration, inherited-device rejection, RPC validation and UI
+  errors, unresolved legacy device surfacing/manual removal, timed-out add
+  identity verification, inherited-device rejection, RPC validation and UI
   explanation text.
 - **Profiles and resources:** `DEFAULT_SETTINGS` = 4096 MiB RAM, unlimited CPU (0), unlimited processes (0), swap on, autostart off, persisted in `SETTINGS_FILE`; `_validate_settings()` enforces host bounds and `_render_profile()` renders `hako-agent`. `settings.update_profile` writes, calls `_prepare_profile(force=True)`, rolls back the file/profile on Incus failure, and intentionally does not touch per-box overrides. `_profiles_list()` reads all profiles via `incus profile list --format json`; `_profile_rows()` summarizes role (`Hako managed`/`Incus default`/`Other profile`), usage, config items (bounded cloud-init summaries) and devices. `_box_resource_state()` resolves each box's profile chain (`default` → `hako-agent`) and local Incus config from `incus list --format json`, returning `effective`, `display`, `inherited`, `inherit_display`, `sources`, `inherit_sources`, `overrides`, `has_override` and `any_override`; `_profile_summary()` reports counts (boxes/running/overridden/inherited). `_validate_box_override(s)()` validates per-box values (RAM 512..host, CPU 1..host — 0 is invalid local config, processes 64..65536 — 0 would freeze pids, booleans); `_apply_box_overrides()` applies `incus config set <box> key=value` / `unset` and rolls back applied keys on failure. `_resources_payload()` bundles settings/defaults/host/profile/profiles/boxes for `settings.get` and `system.status`. QML state: `settingsOpen`, `settingsTab` (`box`|`defaults`|`profiles`), `settingsBoxId`, `settingsProfileSel`, `settingsMemory/Cpu/Processes/Swap/Autostart`, `settingsBoxMemory/Cpu/Processes/Swap/Autostart`, `settingsBoxOv*`, `settingsError`, `settingsBusy`, `settingsSeq`, plus `resourceBoxes`, `resourceProfiles`, `resourceProfilesError`; helpers `applyResourcePayload()`, `openSettingsDialog()`, `closeSettingsDialog()`, `selectSettingsTab()`, `selectSettingsProfile()`, `initSettingsForms()`, `populateSettingsProfileForm()`, `populateSettingsBoxForm()`, `settingsBox()`, `settingsProfile()`, `settingsBoxInheritSource()`, `settingsBoxChain()`, `resetSettingsDefaults()`, `resetSettingsBoxField()`, `resetSettingsBoxAll()`, `submitSettingsProfile()`, `submitSettingsBox()`, `submitSettingsActive()`. `ui/SettingsDialog.qml` has three tabs (This box / All Hako boxes / Incus profiles), shows inherited vs override sources, uses inherited values on Reset, and switches tabs with Ctrl+1/2/3.
 - **URL icon fetching:** `_validate_icon_url()` accepts only http/https
