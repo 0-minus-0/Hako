@@ -40,10 +40,14 @@ Inside the box, the agent **can still**:
 
 Workspace permissions are scoped: Hako verifies `~/Agents/<id>` is a real
 directory owned by you directly under the real `~/Agents` root (rejecting
-symlinks, non-directories and escapes), requires `setfacl`, and grants access
-only to your host UID and the container root's mapped subordinate UID with
-group/other denied. Missing or failing `setfacl` fails closed — Hako refuses to
-mount/open and leaves new folders at `0700`, never `0777`.
+symlinks, non-directories and escapes), requires `setfacl` and `getfacl`,
+replaces the complete access/default ACLs with access only for your host UID
+and the container root's mapped subordinate UID (group/other denied), and
+verifies the effective ACL rejects unexpected users, groups or masks. Missing
+or failing ACL tools fail closed — Hako refuses to mount/open and leaves new
+folders at `0700`, never `0777`. If the mapped container-root UID is
+unavailable, legacy ACL grants are stripped and the folder stays host-only
+`0700` until the box is running.
 
 ## Limitations to know
 

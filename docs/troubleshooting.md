@@ -55,8 +55,8 @@ them manually on a fully updated system instead:
 omarchy pkg add imagemagick librsvg xdg-terminal-exec desktop-file-utils acl
 ```
 
-`setfacl` is required for shared workspace ACLs; if it is missing, the setup
-card flags `setfacl` and boxes fail closed instead of widening permissions.
+`setfacl`/`getfacl` (`acl`) are required for shared workspace ACLs; if missing,
+the setup card flags them and boxes fail closed instead of widening permissions.
 Search (`packages.search`) needs `pacman` (always present on Arch/Omarchy).
 
 If a box creation fails with `System doesn't have a functional idmap setup`,
@@ -182,12 +182,13 @@ expected; ACL entries should still let you edit/delete them.
 
 Opening a box also verifies the host folder is a real directory owned by you
 directly under the real `~/Agents` root (symlinks/escapes are rejected),
-requires `setfacl`, verifies the Incus `workspace` device points to
+requires `setfacl`/`getfacl`, verifies the Incus `workspace` device points to
 `~/Agents/<agent>` at `/workspace`, repairs a missing/mismatched device, and
-reapplies scoped ACLs while the container is running. Hako never widens a
-folder to `0777`: missing/failing `setfacl` fails closed and the folder stays
-`0700` (ACL setup is deferred while the container is stopped, without changing
-existing permissions).
+replaces the complete access/default ACLs while the container is running,
+verifying the effective ACL and rejecting unexpected grants. Hako never widens
+a folder to `0777`: missing/failing ACL tools fail closed and the folder stays
+`0700`; when the container is stopped or its mapped UID cannot be read, legacy
+ACL grants are removed and the folder is kept host-only `0700`.
 
 To re-apply permissions for a box (example: named Empty box
 `hako-empty-scratch` / `empty-scratch`), first confirm the folder is a real
@@ -195,11 +196,12 @@ directory owned by you and read the mapped root UID:
 
 ```bash
 # inspect
-getfacl ~/Agents/empty-scratch
+getfacl -n -p ~/Agents/empty-scratch
 incus config device show hako-empty-scratch
-# re-add ACLs manually (substitute the second column of uid_map for UID 1000000):
-setfacl -m "u::rwx,u:$USER:rwx,u:1000000:rwx,g::---,m::rwx,o::---" ~/Agents/empty-scratch
-setfacl -d -m "u::rw-,u:$USER:rw-,u:1000000:rw-,g::---,m::rw-,o::---" ~/Agents/empty-scratch
+# replace the complete access/default ACLs manually (substitute the second column of uid_map for UID 1000000):
+setfacl --set="u::rwx,u:$USER:rwx,u:1000000:rwx,g::---,m::rwx,o::---" ~/Agents/empty-scratch
+setfacl -d --set="u::rw-,u:$USER:rw-,u:1000000:rw-,g::---,m::rw-,o::---" ~/Agents/empty-scratch
+getfacl -n -p ~/Agents/empty-scratch
 ```
 
 The exact subordinate UID comes from

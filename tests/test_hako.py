@@ -482,14 +482,40 @@ class WorkspaceTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self._saved = hako_config.AGENTS_ROOT
         self._saved_setfacl = hako_config.SETFACL
+        self._saved_getfacl = hako_config.GETFACL
         hako_config.AGENTS_ROOT = os.path.join(self.tmp.name, "Agents")
         hako_config.SETFACL = "/usr/bin/setfacl"
+        hako_config.GETFACL = "/usr/bin/getfacl"
         os.makedirs(hako_config.AGENTS_ROOT, mode=0o700)
 
     def tearDown(self):
         hako_config.AGENTS_ROOT = self._saved
         hako_config.SETFACL = self._saved_setfacl
+        hako_config.GETFACL = self._saved_getfacl
         self.tmp.cleanup()
+
+    def _getfacl_text(self, root_uid=1000000, extra_access="", extra_default=""):
+        uid = os.getuid()
+        if root_uid is None:
+            return ("# file: x\nuser::rwx\ngroup::---\nother::---\n"
+                    + extra_access + extra_default)
+        return (
+            "# file: x\n"
+            "user::rwx\n"
+            "user:%d:rwx\n"
+            "user:%d:rwx\n"
+            "%s"
+            "group::---\n"
+            "mask::rwx\n"
+            "other::---\n"
+            "default:user::rw-\n"
+            "default:user:%d:rw-\n"
+            "default:user:%d:rw-\n"
+            "%s"
+            "default:group::---\n"
+            "default:mask::rw-\n"
+            "default:other::---\n"
+        ) % (uid, root_uid, extra_access, uid, root_uid, extra_default)
 
     def test_containers_map_keeps_devices(self):
         row = {
@@ -623,37 +649,80 @@ class WorkspaceTests(unittest.TestCase):
                 hako_containers._ensure_box_started(defn)
         self.assertFalse(os.path.exists(path))
 
-    def test_prepare_workspace_defers_acl_when_container_not_running(self):
+    def test_prepare_workspace_hardens_legacy_when_container_map_unavailable(self):
         path = os.path.join(hako_config.AGENTS_ROOT, "ws-defer")
         os.makedirs(path)
         os.chmod(path, 0o750)
-        with mock.patch.object(hako_config, "SETFACL", "/usr/bin/setfacl"), \
-             mock.patch.object(hako_containers, "_container_root_host_uid", return_value=None), \
-             mock.patch.object(hako_containers, "_run") as run:
-            got = hako_containers._prepare_workspace("hako-demo", path)
-        run.assert_not_called()
-        self.assertEqual(got, path)
-        self.assertEqual(os.stat(path).st_mode & 0o777, 0o750)
+        calls = []
 
-    def test_prepare_workspace_applies_scoped_acls_when_running(self):
+        def fake_run(args, timeout=120):
+            calls.append(args)
+            if args[0] == "/usr/bin/getfacl":
+                return 0, self._getfacl_text(root_uid=None), ""
+            return 0, "", ""
+
+        with mock.patch.object(hako_config, "SETFACL", "/usr/bin/setfacl"), \
+             mock.patch.object(hako_config, "GETFACL", "/usr/bin/getfacl"), \
+             mock.patch.object(hako_containers, "_container_root_host_uid", return_value=None), \
+             mock.patch.object(hako_containers, "_run", side_effect=fake_run):
+            got = hako_containers._prepare_workspace("hako-demo", path)
+        self.assertEqual(got, path)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[0][:2], ["/usr/bin/setfacl", "--set=u::rwx,g::---,o::---"])
+        self.assertEqual(calls[1][:3], ["/usr/bin/setfacl", "-d", "-b"])
+        self.assertEqual(calls[2][:2], ["/usr/bin/getfacl", "-n"])
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o700)
+
+    def test_prepare_workspace_replaces_and_verifies_scoped_acls_when_running(self):
         path = os.path.join(hako_config.AGENTS_ROOT, "ws-acl")
         os.makedirs(path)
+        calls = []
+
+        def fake_run(args, timeout=120):
+            calls.append(args)
+            if args[0] == "/usr/bin/getfacl":
+                return 0, self._getfacl_text(root_uid=1000000), ""
+            return 0, "", ""
+
         with mock.patch.object(hako_config, "SETFACL", "/usr/bin/setfacl"), \
+             mock.patch.object(hako_config, "GETFACL", "/usr/bin/getfacl"), \
              mock.patch.object(hako_containers, "_container_root_host_uid", return_value=1000000), \
-             mock.patch.object(hako_containers, "_run", return_value=(0, "", "")) as run:
+             mock.patch.object(hako_containers, "_run", side_effect=fake_run):
             hako_containers._prepare_workspace("hako-demo", path)
-        self.assertEqual(run.call_count, 2)
-        first = run.call_args_list[0].args[0]
-        second = run.call_args_list[1].args[0]
-        self.assertEqual(first[:2], ["/usr/bin/setfacl", "-m"])
-        self.assertIn("u:%d:rwx" % os.getuid(), first[2])
-        self.assertIn("u:1000000:rwx", first[2])
-        self.assertIn("g::---", first[2])
-        self.assertIn("o::---", first[2])
-        self.assertEqual(second[:3], ["/usr/bin/setfacl", "-d", "-m"])
-        self.assertIn("g::---", second[3])
-        self.assertIn("o::---", second[3])
-        self.assertTrue(first[-1] == path and second[-1] == path)
+        self.assertEqual(len(calls), 3)
+        first, second, third = calls
+        self.assertEqual(first[:2], ["/usr/bin/setfacl", "--set=" + first[1][len("--set="):]])
+        self.assertTrue(first[1].startswith("--set="))
+        self.assertIn("u:%d:rwx" % os.getuid(), first[1])
+        self.assertIn("u:1000000:rwx", first[1])
+        self.assertIn("g::---", first[1])
+        self.assertIn("o::---", first[1])
+        self.assertEqual(second[:2], ["/usr/bin/setfacl", "-d"])
+        self.assertTrue(second[2].startswith("--set="))
+        self.assertIn("g::---", second[2])
+        self.assertIn("o::---", second[2])
+        self.assertEqual(third[:2], ["/usr/bin/getfacl", "-n"])
+        self.assertEqual(third[-1], path)
+
+    def test_prepare_workspace_rejects_unexpected_effective_acl_grants(self):
+        path = os.path.join(hako_config.AGENTS_ROOT, "ws-legacy")
+        os.makedirs(path)
+        cases = (
+            (1000000, "user:1234:rwx\n", ""),
+            (None, "", "default:user:1234:rw-\n"),
+        )
+        for root_uid, extra_access, extra_default in cases:
+            def fake_run(args, timeout=120, *_, ru=root_uid, ea=extra_access, ed=extra_default):
+                if args[0] == "/usr/bin/getfacl":
+                    return 0, self._getfacl_text(ru, ea, ed), ""
+                return 0, "", ""
+            with self.subTest(root_uid=root_uid), \
+                 mock.patch.object(hako_config, "SETFACL", "/usr/bin/setfacl"), \
+                 mock.patch.object(hako_config, "GETFACL", "/usr/bin/getfacl"), \
+                 mock.patch.object(hako_containers, "_container_root_host_uid", return_value=root_uid), \
+                 mock.patch.object(hako_containers, "_run", side_effect=fake_run):
+                with self.assertRaises(hako.SandboxError):
+                    hako_containers._prepare_workspace("hako-demo", path)
 
     def test_workspace_dir_is_created_private_and_verified(self):
         path = os.path.join(hako_config.AGENTS_ROOT, "fresh")
@@ -683,21 +752,24 @@ class WorkspaceTests(unittest.TestCase):
             with self.assertRaises(hako.SandboxError):
                 hako_containers._verified_workspace_dir(os.path.join(link, "demo"), "demo")
 
-    def test_prepare_workspace_fails_closed_without_setfacl(self):
+    def test_prepare_workspace_fails_closed_without_acl_tools(self):
         path = os.path.join(hako_config.AGENTS_ROOT, "no-acl")
         os.makedirs(path, mode=0o700)
-        with mock.patch.object(hako_config, "SETFACL", ""), \
-             mock.patch.object(hako_containers, "_container_root_host_uid", return_value=1000000), \
-             mock.patch.object(hako_containers, "_run") as run:
-            with self.assertRaises(hako.SandboxError):
-                hako_containers._prepare_workspace("hako-demo", path)
-        run.assert_not_called()
-        self.assertEqual(os.stat(path).st_mode & 0o777, 0o700)
+        for attr in ("SETFACL", "GETFACL"):
+            with self.subTest(attr=attr), \
+                 mock.patch.object(hako_config, attr, ""), \
+                 mock.patch.object(hako_containers, "_container_root_host_uid", return_value=1000000), \
+                 mock.patch.object(hako_containers, "_run") as run:
+                with self.assertRaises(hako.SandboxError):
+                    hako_containers._prepare_workspace("hako-demo", path)
+            run.assert_not_called()
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o700)
 
     def test_prepare_workspace_fails_closed_on_setfacl_error(self):
         path = os.path.join(hako_config.AGENTS_ROOT, "acl-fail")
         os.makedirs(path, mode=0o700)
         with mock.patch.object(hako_config, "SETFACL", "/usr/bin/setfacl"), \
+             mock.patch.object(hako_config, "GETFACL", "/usr/bin/getfacl"), \
              mock.patch.object(hako_containers, "_container_root_host_uid", return_value=1000000), \
              mock.patch.object(hako_containers, "_run", return_value=(1, "", "Operation not permitted")):
             with self.assertRaises(hako.SandboxError):
@@ -721,6 +793,7 @@ class WorkspaceTests(unittest.TestCase):
                 path = os.path.join(hako_config.AGENTS_ROOT, "nomount-" + setup)
                 setfacl = "" if setup == "missing" else "/usr/bin/setfacl"
                 with mock.patch.object(hako_config, "SETFACL", setfacl), \
+                     mock.patch.object(hako_config, "GETFACL", "/usr/bin/getfacl"), \
                      mock.patch.object(hako_containers, "_container_state", return_value={
                          "exists": True, "status": "running", "devices": {},
                      }), \
@@ -733,8 +806,26 @@ class WorkspaceTests(unittest.TestCase):
                 if os.path.exists(path):
                     self.assertEqual(os.stat(path).st_mode & 0o777, 0o700)
 
-    def test_required_host_tools_includes_setfacl_and_no_0777_fallback(self):
+    def test_workspace_device_detached_when_existing_acl_cannot_be_verified(self):
+        path = os.path.join(hako_config.AGENTS_ROOT, "detach")
+        device = {"type": "disk", "path": "/workspace", "source": path}
+        calls = []
+
+        def fake_incus(args, timeout=120, input_text=None, binary=False):
+            calls.append(args)
+            return 0, "", ""
+
+        with mock.patch.object(hako_containers, "_container_state", return_value={
+            "exists": True, "status": "running", "devices": {"workspace": device},
+        }), mock.patch.object(hako_containers, "_incus", side_effect=fake_incus), \
+             mock.patch.object(hako_containers, "_prepare_workspace", side_effect=hako.SandboxError("bad acl")):
+            with self.assertRaises(hako.SandboxError):
+                hako_containers._ensure_workspace_device("hako-demo", "detach")
+        self.assertEqual(calls, [["config", "device", "remove", "hako-demo", "workspace"]])
+
+    def test_required_host_tools_includes_acl_tools_and_no_0777_fallback(self):
         self.assertIn("setfacl", hako_config.REQUIRED_HOST_TOOLS)
+        self.assertIn("getfacl", hako_config.REQUIRED_HOST_TOOLS)
         with open(os.path.join(REPO, "hako_core", "containers.py"), encoding="utf-8") as fh:
             self.assertNotIn("0777", fh.read())
 

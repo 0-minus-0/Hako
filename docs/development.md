@@ -326,12 +326,14 @@ container/cloud-init phases.
   `0700`), checks that the local `workspace` device is a `disk` with
   `path=/workspace` and `source=<verified path>`, removes a mismatched device,
   and calls `_prepare_workspace()` before adding the mount.
-  `_prepare_workspace()` re-verifies the path and applies scoped ACLs to the
-  host uid and the host uid mapped to container root while the container is
-  running; group/other access is denied. If the uid map is unavailable it
-  returns without widening permissions (new folders stay `0700`). Missing
-  `setfacl` or a failed ACL command raises `SandboxError` — there is no `0777`
-  fallback. `_ensure_workspace_link(container)`
+  `_prepare_workspace()` re-verifies the path and replaces the complete
+  access/default ACLs (`setfacl --set`) for the host uid and the host uid
+  mapped to container root only; group/other access is denied. It verifies the
+  effective ACL with `getfacl -n -p` and rejects unexpected named users,
+  groups or masks. If the uid map is unavailable, legacy ACL grants/default
+  entries are removed and the folder is hardened to host-only mode `0700`
+  before attaching. Missing `setfacl`/`getfacl` or any failed ACL command
+  raises `SandboxError` — there is no `0777` fallback. `_ensure_workspace_link(container)`
   runs an idempotent `sh` check inside the box, creates
   `/root/workspace -> /workspace` only when `/root/workspace` is absent, never
   replaces a real directory/file or different symlink, and returns

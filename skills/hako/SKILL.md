@@ -93,7 +93,7 @@ tail -80 ~/.local/state/hako/install.full.log
 `tools_missing` and the active job. `ready` is true only when Incus answers,
 `hako-agent` is ready and no required host tool is missing. Required host tools:
 `incus`, `pacman`, `magick`, `rsvg-convert`, `xdg-terminal-exec`,
-`update-desktop-database`, `setfacl` (`acl` package).
+`update-desktop-database`, `setfacl`, `getfacl` (`acl` package).
 
 ## Common problems and fixes
 
@@ -197,25 +197,30 @@ incus exec <box> -- ls -ld /workspace /root/workspace
 incus exec <box> -- cat /proc/self/uid_map
 ```
 
-Hako requires `setfacl` (`acl` package) and a real `~/Agents/<id>` directory
-owned by the current user directly under the real `~/Agents` root (symlinks,
-non-directories and paths escaping the root are rejected). Open the box from
-Hako (or press `t`/`o`) to verify the host folder, reconcile the `workspace`
-device (`type=disk`, `source=<verified path>`, `path=/workspace`), apply scoped
-ACLs (host uid + mapped container root uid only, group/other `---`) while
-running and create the `/root/workspace` alias. If `setfacl` is missing or
-fails, Hako fails closed and the folder stays `0700` — never `0777`; no mount
-is added when preparation fails. If an existing `/root/workspace` is a real
-file/directory or wrong symlink, leave it alone and tell the user; they must
-move/remove it before the alias can be created.
+Hako requires `setfacl` and `getfacl` (`acl` package) and a real
+`~/Agents/<id>` directory owned by the current user directly under the real
+`~/Agents` root (symlinks, non-directories and paths escaping the root are
+rejected). Open the box from Hako (or press `t`/`o`) to verify the host folder,
+reconcile the `workspace` device (`type=disk`, `source=<verified path>`,
+`path=/workspace`), replace the complete access/default ACLs with
+`setfacl --set` (host uid + mapped container root uid only, group/other `---`)
+while running, verify the effective ACL with `getfacl -n -p` (unexpected
+entries rejected), and create the `/root/workspace` alias. If ACL tools are
+missing or fail, Hako fails closed and the folder stays `0700` — never `0777`;
+no mount is added when preparation fails. If the mapped root UID is
+unavailable (container stopped or uid map unreadable), Hako strips legacy ACL
+and default grants and leaves the folder host-only `0700`. If an existing
+`/root/workspace` is a real file/directory or wrong symlink, leave it alone and
+tell the user; they must move/remove it before the alias can be created.
 
 To repair manually, first confirm the workspace folder is a real directory
 owned by the user (not a symlink) and get the mapped root UID from
 `incus exec <box> -- cat /proc/self/uid_map` (second column of the first line):
 
 ```bash
-setfacl -m "u::rwx,u:$USER:rwx,u:<mapped-uid>:rwx,g::---,m::rwx,o::---" ~/Agents/<id>
-setfacl -d -m "u::rw-,u:$USER:rw-,u:<mapped-uid>:rw-,g::---,m::rw-,o::---" ~/Agents/<id>
+setfacl --set="u::rwx,u:$USER:rwx,u:<mapped-uid>:rwx,g::---,m::rwx,o::---" ~/Agents/<id>
+setfacl -d --set="u::rw-,u:$USER:rw-,u:<mapped-uid>:rw-,g::---,m::rw-,o::---" ~/Agents/<id>
+getfacl -n -p ~/Agents/<id>
 ```
 
 ### Hermes or OpenClaw setup / gateway

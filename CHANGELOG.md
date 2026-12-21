@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.3 — 2026-12-21
+
+### Fixed
+- **Complete ACL replacement and verification**: workspace preparation now replaces the entire access and default ACLs with `setfacl --set` instead of merging named entries, then verifies the effective ACL with `getfacl -n -p` and rejects unexpected users, groups or masks before attaching/opening. Legacy named grants and default entries are removed.
+- **Legacy workspaces hardened without a UID map**: when the container root's mapped host UID cannot be read (stopped container or unavailable uid map), Hako now removes legacy ACL grants and resets the workspace to host-only mode `0700` instead of returning with old permissions. `getfacl` was added to `REQUIRED_HOST_TOOLS` alongside `setfacl`.
+
 ## 1.2.2 — 2026-12-21
 
 ### Fixed

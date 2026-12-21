@@ -19,9 +19,10 @@ Omarchy install to your first running box.
     compositing and SVG conversion
   - `xdg-terminal-exec` — opening agent terminals and box shells
   - `desktop-file-utils` (`update-desktop-database`) — refreshing app launchers
-  - `acl` (`setfacl`) — required scoped ACLs for shared workspace
-    permissions; Hako fails closed (folder stays `0700`) if `setfacl` is
-    missing or fails, never widening to `0777`
+  - `acl` (`setfacl` + `getfacl`) — required scoped ACLs for shared workspace
+    permissions; Hako replaces the complete access/default ACL, verifies it
+    and fails closed (folder stays `0700`) if ACL tools are missing or fail,
+    never widening to `0777`
 - **Disk / memory**: each box starts around 1–2 GiB on disk and defaults to a
   4 GiB per-box RAM cap (adjustable per box or for all boxes in **Settings**,
   `,`; the shared profile default applies the same limit to boxes without an

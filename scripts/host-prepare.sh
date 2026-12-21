@@ -61,7 +61,8 @@ for entry in \
   "rsvg-convert|librsvg" \
   "xdg-terminal-exec|xdg-terminal-exec" \
   "update-desktop-database|desktop-file-utils" \
-  "setfacl|acl"; do
+  "setfacl|acl" \
+  "getfacl|acl"; do
   cmd="${entry%%|*}"
   pkg="${entry##*|}"
   if ! command -v "$cmd" >/dev/null 2>&1; then

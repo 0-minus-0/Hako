@@ -42,11 +42,12 @@ app** from the Arch / Omarchy repositories — launched from your normal app men
 
 - **Omarchy 4.6+** on Arch Linux (Hyprland + Quickshell).
 - **Incus** and host tools (`imagemagick`, `librsvg`, `xdg-terminal-exec`,
-  `desktop-file-utils`, `acl`). If missing, Hako's setup script installs them
-  through Omarchy's supported `omarchy-pkg-add` workflow. Workspace ACLs require
-  `acl` (`setfacl`); Hako fails closed and never widens folders to `0777` if
-  ACLs cannot be applied or a workspace path is not a real directory under
-  `~/Agents`.
+  `desktop-file-utils`, `acl` — `setfacl` + `getfacl`). If missing, Hako's
+  setup script installs them through Omarchy's supported `omarchy-pkg-add`
+  workflow. Workspace ACLs require `acl`: Hako replaces and verifies the
+  complete access/default ACL (no stale grants) and fails closed, never
+  widening folders to `0777`, if ACL tools fail or a workspace path is not a
+  real directory under `~/Agents`.
 - **Host setup uses `sudo`** only for missing packages, root's Incus
   subordinate-ID range, the Incus socket, initializing Incus if needed, UFW
   rules for `incusbr0` only, and — **only after explicit y/N consent** — adding

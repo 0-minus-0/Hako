@@ -186,12 +186,87 @@ def _workspace_path(agent_id):
 
 
 def _require_setfacl():
-    if not config.SETFACL:
+    if not config.SETFACL or not config.GETFACL:
         raise SandboxError(
-            "setfacl (acl package) is required for shared workspace permissions — "
+            "setfacl/getfacl (acl package) are required for shared workspace permissions — "
             "install acl or run Hako's setup, then reopen the box"
         )
     return config.SETFACL
+
+
+def _run_acl_command(args, action):
+    try:
+        rc, out, err = _run(args, timeout=15)
+    except SandboxError as exc:
+        raise SandboxError("%s: %s" % (action, exc)) from exc
+    if rc != 0:
+        lines = (err or out or "").strip().splitlines()
+        raise SandboxError(
+            "%s: %s" % (action, lines[0] if lines else "exit %s" % rc)
+        )
+    return out or ""
+
+
+def _parse_effective_acl(text):
+    """Parse numeric getfacl output into access/default entry maps."""
+    access = {}
+    default = {}
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        target = access
+        if line.startswith("default:"):
+            line = line[len("default:"):]
+            target = default
+        parts = line.split(":", 2)
+        if len(parts) != 3:
+            raise SandboxError("unexpected getfacl output: %s" % line)
+        tag, qualifier, perms = parts
+        key = tag if qualifier == "" else "%s:%s" % (tag, qualifier)
+        if key in target:
+            raise SandboxError("duplicate ACL entry: %s" % key)
+        target[key] = perms
+    return access, default
+
+
+def _workspace_acl_expectations(host_uid, root_host_uid):
+    if root_host_uid is None:
+        return (
+            {"user": "rwx", "group": "---", "other": "---"},
+            {},
+        )
+    return (
+        {
+            "user": "rwx",
+            "user:%d" % host_uid: "rwx",
+            "user:%d" % root_host_uid: "rwx",
+            "group": "---",
+            "mask": "rwx",
+            "other": "---",
+        },
+        {
+            "user": "rw-",
+            "user:%d" % host_uid: "rw-",
+            "user:%d" % root_host_uid: "rw-",
+            "group": "---",
+            "mask": "rw-",
+            "other": "---",
+        },
+    )
+
+
+def _verify_workspace_acl(path, host_uid, root_host_uid):
+    out = _run_acl_command(
+        [config.GETFACL, "-n", "-p", path], "could not verify workspace ACLs"
+    )
+    access, default = _parse_effective_acl(out)
+    expected_access, expected_default = _workspace_acl_expectations(host_uid, root_host_uid)
+    if access != expected_access or default != expected_default:
+        raise SandboxError(
+            "workspace ACL verification failed: unexpected access or default entries on %s" % path
+        )
+    return path
 
 
 def _verified_workspace_dir(path, agent_id=None):
@@ -256,40 +331,47 @@ def _container_root_host_uid(container):
 
 
 def _prepare_workspace(container, path):
-    """Apply scoped ACLs to a verified workspace folder; fail closed otherwise."""
+    """Replace and verify complete workspace ACLs; fail closed otherwise."""
     setfacl = _require_setfacl()
     path = _verified_workspace_dir(path)
     host_uid = os.getuid()
     root_host_uid = _container_root_host_uid(container)
     if root_host_uid is None:
-        # Container is stopped or its uid map is unavailable. Leave any
-        # existing permissions/ACLs alone; reapply when it is running. A new
-        # folder stays at mode 0700 meanwhile.
+        # Container is stopped or its uid map is unavailable. Harden legacy
+        # entries to host-owner-only instead of returning with stale grants;
+        # scoped access for container root is applied once the box is running.
+        _run_acl_command(
+            [setfacl, "--set=u::rwx,g::---,o::---", path],
+            "could not restrict workspace ACLs",
+        )
+        _run_acl_command(
+            [setfacl, "-d", "-b", path],
+            "could not remove legacy default workspace ACLs",
+        )
+        try:
+            os.chmod(path, 0o700)
+        except OSError as exc:
+            raise SandboxError("could not restrict workspace mode: %s" % exc) from exc
+        _verify_workspace_acl(path, host_uid, None)
         return path
     if root_host_uid in (0, host_uid):
         raise SandboxError(
             "container root does not map to an unprivileged subordinate UID; "
             "refusing to grant shared workspace access"
         )
-    commands = (
-        [setfacl, "-m",
-         "u::rwx,u:%d:rwx,u:%d:rwx,g::---,m::rwx,o::---" % (host_uid, root_host_uid),
-         path],
-        [setfacl, "-d", "-m",
-         "u::rw-,u:%d:rw-,u:%d:rw-,g::---,m::rw-,o::---" % (host_uid, root_host_uid),
-         path],
+    access_acl = "u::rwx,u:%d:rwx,u:%d:rwx,g::---,m::rwx,o::---" % (host_uid, root_host_uid)
+    default_acl = "u::rw-,u:%d:rw-,u:%d:rw-,g::---,m::rw-,o::---" % (host_uid, root_host_uid)
+    # --set replaces the entire ACL, removing earlier named users/groups,
+    # mapped container UIDs and stale default entries instead of merging.
+    _run_acl_command(
+        [setfacl, "--set=" + access_acl, path],
+        "could not replace workspace access ACLs",
     )
-    for args in commands:
-        try:
-            rc, out, err = _run(args, timeout=15)
-        except SandboxError as exc:
-            raise SandboxError("could not apply scoped workspace ACLs: %s" % exc) from exc
-        if rc != 0:
-            lines = (err or out or "").strip().splitlines()
-            raise SandboxError(
-                "could not apply scoped workspace ACLs: %s"
-                % (lines[0] if lines else "setfacl failed (exit %s)" % rc)
-            )
+    _run_acl_command(
+        [setfacl, "-d", "--set=" + default_acl, path],
+        "could not replace workspace default ACLs",
+    )
+    _verify_workspace_acl(path, host_uid, root_host_uid)
     return path
 
 
@@ -321,9 +403,22 @@ def _ensure_workspace_device(container, agent_id):
         if rc != 0:
             raise SandboxError("failed to reset workspace device: %s" % (err or out).strip())
         existing = None
-    # Verify scope/ACLs before adding the mount. Stopped containers keep the
-    # folder at 0700 and defer ACLs until start/reconcile.
-    _prepare_workspace(container, path)
+    # Replace/verify scoped ACLs before adding the mount. Stopped containers
+    # keep the folder at 0700 and defer container access until start/reconcile.
+    try:
+        _prepare_workspace(container, path)
+    except SandboxError:
+        if existing is not None:
+            # Do not leave an already-attached workspace mounted with ACLs we
+            # could not verify/replace.
+            try:
+                _incus(
+                    ["config", "device", "remove", container, config.WORKSPACE_DEVICE],
+                    timeout=30,
+                )
+            except SandboxError:
+                pass
+        raise
     if existing is None:
         rc, out, err = _incus(
             ["config", "device", "add", container, config.WORKSPACE_DEVICE, "disk",
@@ -394,4 +489,4 @@ def _ensure_box_started(defn):
     return container
 
 
-__all__ = ['_containers_map', '_container_state', '_wait_ready', '_ensure_container', '_ensure_started', '_container_memory', '_snapshots', '_workspace_path', '_require_setfacl', '_verified_workspace_dir', '_container_root_host_uid', '_prepare_workspace', '_workspace_device_matches', '_ensure_workspace_device', '_ensure_workspace_link', '_ensure_box_workspace', '_ensure_box_started']
+__all__ = ['_containers_map', '_container_state', '_wait_ready', '_ensure_container', '_ensure_started', '_container_memory', '_snapshots', '_workspace_path', '_require_setfacl', '_verified_workspace_dir', '_parse_effective_acl', '_verify_workspace_acl', '_container_root_host_uid', '_prepare_workspace', '_workspace_device_matches', '_ensure_workspace_device', '_ensure_workspace_link', '_ensure_box_workspace', '_ensure_box_started']
