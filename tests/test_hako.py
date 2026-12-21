@@ -2078,31 +2078,78 @@ class QmlSafetyTests(unittest.TestCase):
             self.assertNotIn("config.HOME=", text, rel)
             self.assertNotIn("export config.", text, rel)
 
-    def test_host_prepare_covers_host_tool_packages(self):
-        path = os.path.join(REPO, "scripts", "host-prepare.sh")
-        with open(path, "r", encoding="utf-8") as fh:
-            script = fh.read()
-        for package in ("incus", "imagemagick", "librsvg", "xdg-terminal-exec", "desktop-file-utils", "acl"):
-            self.assertIn(package, script)
-        for host_fix in ("root:1000000:1000000000", "/etc/subuid", "/etc/subgid",
-                         "ufw allow in on incusbr0", "ufw route allow in on incusbr0",
-                         "ufw route allow out on incusbr0"):
-            self.assertIn(host_fix, script)
-        self.assertIn("omarchy-pkg-add", script)
-        self.assertNotIn("pacman -Sy", script)
-        self.assertIn("full administrative control", script)
-        self.assertIn("usermod -aG incus-admin", script)
-        self.assertLess(script.index('confirm "Add'), script.index("sudo usermod -aG incus-admin"))
-        self.assertIn("no changes were made", script)
+    def test_no_host_setup_script_or_runtime_privileged_host_commands(self):
+        self.assertFalse(os.path.exists(os.path.join(REPO, "scripts")))
+        for root, dirs, files in os.walk(REPO):
+            dirs[:] = [d for d in dirs if d != ".git"]
+            for name in files:
+                self.assertFalse(name.endswith(".sh"), os.path.join(root, name))
+        runtime_files = [os.path.join(REPO, name) for name in ("hako.py", "App.qml", "BarWidget.qml")]
+        for folder in ("hako_core", "ui", "lib"):
+            directory = os.path.join(REPO, folder)
+            for name in sorted(os.listdir(directory)):
+                if name.endswith((".py", ".qml", ".js")):
+                    runtime_files.append(os.path.join(directory, name))
+        forbidden = (
+            "host-prepare", "host_setup", "runHostSetup", "omarchy-pkg-add",
+            "sudo", "usermod", "ufw", "systemctl", "incus admin init",
+            "pacman -Sy",
+        )
+        for path in runtime_files:
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            for token in forbidden:
+                self.assertNotIn(token, text, "%s contains forbidden %r" % (path, token))
+        self.assertNotIn("system.host_setup", hako_rpc._METHODS)
+        self.assertFalse(hasattr(hako_rpc, "rpc_system_host_setup"))
 
-    def test_setup_screen_explains_incus_admin_scope_before_setup(self):
-        path = os.path.join(REPO, "ui", "SetupScreen.qml")
-        with open(path, "r", encoding="utf-8") as fh:
+    def test_setup_screen_is_manual_only_with_recheck(self):
+        with open(os.path.join(REPO, "ui", "SetupScreen.qml"), encoding="utf-8") as fh:
             qml = fh.read()
-        self.assertIn("full administrative control over the local Incus daemon", qml)
-        self.assertIn("omarchy-pkg-add", qml)
-        self.assertIn("asks before adding it", qml)
-        self.assertLess(qml.index("full administrative control"), qml.index('text: "Set up Hako"'))
+        self.assertIn("never requests administrator privileges", qml)
+        self.assertIn("Recheck", qml)
+        self.assertIn("docs/getting-started.md", qml)
+        self.assertNotIn("Set up Hako", qml)
+        self.assertNotIn("runHostSetup", qml)
+        self.assertNotIn("host_setup", qml)
+        with open(os.path.join(REPO, "App.qml"), encoding="utf-8") as fh:
+            app = fh.read()
+        self.assertNotIn("runHostSetup", app)
+        self.assertNotIn("system.host_setup", app)
+        self.assertNotIn("host-prepare", app)
+
+    def test_docs_host_setup_is_manual_and_firewall_rules_are_scoped(self):
+        for rel in ("README.md", "AGENTS.md", "docs/getting-started.md",
+                    "docs/troubleshooting.md", "docs/security.md",
+                    "docs/development.md", "docs/how-it-works.md",
+                    "skills/hako/SKILL.md"):
+            with open(os.path.join(REPO, rel), encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertNotIn("host-prepare.sh", text, rel)
+            self.assertNotIn("Set up Hako", text, rel)
+        with open(os.path.join(REPO, "docs", "getting-started.md"), encoding="utf-8") as fh:
+            getting = fh.read()
+        self.assertIn("## Manual host setup", getting)
+        self.assertIn("Hako never runs `sudo`", getting)
+        scoped = (
+            "sudo ufw allow in on incusbr0 to any port 67 proto udp",
+            "sudo ufw allow in on incusbr0 to any port 53 proto udp",
+            "sudo ufw allow in on incusbr0 to any port 53 proto tcp",
+            "sudo ufw route allow in on incusbr0",
+            "sudo ufw route allow out on incusbr0",
+        )
+        for rel in ("docs/getting-started.md", "docs/troubleshooting.md",
+                    "docs/security.md", "skills/hako/SKILL.md"):
+            with open(os.path.join(REPO, rel), encoding="utf-8") as fh:
+                text = fh.read()
+            lines = [line.strip() for line in text.splitlines()]
+            self.assertNotIn("ufw allow in on incusbr0", lines, rel)
+            self.assertNotIn("sudo ufw allow in on incusbr0", lines, rel)
+            if rel != "docs/security.md":
+                for cmd in scoped:
+                    self.assertIn(cmd, text, "%s missing scoped rule %s" % (rel, cmd))
+        with open(os.path.join(REPO, "README.md"), encoding="utf-8") as fh:
+            self.assertIn("docs/getting-started.md#manual-host-setup", fh.read())
 
     def test_system_status_requires_host_tools(self):
         patches = [

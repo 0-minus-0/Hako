@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.6 — 2026-12-21
+
+### Removed
+- **All host setup automation removed**: deleted the host setup script and removed the `system.host_setup` RPC. Hako no longer ships or invokes any shell scripts, never runs `sudo`, and never installs packages, edits `/etc`, changes groups, enables systemd units, or modifies firewall rules. The plugin only uses existing Incus access and installed host tools.
+- **Manual-only setup screen**: the setup card is now a checklist plus **Recheck** (`r`), explaining that Hako never runs sudo or changes the host.
+- **Clear manual host setup docs**: README, getting-started, troubleshooting, security, development, contributor guide and agent skill now document manual setup by the owner (or an AI agent guiding them): package installation, `incus-admin` scope and consent, root subordinate IDs, Incus socket, storage init, and scoped UFW rules (DHCP/DNS ports 67/53 plus separate forwarding — never a broad bridge rule).
+- **Local dev instructions without scripts**: repository layout and contributor/agent instructions use direct copy/validate/restart commands instead of helper scripts.
+
 ## 1.2.5 — 2026-12-21
 
 ### Fixed

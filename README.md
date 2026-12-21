@@ -35,27 +35,27 @@ app** from the Arch / Omarchy repositories — launched from your normal app men
   Incus profiles.
 - **Checkpoints** — `c` creates a snapshot, `R` restores it. The box filesystem
   is restored; `/workspace` is not touched.
-- **Guided host setup** — the setup card checks Incus, host tools and the
-  `hako-agent` profile, then runs a terminal setup script for what is missing.
+- **Manual host setup, no privilege automation** — Hako checks whether Incus,
+  host tools and the `hako-agent` profile are ready. Hako itself never runs
+  `sudo` or changes your machine; setup is documented for you or your AI agent.
 
 ## Requirements
 
 - **Omarchy 4.6+** on Arch Linux (Hyprland + Quickshell).
 - **Incus** and host tools (`imagemagick`, `librsvg`, `xdg-terminal-exec`,
-  `desktop-file-utils`, `acl` — `setfacl` + `getfacl`). If missing, Hako's
-  setup script installs them through Omarchy's supported `omarchy-pkg-add`
-  workflow. Workspace ACLs require `acl`: Hako replaces and verifies the
-  complete access/default ACL (no stale grants) and fails closed, never
-  widening folders to `0777`, if ACL tools fail or a workspace path is not a
-  real directory under `~/Agents`.
-- **Host setup uses `sudo`** only for missing packages, root's Incus
-  subordinate-ID range, the Incus socket, initializing Incus if needed, UFW
-  rules for `incusbr0` only, and — **only after explicit y/N consent** — adding
-  you to `incus-admin`. That group gives your desktop account full
-  administrative control over the local Incus daemon (equivalent to root for
-  its containers, profiles, storage and devices); you can decline and ask an
-  administrator to prepare Incus access instead. Hako adds no passwordless sudo
-  rules. After a fresh group add, log out of Omarchy and back in once.
+  `desktop-file-utils`, `acl` — `setfacl` + `getfacl`). Install and configure
+  them yourself with the manual steps in
+  [docs/getting-started.md](docs/getting-started.md#manual-host-setup), or hand
+  that guide to your AI agent. Workspace ACLs require `acl`: Hako replaces and
+  verifies the complete access/default ACL (no stale grants) and fails closed,
+  never widening folders to `0777`, if ACL tools fail or a workspace path is
+  not a real directory under `~/Agents`.
+- **Hako never runs `sudo` or modifies the host.** It uses only the Incus CLI
+  access your account already has. Manual setup may add you to `incus-admin`,
+  which gives your desktop account full administrative control over the local
+  Incus daemon (equivalent to root for its containers, profiles, storage and
+  devices) — choose that yourself and log out of Omarchy and back in once if
+  you do. Hako adds no passwordless sudo rules or sudoers entries.
 - **Network and disk**: internet for package/image downloads; about 1–2 GiB
   disk per box; default RAM cap 4 GiB per box (adjustable in Settings).
 
@@ -79,11 +79,11 @@ o.bind("SUPER + SHIFT + K", "Hako", "omarchy-shell shell toggle io.github.0-minu
 
 ## First run
 
-1. Open Hako. If Incus or a host tool is missing, the setup card explains what
-   is needed and offers **Set up Hako**. The terminal script installs missing
-   host packages, configures Incus and imports the `hako-agent` profile
-   automatically. It asks before adding you to `incus-admin`; if you accept,
-   log out of Omarchy and back in once.
+1. Complete the once-per-machine manual setup in
+   [docs/getting-started.md](docs/getting-started.md#manual-host-setup) if the
+   setup card says Incus, a host tool or the profile is missing, then press
+   **Recheck**. Hako never runs `sudo` or changes your host; it imports the
+   `hako-agent` profile using your existing Incus access.
 2. Press **New box** (`n`) and choose:
    - **Agent box** (`1`) — box Hermes or OpenClaw;
    - **Empty box** (`2`) — name a clean Arch workbench;

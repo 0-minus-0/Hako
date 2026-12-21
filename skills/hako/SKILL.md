@@ -33,14 +33,16 @@ Repository: <https://github.com/0-minus-0/Hako>
   posting them publicly.
 - **Back up / checkpoint first.** Before rebuilding a box, remind the user to
   keep work in `/workspace` and create a checkpoint (`c`) or copy out files.
-- Admin actions need the user's normal `sudo` confirmation. Never install
-  sudoers rules to automate them.
+- **Admin actions need the user's normal `sudo` confirmation.** Hako itself
+  never runs `sudo` or changes the host. For manual setup or repair, show the
+  user the exact commands and ask them to run them; never automate admin
+  commands or install sudoers rules.
 
 ## What is where
 
 | Path / object | Purpose |
 |---|---|
-| `~/.config/omarchy/plugins/io.github.0-minus-0.hako/` | Installed plugin (`hako.py`, `hako_core/`, `ui/`, `scripts/`, `skills/hako/SKILL.md`) |
+| `~/.config/omarchy/plugins/io.github.0-minus-0.hako/` | Installed plugin (`hako.py`, `hako_core/`, `ui/`, `skills/hako/SKILL.md`); no host setup scripts |
 | `~/.local/state/hako/install.log` | UI job log (noise filtered, secrets redacted) |
 | `~/.local/state/hako/install.full.log` | Full job log (secrets redacted) |
 | `~/.local/state/hako/settings.json` | Hako `hako-agent` profile defaults |
@@ -70,7 +72,7 @@ incus storage list
 id -nG "$USER" | tr ' ' '\n' | grep -x incus-admin || true
 grep -E '^root:1000000:1000000000$' /etc/subuid /etc/subgid || true
 systemctl is-enabled incus.socket; systemctl is-active incus.socket
-sudo -n ufw status 2>/dev/null || sudo ufw status 2>/dev/null | head -20
+command -v ufw >/dev/null && systemctl is-active ufw || true
 ```
 
 Check Hako readiness without opening the UI:
@@ -99,52 +101,58 @@ tail -80 ~/.local/state/hako/install.full.log
 
 ### Setup card says setup needed / Incus missing or unreachable
 
-Preferred fix: click **Set up Hako** (or press `Enter`/`s`), which opens a
-terminal running:
+Hako never runs `sudo`, changes the host, or uses a setup script. The setup
+card only shows the checklist and **Recheck** (`r`). Manual setup is documented
+in `docs/getting-started.md#manual-host-setup`; give the user the steps they
+need and ask them to run admin commands with their own confirmation:
 
-```bash
-bash ~/.config/omarchy/plugins/io.github.0-minus-0.hako/scripts/host-prepare.sh
-```
-
-The script installs missing host packages through Omarchy's supported
-`omarchy-pkg-add` workflow (`incus`, `imagemagick`, `librsvg`,
-`xdg-terminal-exec`, `desktop-file-utils`, `acl` — never `pacman -Sy`), adds
-root's standard subordinate-ID range `root:1000000:1000000000` to
-`/etc/subuid` and `/etc/subgid` when missing (restarting `incus.service` if
-already running), enables/starts `incus.socket`, asks explicit y/N consent
-before adding the user to `incus-admin`, runs `incus admin init --minimal`
-only if no storage pool exists, and when UFW is active allows DHCP/DNS/
-forwarding on `incusbr0` only. `incus-admin` gives the desktop account full
-administrative control over the local Incus daemon (equivalent to root for
-Incus containers, profiles, storage and devices), so ask the user to confirm
-the prompt; declining exits without changing anything so an administrator can
-prepare Incus access instead. After a fresh group add, the user must log out
-of Omarchy and back in once.
-
-Manual repair commands (only after checking what is missing and getting the
-user's explicit consent; never append duplicate subordinate-ID lines or grant
-`incus-admin` without explaining its full local Incus administrative scope):
-
-```bash
-omarchy pkg add incus imagemagick librsvg xdg-terminal-exec desktop-file-utils acl
-printf 'root:1000000:1000000000\n' | sudo tee -a /etc/subuid
-printf 'root:1000000:1000000000\n' | sudo tee -a /etc/subgid
-systemctl is-active --quiet incus.service && sudo systemctl restart incus.service
-sudo systemctl enable --now incus.socket
-# only with explicit user consent after explaining incus-admin scope:
-# sudo usermod -aG incus-admin "$USER"
-incus storage list || sudo incus admin init --minimal
-```
+1. **Install host packages** (user runs; fully updated system):
+   ```bash
+   omarchy pkg add incus imagemagick librsvg xdg-terminal-exec desktop-file-utils acl
+   ```
+   If `omarchy pkg add` is unavailable, use
+   `sudo pacman -S --needed ...` (never `pacman -Sy`).
+2. **Give the user's account Incus access.** Explain first that `incus-admin`
+   gives the desktop account full administrative control over the local Incus
+   daemon — equivalent to root for Incus containers, profiles, storage and
+   devices. Only with the user's explicit agreement:
+   ```bash
+   sudo usermod -aG incus-admin "$USER"
+   ```
+   Then the user must **log out of Omarchy and back in once**. An administrator
+   can prepare Incus access instead.
+3. **Add root's subordinate ID range if missing** (avoid duplicate lines):
+   ```bash
+   grep -qx 'root:1000000:1000000000' /etc/subuid || printf 'root:1000000:1000000000\n' | sudo tee -a /etc/subuid
+   grep -qx 'root:1000000:1000000000' /etc/subgid || printf 'root:1000000:1000000000\n' | sudo tee -a /etc/subgid
+   systemctl is-active --quiet incus.service && sudo systemctl restart incus.service
+   ```
+4. **Enable the Incus daemon socket:**
+   ```bash
+   sudo systemctl enable --now incus.socket
+   ```
+5. **Initialize Incus only if there is no storage pool:**
+   ```bash
+   incus storage list
+   # only if empty:
+   sudo incus admin init --minimal
+   ```
+6. **If UFW is active**, add only scoped bridge rules (DHCP/DNS inbound,
+   separate forwarding; never broad `ufw allow in on incusbr0`):
+   ```bash
+   sudo ufw status
+   # only when active:
+   sudo ufw allow in on incusbr0 to any port 67 proto udp
+   sudo ufw allow in on incusbr0 to any port 53 proto udp
+   sudo ufw allow in on incusbr0 to any port 53 proto tcp
+   sudo ufw route allow in on incusbr0
+   sudo ufw route allow out on incusbr0
+   ```
+7. Reopen Hako and press **Recheck** (`r`). Hako imports `hako-agent`
+   automatically when Incus answers.
 
 If `create` fails with `System doesn't have a functional idmap setup`, verify
-the `root:1000000:1000000000` lines in both files and restart Incus. If boxes
-start but have no IPv4/DNS, add/verify UFW rules for `incusbr0` only:
-
-```bash
-sudo ufw allow in on incusbr0
-sudo ufw route allow in on incusbr0
-sudo ufw route allow out on incusbr0
-```
+the `root:1000000:1000000000` lines in both files and restart Incus.
 
 ### Profile failed or did not refresh
 
@@ -280,10 +288,12 @@ omarchy restart shell
 omarchy-shell shell toggle io.github.0-minus-0.hako
 ```
 
-For local development from a checkout: `scripts/install-local.sh` copies into
-the plugins dir, validates and restarts the shell. If `journalctl --user`
-shows QML warnings, check `omarchy-shell shell rescanPlugins` and
-`omarchy plugin list --json`. Do not start a second Quickshell process.
+For local development from a checkout, copy the files into
+`~/.config/omarchy/plugins/io.github.0-minus-0.hako`, run
+`omarchy plugin validate` on that folder, then `omarchy restart shell`. If
+`journalctl --user` shows QML warnings, check
+`omarchy-shell shell rescanPlugins` and `omarchy plugin list --json`. Do not
+start a second Quickshell process.
 
 ### Safe reset / removal (confirm with user first)
 
@@ -315,7 +325,7 @@ user. Repository layout:
 - `hako_core/containers.py` — Incus containers, snapshots, workspace device/ACL/alias
 - `hako_core/icons.py` / `apps.py` / `launchers.py` / `agents.py` / `installs.py` / `runtime.py` / `rpc.py`
 - `App.qml`, `BarWidget.qml`, `ui/` — Quickshell UI (Qt 6.12-safe, plain-text by default)
-- `profile/hako-agent.yaml`, `scripts/host-prepare.sh`, `tests/test_hako.py`
+- `profile/hako-agent.yaml`, `tests/test_hako.py`
 - Contributor contract: `AGENTS.md` and `docs/development.md`
 
 Validate a fix:
@@ -323,14 +333,15 @@ Validate a fix:
 ```bash
 python3 -B -m unittest discover -s tests
 omarchy plugin validate .
-bash -n scripts/host-prepare.sh scripts/install-local.sh
-scripts/install-local.sh
+# copy this checkout into ~/.config/omarchy/plugins/io.github.0-minus-0.hako
+omarchy restart shell
 omarchy-shell shell summon io.github.0-minus-0.hako '{}'
 ```
 
 Keep backend Python standard-library only and continue driving Incus through its
-CLI. Never add download-pipe-shell installers, passwordless sudo rules,
-unvalidated container metadata, host-home mounts, or non-managed file deletion.
-For diagnostics in a bug report, include Omarchy/Incus versions, plugin
-validation output and relevant redacted logs — ask the user to review logs
-before posting them publicly.
+CLI. Never add host setup scripts, plugin-invoked `sudo`/host changes,
+download-pipe-shell installers, passwordless sudo rules, unvalidated container
+metadata, host-home mounts, or non-managed file deletion. For diagnostics in a
+bug report, include Omarchy/Incus versions, plugin validation output and
+relevant redacted logs — ask the user to review logs before posting them
+publicly.

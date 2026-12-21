@@ -39,7 +39,7 @@ Item {
       textFormat: Text.PlainText
       width: parent.width
       horizontalAlignment: Text.AlignHCenter
-      text: "Hako builds each agent its own full Arch Linux machine with Incus — root inside, your home sealed. Incus is the engine; Hako sets it up once."
+      text: "Hako builds each agent its own full Arch Linux machine with Incus — root inside, your home sealed. Incus is the engine; Hako checks it is ready."
       color: app.dim
       font.family: app.fontFamily
       font.pixelSize: Style.font.body
@@ -53,7 +53,7 @@ Item {
       Repeater {
         model: [
           { label: "Incus installed", ok: app.system.incus_present === true,
-            detail: app.system.incus_present === true ? "" : "The container engine — installed once by the setup script" },
+            detail: app.system.incus_present === true ? "" : "The container engine — Hako never installs host software" },
           { label: "Incus reachable", ok: app.system.incus_ok === true,
             detail: app.system.incus_ok === true ? "" : String(app.system.incus_error || "") },
           { label: "Machine profile ready", ok: app.system.profile_ok === true,
@@ -120,7 +120,7 @@ Item {
         anchors.leftMargin: Style.space(10)
         anchors.rightMargin: Style.space(10)
         anchors.topMargin: Style.space(9)
-        text: "If your account is not already in incus-admin, setup asks before adding it. incus-admin gives your desktop account full administrative control over the local Incus daemon — equivalent to root for its containers, profiles, storage and devices. Hako adds no passwordless sudo rules. You can decline and ask an administrator to prepare Incus access instead."
+        text: "Hako never requests administrator privileges or changes your machine. Install Incus and the required host tools yourself — or ask an AI agent to follow README.md and docs/getting-started.md — then press Recheck. incus-admin gives your account full administrative control over the local Incus daemon; choose whether to join it yourself, and log out and back in once if you do."
         color: app.foreground
         font.family: app.fontFamily
         font.pixelSize: Style.font.caption
@@ -131,16 +131,6 @@ Item {
     Row {
       anchors.horizontalCenter: parent.horizontalCenter
       spacing: Style.space(10)
-      Button {
-        text: "Set up Hako"
-        iconText: "s"
-        fontFamily: app.fontFamily
-        fontSize: Style.font.body
-        foreground: app.selectedText
-        selected: true
-        bordered: true
-        onClicked: app.runHostSetup()
-      }
       Button {
         text: "Recheck"
         iconText: "r"
@@ -156,7 +146,7 @@ Item {
       textFormat: Text.PlainText
       width: parent.width
       horizontalAlignment: Text.AlignHCenter
-      text: "Setup uses Omarchy's supported omarchy-pkg-add workflow for missing host tools, enables the Incus socket, initializes Incus if needed and imports Hako's profile automatically. If it asks before joining incus-admin, nothing is changed until you confirm; after a fresh group add, log out and back in once."
+      text: "Manual host setup is documented in README.md and docs/getting-started.md in the installed plugin folder. Hako imports the hako-agent profile automatically once Incus is reachable."
       color: app.dim
       opacity: 0.8
       font.family: app.fontFamily; font.pixelSize: Style.font.caption

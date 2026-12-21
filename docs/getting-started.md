@@ -8,11 +8,9 @@ Omarchy install to your first running box.
 ## Requirements
 
 - **Omarchy 4.6+** (Arch Linux, Hyprland, Quickshell shell).
-- **Incus** — the container engine. Hako's setup script installs it if missing
-  through Omarchy's supported `omarchy-pkg-add` workflow and initializes it
-  when it has no storage pool yet.
-- **Host tools** (checked and installed by the setup script via
-  `omarchy-pkg-add` when missing):
+- **Incus** — the container engine, installed and configured manually using the
+  steps below.
+- **Host tools** (install manually with the packages below):
   - `incus` — container engine
   - `pacman` — package search on the host
   - `imagemagick` (`magick`) and `librsvg` (`rsvg-convert`) — launcher icon
@@ -29,6 +27,75 @@ Omarchy install to your first running box.
   override). A box is built from
   `images:archlinux/cloud` in about 30–90 seconds on a normal connection
   (Hermes adds a few minutes for its runtime).
+
+## Manual host setup
+
+**Hako never runs `sudo`, changes your machine, or uses a host setup script.**
+Run these once per machine yourself with your normal administrator
+confirmation, or let your AI agent guide you step by step.
+
+1. **Install host packages:**
+
+   ```bash
+   omarchy pkg add incus imagemagick librsvg xdg-terminal-exec desktop-file-utils acl
+   ```
+
+   If `omarchy pkg add` is unavailable, install the same packages with
+   `sudo pacman -S --needed ...` on a fully updated system.
+
+2. **Give your account access to Incus.** `incus-admin` grants your desktop
+   account full administrative control over the local Incus daemon —
+   equivalent to root for its containers, profiles, storage and devices. Only
+   join it after understanding that scope, or ask an administrator to prepare
+   access instead:
+
+   ```bash
+   id -nG | tr ' ' '\n' | grep -x incus-admin || sudo usermod -aG incus-admin "$USER"
+   ```
+
+   If you were just added, **log out of Omarchy and back in once** so the
+   group applies.
+
+3. **Add root's subordinate ID range if missing** (needed for unprivileged
+   Incus container idmaps):
+
+   ```bash
+   grep -qx 'root:1000000:1000000000' /etc/subuid || printf 'root:1000000:1000000000\n' | sudo tee -a /etc/subuid
+   grep -qx 'root:1000000:1000000000' /etc/subgid || printf 'root:1000000:1000000000\n' | sudo tee -a /etc/subgid
+   systemctl is-active --quiet incus.service && sudo systemctl restart incus.service
+   ```
+
+4. **Enable the Incus daemon socket:**
+
+   ```bash
+   sudo systemctl enable --now incus.socket
+   ```
+
+5. **Initialize Incus if it has no storage pool yet:**
+
+   ```bash
+   incus storage list
+   # only if the list is empty:
+   sudo incus admin init --minimal
+   ```
+
+6. **If UFW is active, allow only DHCP/DNS from the Incus bridge and keep
+   forwarding separate:**
+
+   ```bash
+   sudo ufw status
+   # only when it reports "Status: active":
+   sudo ufw allow in on incusbr0 to any port 67 proto udp
+   sudo ufw allow in on incusbr0 to any port 53 proto udp
+   sudo ufw allow in on incusbr0 to any port 53 proto tcp
+   sudo ufw route allow in on incusbr0
+   sudo ufw route allow out on incusbr0
+   ```
+
+   Do not add a broad `ufw allow in on incusbr0` rule.
+
+7. **Open or reopen Hako and press Recheck.** Hako imports the `hako-agent`
+   profile automatically once Incus is reachable.
 
 ## Install the plugin
 
@@ -50,9 +117,9 @@ omarchy-shell shell toggle io.github.0-minus-0.hako
 o.bind("SUPER + SHIFT + K", "Hako", "omarchy-shell shell toggle io.github.0-minus-0.hako")
 ```
 
-For development from a local checkout, use `scripts/install-local.sh` instead;
-it copies the repo into `~/.config/omarchy/plugins/io.github.0-minus-0.hako`
-and restarts the shell.
+For development from a local checkout, copy the repository into
+`~/.config/omarchy/plugins/io.github.0-minus-0.hako` and run
+`omarchy restart shell`.
 
 ## First run
 
@@ -63,29 +130,10 @@ and restarts the shell.
    - Incus reachable
    - Machine profile ready
    - Host tools
-   
-   Press **Set up Hako** (`Enter` or `s`). A floating terminal runs
-   `scripts/host-prepare.sh`, which:
-   - installs missing host packages through Omarchy's supported
-     `omarchy-pkg-add` workflow: `incus`, `imagemagick`, `librsvg`,
-     `xdg-terminal-exec`, `desktop-file-utils` and `acl` (no partial
-     `pacman -Sy` upgrade),
-   - adds root's standard subordinate ID range to `/etc/subuid` and
-     `/etc/subgid` if missing (needed for Incus unprivileged container idmaps)
-     and restarts `incus.service` if it was already running,
-   - enables/starts `incus.socket`,
-   - before changing anything, checks `incus-admin` membership and — if your
-     account is not already in the group — explains that `incus-admin` gives
-     your desktop account full administrative control over the local Incus
-     daemon (equivalent to root for its containers, profiles, storage and
-     devices) and asks explicit y/N consent before adding you. Declining exits
-     without changes so an administrator can prepare Incus access instead,
-   - initializes Incus with `incus admin init --minimal` if it has no storage
-     pool yet,
-   - when UFW is active, allows DHCP/DNS/forwarding on `incusbr0` only.
-   
-   If you were just added to `incus-admin`, **log out of Omarchy and back in
-   once** so the group applies, then reopen Hako. Hako creates or updates the
+
+   Hako never runs `sudo` or changes your machine and has no automatic setup
+   action. Complete [Manual host setup](#manual-host-setup) yourself (or with
+   your AI agent), then press **Recheck** (`r`). Hako creates or updates the
    `hako-agent` Incus profile automatically when Incus answers.
 3. **Main view.** You will see the built-in cards for **Hermes** and
    **OpenClaw** plus any boxes you already created. The **New box** button at

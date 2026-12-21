@@ -14,30 +14,41 @@ the `hako-agent` profile to be ready and no required host tools to be missing.
 
 ## Setup card says "setup needed"
 
-1. Click **Set up Hako** (or press `Enter`/`s`). The terminal script will:
-   - install missing host packages through Omarchy's supported
-     `omarchy-pkg-add` workflow: `incus`, `imagemagick`, `librsvg`,
-     `xdg-terminal-exec`, `desktop-file-utils` and `acl` (never `pacman -Sy`),
-   - add `root:1000000:1000000000` to `/etc/subuid` and `/etc/subgid` if missing
-     (requires restarting `incus.service` if it was already running),
-   - enable `incus.socket`,
-   - ask explicit y/N consent before adding you to `incus-admin` — that group
-     gives your desktop account full administrative control over the local
-     Incus daemon (equivalent to root for its containers, profiles, storage
-     and devices). Declining stops setup without making changes so an
-     administrator can prepare Incus access instead,
-   - initialize Incus (`incus admin init --minimal`) if no storage pool exists,
-   - add UFW rules for `incusbr0` only (`allow in on incusbr0`, `route allow
-     in/out on incusbr0`) when UFW is active.
-2. If the script says you were added to `incus-admin`, **log out of Omarchy and
-   log back in**, then reopen Hako. Group changes only apply to new sessions.
-3. Verify from a fresh terminal:
+Hako never runs `sudo` or changes your machine. Use the manual steps in
+[Manual host setup](getting-started.md#manual-host-setup), then press
+**Recheck** (`r`) on the setup card.
+
+Quick diagnostics to see what is missing:
+
+```bash
+command -v incus magick rsvg-convert xdg-terminal-exec update-desktop-database setfacl getfacl
+incus info
+incus storage list
+id -nG | tr ' ' '\n' | grep -x incus-admin || true
+incus profile show hako-agent
+```
+
+1. Install missing packages manually on a fully updated system:
+
+   ```bash
+   omarchy pkg add incus imagemagick librsvg xdg-terminal-exec desktop-file-utils acl
+   ```
+
+   (or `sudo pacman -S --needed ...` with your own administrator confirmation).
+2. Ensure your account can reach Incus. If you choose to join `incus-admin`
+   — which gives full local Incus daemon administrative control — run
+   `sudo usermod -aG incus-admin "$USER"` yourself, then **log out of Omarchy
+   and back in**. An administrator can prepare access instead.
+3. Add root's subordinate ID range if missing, enable the socket, and
+   initialize Incus if it has no storage pool — commands are in
+   [Manual host setup](getting-started.md#manual-host-setup).
+4. Verify from a fresh terminal:
    ```bash
    id -nG | tr ' ' '\n' | grep incus-admin
    incus info
    incus storage list
    ```
-4. If Incus is reachable but the profile failed, check the error in the setup
+5. If Incus is reachable but the profile failed, check the error in the setup
    card or run `incus profile show hako-agent`. Hako recreates/updates the
    profile automatically on the next open; you can force it by deleting the
    hash file and reopening:
@@ -48,22 +59,30 @@ the `hako-agent` profile to be ready and no required host tools to be missing.
 
 ### "Host tools" shows missing tools
 
-Click **Set up Hako** (`s`) and let the setup script install them. To repair
-them manually on a fully updated system instead:
+Install them manually with:
 
 ```bash
 omarchy pkg add imagemagick librsvg xdg-terminal-exec desktop-file-utils acl
 ```
 
-`setfacl`/`getfacl` (`acl`) are required for shared workspace ACLs; if missing,
-the setup card flags them and boxes fail closed instead of widening permissions.
-Search (`packages.search`) needs `pacman` (always present on Arch/Omarchy).
+Then press **Recheck** (`r`). `setfacl`/`getfacl` (`acl`) are required for
+shared workspace ACLs; if missing, the setup card flags them and boxes fail
+closed instead of widening permissions. Search (`packages.search`) needs
+`pacman` (always present on Arch/Omarchy).
 
 If a box creation fails with `System doesn't have a functional idmap setup`,
 verify `/etc/subuid` and `/etc/subgid` contain `root:1000000:1000000000` and
 restart Incus (`sudo systemctl restart incus.service`). If boxes start but have
-no IPv4/DNS, check UFW allows `incusbr0` (`sudo ufw allow in on incusbr0`,
-`sudo ufw route allow in on incusbr0`, `sudo ufw route allow out on incusbr0`).
+no IPv4/DNS and UFW is active, check the scoped rules from
+[Manual host setup](getting-started.md#manual-host-setup):
+
+```bash
+sudo ufw allow in on incusbr0 to any port 67 proto udp
+sudo ufw allow in on incusbr0 to any port 53 proto udp
+sudo ufw allow in on incusbr0 to any port 53 proto tcp
+sudo ufw route allow in on incusbr0
+sudo ufw route allow out on incusbr0
+```
 
 ## A box install failed
 
@@ -310,7 +329,8 @@ first line).
   omarchy restart shell
   omarchy-shell shell toggle io.github.0-minus-0.hako
   ```
-  For local development run `scripts/install-local.sh`.
+  For local development, copy the checkout into the plugin folder and run
+  `omarchy restart shell`.
 - **New box → Single app does not show suggestions** — type at least two
   characters and wait ~200 ms (debounce). If the error says “package search
   failed”, check that `pacman -Ss btop` works in a terminal (sync/repair repos).

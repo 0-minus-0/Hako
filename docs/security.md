@@ -105,33 +105,35 @@ running.
   credentials/whitespace and revalidate redirects; downloads have 10 s timeouts
   and 4 MB caps. Only HTML pages and images are accepted from icon fetches.
 
-## Host privileges and setup
+## Host privileges and manual setup
 
-- `scripts/host-prepare.sh` uses `sudo` only to:
-  - install missing host packages through Omarchy's supported
-    `omarchy-pkg-add` workflow (signed Arch/Omarchy repos): `incus`,
-    `imagemagick`, `librsvg`, `xdg-terminal-exec`, `desktop-file-utils`,
-    `acl` — it never runs `pacman -Sy`, avoiding Arch's unsupported partial
-    upgrades;
-  - add root's standard subordinate ID range (`root:1000000:1000000000`) to
-    `/etc/subuid` and `/etc/subgid` if missing, and restart Incus if it was
-    already running, so unprivileged containers have a working idmap;
-  - enable/start `incus.socket`;
-  - add you to `incus-admin` **only after explicit y/N consent** (asked before
-    any host changes; declining exits without modifying anything);
-  - run `incus admin init --minimal` if Incus has no storage pool yet;
-  - when UFW is active, allow traffic on the `incusbr0` bridge only (`ufw
-    allow in on incusbr0` and `ufw route allow in/out on incusbr0`) so boxes
-    get DHCP/DNS/internet without exposing the bridge to the LAN.
+- **Hako runs as your normal desktop user and never invokes `sudo`, `pkexec`,
+  or a host setup script.** The plugin never installs packages, edits `/etc`,
+  changes groups, enables systemd units, or modifies firewall rules. It only
+  uses the `incus` CLI with the access your account already has (including
+  rendering/importing the `hako-agent` profile) and host tools already
+  installed.
+- **Manual setup is run by you** (or guided by your AI agent with your own
+  administrator confirmation) using
+  [getting-started.md](getting-started.md#manual-host-setup):
+  - install missing host packages through Omarchy's supported `omarchy pkg add`
+    workflow (or `pacman -S --needed` on a fully updated system), never
+    `pacman -Sy` partial upgrades;
+  - add root's subordinate ID range (`root:1000000:1000000000`) to
+    `/etc/subuid` and `/etc/subgid` if missing, enable `incus.socket`, and
+    initialize Incus if it has no storage pool;
+  - optionally join `incus-admin` — see the trust boundary below — and log out
+    and back in once if newly added, or ask an administrator to prepare access;
+  - if UFW is active, allow only the bridge services Incus needs (`ufw allow
+    in on incusbr0 to any port 67 proto udp`, port `53` UDP/TCP) and keep
+    forwarding separate (`ufw route allow in/out on incusbr0`) — never a broad
+    `ufw allow in on incusbr0` rule.
 - **`incus-admin` is an administrative trust boundary.** Membership gives your
   desktop account full administrative control over the local Incus daemon —
   equivalent to root for Incus containers, profiles, storage and devices
-  (including mounting host paths). Hako needs this access to manage local
-  boxes, so the setup card states the scope before setup and the script asks
-  for an explicit choice before granting it; users can decline and ask an
-  administrator to prepare Incus access instead. Hako boxes themselves remain
-  unprivileged containers, but this host-side control is separate from the
-  in-box root boundary.
+  (including mounting host paths). Joining it is your manual choice; Hako
+  boxes themselves remain unprivileged containers, but this host-side control
+  is separate from the in-box root boundary.
 - Hako adds **no passwordless rules** and no `sudoers` entries.
 - Agent/app package installation happens **inside the box** as container root
   and requires no host privileges.

@@ -1324,13 +1324,6 @@ Item {
     root.runAction(list[0].id)
   }
 
-  function runHostSetup() {
-    Rpc.call("system.host_setup", {}, function(err, res) {
-      if (err) { root.banner = String(err); return }
-      root.backgroundWindow()
-    })
-  }
-
   function copyLog() {
     if (root.logText === "") return
     Quickshell.execDetached(["wl-copy", root.logText])
@@ -1477,7 +1470,6 @@ Item {
       if (k === Qt.Key_F5 || ch === "r") { root.refreshAll(); return true }
       if (ch === "q") { root.backgroundWindow(); return true }
       if (k === Qt.Key_Escape) { root.dismiss(); return true }
-      if (k === Qt.Key_Return || k === Qt.Key_Enter || ch === "s") { root.runHostSetup(); return true }
       return false
     }
 

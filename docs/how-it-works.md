@@ -29,7 +29,6 @@ Incus through its CLI.
 | `hako_core/` | Backend modules: `config`, `common`, `profiles`, `containers`, `icons`, `apps`, `launchers`, `agents`, `installs`, `runtime`, `rpc` |
 | `profile/hako-agent.yaml` | Incus profile template rendered for the current host |
 | `assets/` | Hako mark/badge (open crate + box spirit peeking), agent icons (Hermes, OpenClaw, amber Empty box crate), screenshots |
-| `scripts/` | Host setup, local install, icon generation |
 | `tests/test_hako.py` | Portable unit tests (no Incus required) |
 | `docs/` | This documentation |
 
@@ -345,8 +344,8 @@ For every non-empty box Hako writes:
   `←`/`→` switch sections, `↑`/`↓`/`Tab`/`Shift+Tab` move controls, `↑`/`↓`
   select profiles in **Incus profiles**, `PageUp`/`PageDown` scroll, and `Esc`
   closes from any control.
-- Terminal windows (box shell, agent TUI, setup and host setup) use
-  `TUI.hako.*` app IDs so Hyprland tags them `terminal` and Omarchy's
+- Terminal windows (box shell, agent TUI, setup and TUI `.desktop` launchers)
+  use `TUI.hako.*` app IDs so Hyprland tags them `terminal` and Omarchy's
   `SUPER+C/V` universal clipboard sends terminal copy/paste chords. The
   profile and Empty box packages include `wl-clipboard` so `wl-copy` /
   `wl-paste` work inside boxes through the Wayland proxy; older boxes install

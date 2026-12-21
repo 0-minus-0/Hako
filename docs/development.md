@@ -23,9 +23,6 @@ hako_core/              backend modules (stdlib only, no third-party packages)
 lib/rpc.js              QML JSON-RPC client
 profile/hako-agent.yaml Incus profile template
 assets/                 Hako mark/badge, agent icons (Hermes, OpenClaw, Empty box), screenshots
-scripts/host-prepare.sh guided Incus + host-tool setup (terminal)
-scripts/install-local.sh copy plugin into Omarchy plugins dir + restart shell
-scripts/make-icons.sh   regenerate PNG icons from SVG sources
 tests/test_hako.py      portable unit tests (no Incus needed)
 docs/                   documentation
 skills/hako/SKILL.md    agent support skill for operating/diagnosing/fixing Hako
@@ -86,16 +83,13 @@ entrances. Continuous decorative/infinite loops run only when
 `!Style.reduceMotion`. Tests reject raw numeric `duration:` literals.
 
 **Host readiness:** `system.status.ready` requires Incus reachable, the
-`hako-agent` profile ready and `tools_missing` empty. `scripts/host-prepare.sh`
-installs missing host packages (`incus`, `imagemagick`, `librsvg`,
-`xdg-terminal-exec`, `desktop-file-utils`, `acl`) through Omarchy's supported
-`omarchy-pkg-add` workflow (no `pacman -Sy` partial upgrade), creates root's
-`/etc/subuid` and `/etc/subgid` idmap range (`root:1000000:1000000000`) when
-missing (restarting Incus if running), enables `incus.socket`, asks explicit
-y/N consent before adding the user to `incus-admin` (explaining its full local
-Incus daemon administrative scope; declining makes no changes), runs
-`incus admin init --minimal` when no storage pool exists, and adds UFW rules for
-`incusbr0` only when UFW is active.
+`hako-agent` profile ready and `tools_missing` empty. Hako never runs `sudo`
+or changes the host: there is no host setup script and the setup card is a
+manual checklist plus **Recheck** (`r`). Manual setup instructions (packages,
+`incus-admin` scope, subordinate IDs, socket, storage init, scoped UFW rules)
+live in [getting-started.md](getting-started.md#manual-host-setup). Tests
+enforce that runtime files contain no `sudo`, host-setup script, systemd/group/
+firewall mutation, or `system.host_setup` RPC.
 
 ## Quick checks
 
@@ -103,10 +97,13 @@ Incus daemon administrative scope; declining makes no changes), runs
 python3 -m py_compile hako.py hako_core/*.py
 python3 -m unittest discover -s tests -v
 omarchy plugin validate .
-bash -n scripts/host-prepare.sh
-scripts/install-local.sh
+# copy this checkout into ~/.config/omarchy/plugins/io.github.0-minus-0.hako
 omarchy plugin validate ~/.config/omarchy/plugins/io.github.0-minus-0.hako
+omarchy restart shell
 ```
+
+There are no host setup or helper scripts in the repository; local checks copy
+the checkout into the plugin folder directly and restart the shell.
 
 Run the shell after edits and inspect live:
 
@@ -157,7 +154,6 @@ All requests: `{"id": "<str>", "method": "<name>", "params": {...}}`.
 |---|---|---|
 | `ping` | — | `{ok: true}` |
 | `system.status` | — | Incus/tool/profile readiness, `ready`, current `job`, `settings`, `defaults`, `host`, `profile` summary, `profiles` and per-box `boxes` resources; auto-renders/imports profile, refreshes icons, migrates terminal/root-GUI commands, wrapper paths and runtime metadata |
-| `system.host_setup` | — | starts `scripts/host-prepare.sh` in a floating terminal |
 | `settings.get` | — | `{settings, defaults, host, profile, profiles, profiles_error, boxes}` — all Incus profiles plus each box's effective/inherited values, sources and overrides |
 | `settings.update_profile` | `{memory_mib?, cpu_cores?, max_processes?, swap?, autostart?}` | validates against host, writes settings, re-renders/updates `hako-agent` profile (rolls back on error, never clears per-box overrides); returns resource payload + `profile_result` |
 | `settings.update_box` | `{id, overrides: {memory_mib?, cpu_cores?, max_processes?, swap?, autostart?}}` | validates per-box bounds, applies Incus local config with `null` = inherit (rolls back on error); returns resource payload + `updated_box` |
@@ -220,7 +216,7 @@ Then:
    buttons (OpenClaw gateway/setup handling and Empty box terminal actions are
    examples).
 3. Add an icon under `assets/agents/<id>.png` (or add its SVG source and render
-   in `scripts/make-icons.sh`). Because built-in rows are collected by
+   the PNG with `rsvg-convert`). Because built-in rows are collected by
    `root.agentChoices` (`a.builtin === true`), the agent automatically appears
    in **New box → Agent box** as well as in the grid.
 4. Add the agent to the tables in `docs/agents.md` and add tests for any pure
@@ -260,8 +256,8 @@ If the agent has no setup wizard, make sure actions don't offer one and
   colored badge mark with chunky tile/lid/mint wall/eye notches for the bar),
   `assets/logo.svg` (`logo.png`/`icon.png` monochrome master mark), and
   `assets/agents/empty.svg` (amber crate with a `>_` terminal prompt for Empty
-  box cards). Run `scripts/make-icons.sh` after changing rasterized sources
-  (requires `rsvg-convert`; it also uses ImageMagick for previews). Check at
+  box cards). Regenerate rasters from the SVG sources with `rsvg-convert` after
+  changing them (it also uses ImageMagick for previews). Check at
   512/128/64/48/40/24/22 px on dark and light backgrounds.
 - `App.qml` resolves assets relative to the plugin via `Qt.resolvedUrl(".")`;
   components under `ui/` use `../assets/...` or `app.pluginDir`; the plugin
@@ -421,7 +417,7 @@ container/cloud-init phases.
   Empty box definitions live in `~/.local/state/hako/custom/empty-<slug>.json`
   and never get launchers.
 - **Terminal app IDs / clipboard:** every terminal Hako launches (shell, agent
-  TUI, setup, host setup and TUI `.desktop` launchers) must use an app ID under
+  TUI, setup and TUI `.desktop` launchers) must use an app ID under
   `TUI.hako.*` (for example `TUI.hako.shell`, `TUI.hako.<id>`,
   `TUI.hako.setup`). Omarchy's Hyprland terminal tag only matches terminal
   classes plus `TUI.*`/`org.omarchy.*`; without that tag Omarchy's `SUPER+C/V`
@@ -432,13 +428,21 @@ container/cloud-init phases.
   Wayland proxy), and `_ensure_clipboard_tools_async()` best-effort installs it
   into older boxes on first terminal/workbench open.
 
+**No host setup automation:** Hako never runs `sudo` or modifies the host;
+never add a host-setup script, `system.host_setup` RPC, or commands that touch
+packages, `/etc`, groups, systemd units or firewall rules from runtime code.
+Manual setup steps belong in [getting-started.md](getting-started.md#manual-host-setup)
+and must use scoped UFW rules for `incusbr0` only (`allow in ... port 67/53`
+plus separate `route allow in/out`).
+
 ## Testing checklist for changes
 
 1. `python3 -m py_compile hako.py hako_core/*.py`
 2. `python3 -m unittest discover -s tests -v`
 3. `omarchy plugin validate .`
-4. `scripts/install-local.sh` (restarts the shell; long-lived bridge processes
-   reload the new code)
+4. Copy the checkout into `~/.config/omarchy/plugins/io.github.0-minus-0.hako`
+   and run `omarchy restart shell` (long-lived bridge processes reload the new
+   code; no helper script is used)
 5. `omarchy agent look plugin . --out /tmp/hako-bar.png` (renders the bar
    widget and reports QML errors/warnings)
 6. Live UI: open overlay, check the card grid/detail and **New box** button;
@@ -456,6 +460,7 @@ container/cloud-init phases.
 
 ## Never do
 
+- Add host setup scripts or invoke `sudo`/privileged host changes from the plugin.
 - Add third-party Python dependencies or use the Incus socket API in `hako.py`.
 - Use `omarchy.*` as the plugin id or put symlinks inside the plugin directory.
 - Use download-and-execute installers or passwordless sudo rules.
