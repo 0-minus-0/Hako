@@ -205,7 +205,7 @@ def _rewrite_port(url, guest_port, host_port):
 
 def _open_web(agent_id, defn):
     container = defn["container"]
-    _ensure_started(container)
+    _ensure_box_started(defn)
     _ensure_clipboard_tools_async(container)
     _ensure_gateway(container)
     guest_port = int(defn.get("gateway_port") or 18789)

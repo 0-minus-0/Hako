@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.4 — 2026-12-21
+
+### Fixed
+- **Verified workspace detach before start and on failure**: `_ensure_started()` now detaches any existing local `workspace` device and verifies from refreshed Incus state that it is removed before booting a stopped box; the device is re-added only after ACL replacement and verification. A profile-inherited `workspace` device is rejected.
+- **No unverified mounts left on running boxes**: workspace removal now checks the remove command result, re-reads container state to confirm the device is gone, and for running boxes verifies `/workspace` is absent from `/proc/self/mountinfo`. Failed ACL preparation or `config device add` triggers verified cleanup instead of ignoring removal errors; if cleanup cannot be verified, a running box is stopped. Snapshot restore and host-config import now reconcile through `_ensure_box_started()` and propagate failures instead of swallowing them.
+
 ## 1.2.3 — 2026-12-21
 
 ### Fixed

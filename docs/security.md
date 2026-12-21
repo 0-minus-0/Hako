@@ -43,11 +43,17 @@ directory owned by you directly under the real `~/Agents` root (rejecting
 symlinks, non-directories and escapes), requires `setfacl` and `getfacl`,
 replaces the complete access/default ACLs with access only for your host UID
 and the container root's mapped subordinate UID (group/other denied), and
-verifies the effective ACL rejects unexpected users, groups or masks. Missing
-or failing ACL tools fail closed — Hako refuses to mount/open and leaves new
-folders at `0700`, never `0777`. If the mapped container-root UID is
-unavailable, legacy ACL grants are stripped and the folder stays host-only
-`0700` until the box is running.
+verifies the effective ACL rejects unexpected users, groups or masks. Before
+starting a stopped box, Hako detaches any existing `workspace` device and
+confirms from fresh Incus state that it is gone, so the box cannot boot with an
+unverified mount; the device is added back only after ACL verification. When
+reconciliation fails, Hako verifies the device and live `/workspace` mount are
+absent (stopping the box if cleanup cannot be confirmed) and reports any
+failure instead of ignoring it; a `workspace` device inherited from an Incus
+profile is rejected. Missing or failing ACL tools fail closed — Hako refuses
+to mount/open and leaves new folders at `0700`, never `0777`. If the mapped
+container-root UID is unavailable, legacy ACL grants are stripped and the
+folder stays host-only `0700` until the box is running.
 
 ## Limitations to know
 

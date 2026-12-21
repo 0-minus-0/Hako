@@ -185,10 +185,15 @@ directly under the real `~/Agents` root (symlinks/escapes are rejected),
 requires `setfacl`/`getfacl`, verifies the Incus `workspace` device points to
 `~/Agents/<agent>` at `/workspace`, repairs a missing/mismatched device, and
 replaces the complete access/default ACLs while the container is running,
-verifying the effective ACL and rejecting unexpected grants. Hako never widens
-a folder to `0777`: missing/failing ACL tools fail closed and the folder stays
-`0700`; when the container is stopped or its mapped UID cannot be read, legacy
-ACL grants are removed and the folder is kept host-only `0700`.
+verifying the effective ACL and rejecting unexpected grants. A stopped box
+with an existing workspace device has that device detached and verified absent
+before `incus start`, then re-added only after ACL verification. If
+reconciliation fails, Hako verifies the workspace device and live `/workspace`
+mount are absent (stopping the box if removal cannot be confirmed) and reports
+cleanup errors. Hako never widens a folder to `0777`: missing/failing ACL tools
+fail closed and the folder stays `0700`; when the container is stopped or its
+mapped UID cannot be read, legacy ACL grants are removed and the folder is kept
+host-only `0700`.
 
 To re-apply permissions for a box (example: named Empty box
 `hako-empty-scratch` / `empty-scratch`), first confirm the folder is a real

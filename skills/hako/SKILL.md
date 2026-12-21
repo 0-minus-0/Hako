@@ -205,13 +205,18 @@ reconcile the `workspace` device (`type=disk`, `source=<verified path>`,
 `path=/workspace`), replace the complete access/default ACLs with
 `setfacl --set` (host uid + mapped container root uid only, group/other `---`)
 while running, verify the effective ACL with `getfacl -n -p` (unexpected
-entries rejected), and create the `/root/workspace` alias. If ACL tools are
-missing or fail, Hako fails closed and the folder stays `0700` — never `0777`;
-no mount is added when preparation fails. If the mapped root UID is
-unavailable (container stopped or uid map unreadable), Hako strips legacy ACL
-and default grants and leaves the folder host-only `0700`. If an existing
-`/root/workspace` is a real file/directory or wrong symlink, leave it alone and
-tell the user; they must move/remove it before the alias can be created.
+entries rejected), and create the `/root/workspace` alias. Before starting a
+stopped box Hako detaches any existing `workspace` device and verifies it is
+gone, then re-adds it only after ACL verification. If ACL tools are missing or
+fail, Hako fails closed and the folder stays `0700` — never `0777`; no mount is
+added when preparation fails. On reconciliation failure Hako detaches and
+verifies the device and live `/workspace` mount are absent (stopping the box if
+removal cannot be verified) and reports cleanup failures; a profile-inherited
+`workspace` device is rejected. If the mapped root UID is unavailable
+(container stopped or uid map unreadable), Hako strips legacy ACL and default
+grants and leaves the folder host-only `0700`. If an existing `/root/workspace`
+is a real file/directory or wrong symlink, leave it alone and tell the user;
+they must move/remove it before the alias can be created.
 
 To repair manually, first confirm the workspace folder is a real directory
 owned by the user (not a symlink) and get the mapped root UID from

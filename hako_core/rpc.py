@@ -311,14 +311,16 @@ def rpc_agent_snapshot(params):
         rc, out, err = _incus(["snapshot", "restore", container, name], timeout=600)
         if rc != 0:
             if was_running:
-                _incus(["start", container], timeout=180)
+                try:
+                    _ensure_box_started(defn)
+                except SandboxError as restart_exc:
+                    raise SandboxError(
+                        "restore failed: %s (box restart also failed: %s)"
+                        % ((err or out).strip(), restart_exc)
+                    ) from restart_exc
             raise SandboxError("restore failed: %s" % (err or out).strip())
         if was_running:
-            _incus(["start", container], timeout=180)
-            try:
-                _ensure_box_workspace(defn)
-            except SandboxError:
-                pass
+            _ensure_box_started(defn)
         return {"snapshots": _snapshots(container), "restored": name}
     raise SandboxError("unknown snapshot action: %s" % action)
 
@@ -327,7 +329,7 @@ def rpc_agent_import_host(params):
     agent_id = str(params.get("id", "")).strip()
     defn = _get_def(agent_id)
     container = defn["container"]
-    _ensure_started(container)
+    _ensure_box_started(defn)
     rel = defn.get("host_config") or ""
     if not rel or agent_id not in ("hermes", "openclaw"):
         raise SandboxError("%s has no host config to import" % defn.get("name", agent_id))

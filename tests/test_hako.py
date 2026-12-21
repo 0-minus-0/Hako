@@ -563,22 +563,27 @@ class WorkspaceTests(unittest.TestCase):
         )
         for wrong in wrong_devices:
             calls = []
+            states = [
+                {"exists": True, "status": "running", "devices": {"workspace": wrong}},
+                {"exists": True, "status": "running", "devices": {}},
+            ]
 
             def fake_incus(args, timeout=120, input_text=None, binary=False):
                 calls.append(args)
                 return 0, "", ""
 
             with self.subTest(wrong=wrong), \
-                 mock.patch.object(hako_containers, "_container_state", return_value={
-                     "exists": True, "status": "running", "devices": {"workspace": wrong},
-                 }), mock.patch.object(hako_containers, "_incus", side_effect=fake_incus), \
+                 mock.patch.object(hako_containers, "_container_state", side_effect=states), \
+                 mock.patch.object(hako_containers, "_incus", side_effect=fake_incus), \
                  mock.patch.object(hako_containers, "_prepare_workspace"):
                 hako_containers._ensure_workspace_device("hako-demo", "demo")
             self.assertEqual(calls[0], ["config", "device", "remove", "hako-demo", "workspace"])
-            self.assertEqual(calls[1], [
+            self.assertEqual(calls[1][:4], ["exec", "hako-demo", "--", "sh"])
+            self.assertEqual(calls[2], [
                 "config", "device", "add", "hako-demo", "workspace", "disk",
                 "source=" + path, "path=/workspace",
             ])
+            self.assertEqual(len(calls), 3)
 
     def test_workspace_device_matches_without_changes(self):
         path = os.path.join(hako_config.AGENTS_ROOT, "demo")
@@ -797,12 +802,18 @@ class WorkspaceTests(unittest.TestCase):
                      mock.patch.object(hako_containers, "_container_state", return_value={
                          "exists": True, "status": "running", "devices": {},
                      }), \
-                     mock.patch.object(hako_containers, "_incus") as incus, \
+                     mock.patch.object(hako_containers, "_incus", return_value=(0, "", "")) as incus, \
                      mock.patch.object(hako_containers, "_container_root_host_uid", return_value=1000000), \
                      mock.patch.object(hako_containers, "_run", return_value=(1, "", "denied")):
                     with self.assertRaises(hako.SandboxError):
                         hako_containers._ensure_workspace_device("hako-demo", "demo-" + setup)
-                incus.assert_not_called()
+                calls = [call.args[0] for call in incus.call_args_list]
+                if setup == "missing":
+                    self.assertEqual(calls, [])
+                else:
+                    self.assertEqual(len(calls), 1)
+                    self.assertEqual(calls[0][:4], ["exec", "hako-demo", "--", "sh"])
+                self.assertFalse(any("device" in call for call in calls))
                 if os.path.exists(path):
                     self.assertEqual(os.stat(path).st_mode & 0o777, 0o700)
 
@@ -810,18 +821,223 @@ class WorkspaceTests(unittest.TestCase):
         path = os.path.join(hako_config.AGENTS_ROOT, "detach")
         device = {"type": "disk", "path": "/workspace", "source": path}
         calls = []
+        states = [
+            {"exists": True, "status": "running", "devices": {"workspace": device}},
+            {"exists": True, "status": "running", "devices": {"workspace": device}},
+            {"exists": True, "status": "running", "devices": {}},
+        ]
 
         def fake_incus(args, timeout=120, input_text=None, binary=False):
             calls.append(args)
             return 0, "", ""
 
-        with mock.patch.object(hako_containers, "_container_state", return_value={
-            "exists": True, "status": "running", "devices": {"workspace": device},
-        }), mock.patch.object(hako_containers, "_incus", side_effect=fake_incus), \
-             mock.patch.object(hako_containers, "_prepare_workspace", side_effect=hako.SandboxError("bad acl")):
-            with self.assertRaises(hako.SandboxError):
+        with mock.patch.object(hako_containers, "_container_state", side_effect=states), \
+             mock.patch.object(hako_containers, "_incus", side_effect=fake_incus), \
+             mock.patch.object(hako_containers, "_prepare_workspace",
+                               side_effect=hako.SandboxError("bad acl")):
+            with self.assertRaises(hako.SandboxError) as raised:
                 hako_containers._ensure_workspace_device("hako-demo", "detach")
+        self.assertIn("bad acl", str(raised.exception))
+        self.assertEqual(calls[0], ["config", "device", "remove", "hako-demo", "workspace"])
+        self.assertEqual(calls[1][:4], ["exec", "hako-demo", "--", "sh"])
+        self.assertEqual(len(calls), 2)
+
+    def test_workspace_device_remove_is_verified_and_failure_stops_running_box(self):
+        path = os.path.join(hako_config.AGENTS_ROOT, "detach-unverified")
+        device = {"type": "disk", "path": "/workspace", "source": path}
+        calls = []
+        states = [
+            {"exists": True, "status": "running", "devices": {"workspace": device}},
+            {"exists": True, "status": "running", "devices": {"workspace": device}},
+            {"exists": True, "status": "running", "devices": {"workspace": device}},
+            {"exists": True, "status": "running", "devices": {"workspace": device}},
+            {"exists": True, "status": "stopped", "devices": {"workspace": device}},
+        ]
+
+        def fake_incus(args, timeout=120, input_text=None, binary=False):
+            calls.append(args)
+            return 0, "", ""
+
+        with mock.patch.object(hako_containers, "_container_state", side_effect=states), \
+             mock.patch.object(hako_containers, "_incus", side_effect=fake_incus), \
+             mock.patch.object(hako_containers, "_prepare_workspace",
+                               side_effect=hako.SandboxError("bad acl")):
+            with self.assertRaises(hako.SandboxError) as raised:
+                hako_containers._ensure_workspace_device("hako-demo", "detach-unverified")
+        self.assertIn("was stopped", str(raised.exception))
+        self.assertEqual(calls[0], ["config", "device", "remove", "hako-demo", "workspace"])
+        self.assertEqual(calls[1], ["stop", "hako-demo"])
+        self.assertEqual(len(calls), 2)
+
+    def test_workspace_detach_rejects_missing_incus_removal_and_live_mount(self):
+        path = os.path.join(hako_config.AGENTS_ROOT, "mount-check")
+        device = {"type": "disk", "path": "/workspace", "source": path}
+        states = [
+            {"exists": True, "status": "running", "devices": {"workspace": device}},
+            {"exists": True, "status": "running", "devices": {}},
+        ]
+        calls = []
+
+        def fake_incus(args, timeout=120, input_text=None, binary=False):
+            calls.append(args)
+            if args[0] == "exec":
+                return 1, "", ""
+            return 0, "", ""
+
+        with mock.patch.object(hako_containers, "_container_state", side_effect=states), \
+             mock.patch.object(hako_containers, "_incus", side_effect=fake_incus):
+            with self.assertRaises(hako.SandboxError) as raised:
+                hako_containers._detach_workspace_device("hako-demo")
+        self.assertIn("still attached at /workspace", str(raised.exception))
+        self.assertEqual(calls[0], ["config", "device", "remove", "hako-demo", "workspace"])
+        self.assertEqual(calls[1][:4], ["exec", "hako-demo", "--", "sh"])
+        self.assertIn("/proc/self/mountinfo", calls[1][-1])
+        self.assertIn('$5 == "/workspace"', calls[1][-1])
+
+        states = [
+            {"exists": True, "status": "stopped", "devices": {"workspace": device}},
+            {"exists": True, "status": "stopped", "devices": {"workspace": device}},
+        ]
+        calls = []
+        with mock.patch.object(hako_containers, "_container_state", side_effect=states), \
+             mock.patch.object(hako_containers, "_incus", side_effect=fake_incus):
+            with self.assertRaises(hako.SandboxError) as raised:
+                hako_containers._detach_workspace_device("hako-demo", check_mount=False)
+        self.assertIn("still attached to hako-demo after removal", str(raised.exception))
         self.assertEqual(calls, [["config", "device", "remove", "hako-demo", "workspace"]])
+
+    def test_ensure_workspace_device_rejects_inherited_workspace_device(self):
+        path = os.path.join(hako_config.AGENTS_ROOT, "inherited")
+        device = {"type": "disk", "path": "/workspace", "source": path}
+        with mock.patch.object(hako_containers, "_container_state", return_value={
+            "exists": True, "status": "running", "devices": {},
+            "expanded_devices": {"workspace": device},
+        }), mock.patch.object(hako_containers, "_incus") as incus, \
+             mock.patch.object(hako_containers, "_prepare_workspace") as prepare:
+            with self.assertRaises(hako.SandboxError) as raised:
+                hako_containers._ensure_workspace_device("hako-demo", "inherited")
+        self.assertIn("inherited from an Incus profile", str(raised.exception))
+        incus.assert_not_called()
+        prepare.assert_not_called()
+
+    def test_ensure_started_detaches_existing_workspace_before_booting(self):
+        container = "hako-demo"
+        device = {"type": "disk", "path": "/workspace", "source": "/tmp/ws"}
+        calls = []
+        states = [
+            {"exists": True, "status": "stopped", "devices": {"workspace": device}},
+            {"exists": True, "status": "stopped", "devices": {}},
+        ]
+
+        def fake_incus(args, timeout=120, input_text=None, binary=False):
+            calls.append(args)
+            return 0, "", ""
+
+        with mock.patch.object(hako_containers, "_container_state", side_effect=states), \
+             mock.patch.object(hako_containers, "_incus", side_effect=fake_incus):
+            hako_containers._ensure_started(container)
+        self.assertEqual(calls, [
+            ["config", "device", "remove", container, "workspace"],
+            ["start", container],
+        ])
+
+    def test_ensure_started_aborts_before_start_when_detach_unverified(self):
+        container = "hako-demo"
+        device = {"type": "disk", "path": "/workspace", "source": "/tmp/ws"}
+        cases = (
+            ((1, "", "device busy"), [{"exists": True, "status": "stopped", "devices": {"workspace": device}}],
+             [["config", "device", "remove", container, "workspace"]]),
+            ((0, "", ""), [
+                {"exists": True, "status": "stopped", "devices": {"workspace": device}},
+                {"exists": True, "status": "stopped", "devices": {"workspace": device}},
+            ], [["config", "device", "remove", container, "workspace"]]),
+        )
+        for result, states, expected_calls in cases:
+            calls = []
+
+            def fake_incus(args, timeout=120, input_text=None, binary=False,
+                           result=result, calls=calls):
+                calls.append(args)
+                return result
+
+            with self.subTest(result=result), \
+                 mock.patch.object(hako_containers, "_container_state", side_effect=states), \
+                 mock.patch.object(hako_containers, "_incus", side_effect=fake_incus):
+                with self.assertRaises(hako.SandboxError):
+                    hako_containers._ensure_started(container)
+            self.assertEqual(calls, expected_calls)
+            self.assertNotIn(["start", container], calls)
+
+        with mock.patch.object(hako_containers, "_container_state", return_value={
+            "exists": True, "status": "stopped", "devices": {},
+            "expanded_devices": {"workspace": device},
+        }), mock.patch.object(hako_containers, "_incus") as incus:
+            with self.assertRaises(hako.SandboxError):
+                hako_containers._ensure_started(container)
+        incus.assert_not_called()
+
+    def test_ensure_box_started_detaches_before_start_and_reattaches_after_acl_check(self):
+        defn = {"id": "demo", "container": "hako-demo"}
+        path = os.path.join(hako_config.AGENTS_ROOT, "demo")
+        device = {"type": "disk", "path": "/workspace", "source": path}
+        states = [
+            {"exists": True, "status": "stopped"},
+            {"exists": True, "status": "stopped", "devices": {"workspace": device}},
+            {"exists": True, "status": "stopped", "devices": {}},
+            {"exists": True, "status": "running", "devices": {}},
+        ]
+        events = []
+
+        def fake_incus(args, timeout=120, input_text=None, binary=False):
+            events.append(("incus", args))
+            return 0, "", ""
+
+        with mock.patch.object(hako_containers, "_container_state", side_effect=states), \
+             mock.patch.object(hako_containers, "_incus", side_effect=fake_incus), \
+             mock.patch.object(hako_containers, "_prepare_workspace",
+                               side_effect=lambda c, p: events.append(("prepare", c, p))), \
+             mock.patch.object(hako_containers, "_ensure_workspace_link", return_value="present"):
+            got = hako_containers._ensure_box_started(defn)
+        self.assertEqual(got, "hako-demo")
+        self.assertEqual(events[0], ("incus", ["config", "device", "remove", "hako-demo", "workspace"]))
+        self.assertEqual(events[1], ("incus", ["start", "hako-demo"]))
+        self.assertEqual(events[2], ("prepare", "hako-demo", path))
+        self.assertEqual(events[3], ("incus", [
+            "config", "device", "add", "hako-demo", "workspace", "disk",
+            "source=" + path, "path=/workspace",
+        ]))
+
+    def test_ensure_box_started_stops_newly_started_box_when_reconcile_fails(self):
+        defn = {"id": "demo", "container": "hako-demo"}
+        states = [
+            {"exists": True, "status": "stopped"},
+            {"exists": True, "status": "running"},
+        ]
+        calls = []
+
+        def fake_incus(args, timeout=120, input_text=None, binary=False):
+            calls.append(args)
+            return 0, "", ""
+
+        with mock.patch.object(hako_containers, "_container_state", side_effect=states), \
+             mock.patch.object(hako_containers, "_ensure_started"), \
+             mock.patch.object(hako_containers, "_ensure_box_workspace",
+                               side_effect=hako.SandboxError("bad workspace")), \
+             mock.patch.object(hako_containers, "_incus", side_effect=fake_incus):
+            with self.assertRaises(hako.SandboxError):
+                hako_containers._ensure_box_started(defn)
+        self.assertEqual(calls, [["stop", "hako-demo"]])
+
+        calls = []
+        with mock.patch.object(hako_containers, "_container_state", return_value={
+            "exists": True, "status": "running",
+        }), mock.patch.object(hako_containers, "_ensure_started"), \
+             mock.patch.object(hako_containers, "_ensure_box_workspace",
+                               side_effect=hako.SandboxError("bad workspace")), \
+             mock.patch.object(hako_containers, "_incus", side_effect=fake_incus):
+            with self.assertRaises(hako.SandboxError):
+                hako_containers._ensure_box_started(defn)
+        self.assertEqual(calls, [])
 
     def test_required_host_tools_includes_acl_tools_and_no_0777_fallback(self):
         self.assertIn("setfacl", hako_config.REQUIRED_HOST_TOOLS)
@@ -856,6 +1072,41 @@ class WorkspaceTests(unittest.TestCase):
             hako_runtime._attach_cli("empty-demo")
         started.assert_called_once_with(empty)
         self.assertEqual(execvp.call_args.args[1][-1], "cd /workspace && exec bash")
+
+    def test_import_host_and_snapshot_restore_use_workspace_reconciliation(self):
+        defn = {"id": "openclaw", "name": "OpenClaw", "container": "hako-openclaw"}
+        with mock.patch.object(hako_rpc, "_get_def", return_value=defn), \
+             mock.patch.object(hako_rpc, "_ensure_started") as old_start, \
+             mock.patch.object(hako_rpc, "_ensure_box_started") as new_start:
+            with self.assertRaises(hako.SandboxError):
+                hako_rpc.rpc_agent_import_host({"id": "openclaw"})
+        new_start.assert_called_once_with(defn)
+        old_start.assert_not_called()
+
+        calls = []
+
+        def fake_incus(args, timeout=120, input_text=None, binary=False):
+            calls.append(args)
+            return 0, "", ""
+
+        with mock.patch.object(hako_rpc, "_get_def", return_value=defn), \
+             mock.patch.object(hako_rpc, "_container_state", return_value={
+                 "exists": True, "status": "running",
+             }), mock.patch.object(hako_rpc, "_incus", side_effect=fake_incus), \
+             mock.patch.object(hako_rpc, "_ensure_box_started",
+                               side_effect=hako.SandboxError("workspace failed")) as started, \
+             mock.patch.object(hako_rpc, "_snapshots") as snapshots:
+            with self.assertRaises(hako.SandboxError) as raised:
+                hako_rpc.rpc_agent_snapshot({
+                    "id": "openclaw", "action": "restore", "name": "checkpoint-1",
+                })
+        self.assertIn("workspace failed", str(raised.exception))
+        started.assert_called_once_with(defn)
+        snapshots.assert_not_called()
+        self.assertEqual(calls, [
+            ["stop", "hako-openclaw"],
+            ["snapshot", "restore", "hako-openclaw", "checkpoint-1"],
+        ])
 
 
 class SettingsTests(unittest.TestCase):

@@ -113,6 +113,7 @@ def _ensure_container(name, log=None):
         _set_job(detail="Container %s is ready" % name)
         state = _container_state(name)
     elif state["status"] != "running":
+        _detach_workspace_device(name, state, check_mount=False)
         if log:
             log("Starting box %s…" % name)
         _set_job(detail="Starting box %s…" % name)
@@ -128,6 +129,9 @@ def _ensure_started(container):
     if not state["exists"]:
         raise SandboxError("box %s does not exist — box the agent first" % container)
     if state["status"] != "running":
+        # Never boot a stopped box with a previously attached workspace: its
+        # ACLs are unverified and Incus would mount it before Hako reconciles.
+        _detach_workspace_device(container, state, check_mount=False)
         rc, out, err = _incus(["start", container], timeout=300)
         if rc != 0:
             raise SandboxError("failed to start %s: %s" % (container, (err or out).strip()))
@@ -385,6 +389,137 @@ def _workspace_device_matches(device, path):
     )
 
 
+def _workspace_device_entries(state):
+    """Return (local, expanded) workspace device configs from container state."""
+    local = expanded = None
+    if not isinstance(state, dict):
+        return local, expanded
+    devices = state.get("devices")
+    if isinstance(devices, dict):
+        local = devices.get(config.WORKSPACE_DEVICE)
+    expanded_devices = state.get("expanded_devices")
+    if isinstance(expanded_devices, dict):
+        expanded = expanded_devices.get(config.WORKSPACE_DEVICE)
+    return local, expanded
+
+
+def _workspace_mount_present(container):
+    """True only when /workspace is verifiably mounted inside the container."""
+    script = (
+        "if [ ! -r /proc/self/mountinfo ]; then exit 2; fi; "
+        "awk '$5 == \"/workspace\" { found=1 } END { exit(found ? 1 : 0) }' "
+        "/proc/self/mountinfo"
+    )
+    try:
+        rc, out, err = _incus(
+            ["exec", container, "--", "sh", "-c", script], timeout=20
+        )
+    except SandboxError as exc:
+        raise SandboxError(
+            "could not verify /workspace is unmounted in %s: %s" % (container, exc)
+        ) from exc
+    if rc == 0:
+        return False
+    if rc == 1:
+        return True
+    raise SandboxError(
+        "could not verify /workspace is unmounted in %s: %s"
+        % (container, (err or out).strip() or "exit %s" % rc)
+    )
+
+
+def _detach_workspace_device(container, state=None, check_mount=True):
+    """Remove a local workspace device and verify Incus really detached it.
+
+    Returns refreshed container state. Raises when the device is inherited
+    from a profile, removal fails, or the device/live mount remains.
+    """
+    if state is None:
+        state = _container_state(container)
+    local, expanded = _workspace_device_entries(state)
+    if local is None:
+        if expanded is not None:
+            raise SandboxError(
+                "workspace device in %s is inherited from an Incus profile and "
+                "cannot be safely detached" % container
+            )
+        if (check_mount and state.get("status") == "running"
+                and _workspace_mount_present(container)):
+            raise SandboxError(
+                "unexpected /workspace mount is attached in %s without a local "
+                "workspace device" % container
+            )
+        return state
+    try:
+        rc, out, err = _incus(
+            ["config", "device", "remove", container, config.WORKSPACE_DEVICE],
+            timeout=30,
+        )
+    except SandboxError as exc:
+        raise SandboxError(
+            "failed to detach workspace device from %s: %s" % (container, exc)
+        ) from exc
+    if rc != 0:
+        raise SandboxError(
+            "failed to detach workspace device from %s: %s"
+            % (container, (err or out).strip() or "exit %s" % rc)
+        )
+    fresh = _container_state(container)
+    local, expanded = _workspace_device_entries(fresh)
+    if local is not None or expanded is not None:
+        raise SandboxError(
+            "workspace device is still attached to %s after removal" % container
+        )
+    if check_mount and fresh.get("status") == "running":
+        if _workspace_mount_present(container):
+            raise SandboxError(
+                "workspace mount is still attached at /workspace in %s after "
+                "device removal" % container
+            )
+    return fresh
+
+
+def _cleanup_workspace_after_failure(container, original):
+    """Ensure a failed reconciliation leaves no live workspace mount attached."""
+    state = _container_state(container)
+    try:
+        _detach_workspace_device(container, state, check_mount=True)
+        return
+    except SandboxError as cleanup_exc:
+        current = _container_state(container)
+        if current.get("status") == "running":
+            try:
+                rc, out, err = _incus(["stop", container], timeout=180)
+            except SandboxError as stop_exc:
+                raise SandboxError(
+                    "workspace reconciliation failed (%s); workspace could not be "
+                    "verified detached (%s) and stopping %s failed (%s)"
+                    % (original, cleanup_exc, container, stop_exc)
+                ) from original
+            if rc != 0:
+                raise SandboxError(
+                    "workspace reconciliation failed (%s); workspace could not be "
+                    "verified detached (%s) and stopping %s failed: %s"
+                    % (original, cleanup_exc, container,
+                       (err or out).strip() or "exit %s" % rc)
+                ) from original
+            stopped = _container_state(container)
+            if stopped.get("status") == "running":
+                raise SandboxError(
+                    "workspace reconciliation failed (%s); workspace could not be "
+                    "verified detached (%s) and %s is still running"
+                    % (original, cleanup_exc, container)
+                ) from original
+            raise SandboxError(
+                "workspace reconciliation failed (%s); could not detach workspace "
+                "(%s), so %s was stopped" % (original, cleanup_exc, container)
+            ) from original
+        raise SandboxError(
+            "workspace reconciliation failed (%s); could not verify workspace "
+            "detached (%s)" % (original, cleanup_exc)
+        ) from original
+
+
 def _ensure_workspace_device(container, agent_id):
     if not _valid_container(container):
         raise SandboxError("bad container name")
@@ -395,38 +530,40 @@ def _ensure_workspace_device(container, agent_id):
     state = _container_state(container)
     devices = state.get("devices") if isinstance(state.get("devices"), dict) else {}
     existing = devices.get(config.WORKSPACE_DEVICE)
-    if existing is not None and not _workspace_device_matches(existing, path):
-        rc, out, err = _incus(
-            ["config", "device", "remove", container, config.WORKSPACE_DEVICE],
-            timeout=30,
-        )
-        if rc != 0:
-            raise SandboxError("failed to reset workspace device: %s" % (err or out).strip())
+    if existing is None:
+        _, expanded = _workspace_device_entries(state)
+        if expanded is not None:
+            raise SandboxError(
+                "workspace device in %s is inherited from an Incus profile; "
+                "remove it before opening" % container
+            )
+    elif not _workspace_device_matches(existing, path):
+        state = _detach_workspace_device(container, state)
         existing = None
     # Replace/verify scoped ACLs before adding the mount. Stopped containers
     # keep the folder at 0700 and defer container access until start/reconcile.
     try:
         _prepare_workspace(container, path)
-    except SandboxError:
-        if existing is not None:
-            # Do not leave an already-attached workspace mounted with ACLs we
-            # could not verify/replace.
-            try:
-                _incus(
-                    ["config", "device", "remove", container, config.WORKSPACE_DEVICE],
-                    timeout=30,
-                )
-            except SandboxError:
-                pass
+    except SandboxError as exc:
+        _cleanup_workspace_after_failure(container, exc)
         raise
     if existing is None:
-        rc, out, err = _incus(
-            ["config", "device", "add", container, config.WORKSPACE_DEVICE, "disk",
-             "source=" + path, "path=/workspace"],
-            timeout=30,
-        )
+        try:
+            rc, out, err = _incus(
+                ["config", "device", "add", container, config.WORKSPACE_DEVICE, "disk",
+                 "source=" + path, "path=/workspace"],
+                timeout=30,
+            )
+        except SandboxError as exc:
+            _cleanup_workspace_after_failure(container, exc)
+            raise
         if rc != 0:
-            raise SandboxError("failed to share workspace folder: %s" % (err or out).strip())
+            add_exc = SandboxError(
+                "failed to share workspace folder: %s"
+                % ((err or out).strip() or "exit %s" % rc)
+            )
+            _cleanup_workspace_after_failure(container, add_exc)
+            raise add_exc
     return path
 
 
@@ -484,9 +621,22 @@ def _ensure_box_started(defn):
         raise SandboxError("box %s does not exist — box the agent first" % container)
     _require_setfacl()
     _verified_workspace_dir(_workspace_path(agent_id), agent_id)
-    _ensure_started(container)
-    _ensure_box_workspace(defn)
+    was_running = state["status"] == "running"
+    try:
+        _ensure_started(container)
+        _ensure_box_workspace(defn)
+    except SandboxError:
+        if not was_running:
+            # If Hako started the box, do not leave it running when verified
+            # workspace reconciliation failed; return it to the stopped state.
+            try:
+                current = _container_state(container)
+                if current.get("status") == "running":
+                    _incus(["stop", container], timeout=180)
+            except SandboxError:
+                pass
+        raise
     return container
 
 
-__all__ = ['_containers_map', '_container_state', '_wait_ready', '_ensure_container', '_ensure_started', '_container_memory', '_snapshots', '_workspace_path', '_require_setfacl', '_verified_workspace_dir', '_parse_effective_acl', '_verify_workspace_acl', '_container_root_host_uid', '_prepare_workspace', '_workspace_device_matches', '_ensure_workspace_device', '_ensure_workspace_link', '_ensure_box_workspace', '_ensure_box_started']
+__all__ = ['_containers_map', '_container_state', '_wait_ready', '_ensure_container', '_ensure_started', '_container_memory', '_snapshots', '_workspace_path', '_require_setfacl', '_verified_workspace_dir', '_parse_effective_acl', '_verify_workspace_acl', '_container_root_host_uid', '_prepare_workspace', '_workspace_device_matches', '_workspace_device_entries', '_detach_workspace_device', '_cleanup_workspace_after_failure', '_ensure_workspace_device', '_ensure_workspace_link', '_ensure_box_workspace', '_ensure_box_started']
