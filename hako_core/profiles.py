@@ -506,6 +506,7 @@ def _resource_boxes(containers, profiles_by_name):
             "container": container,
             "status": state.get("status", ""),
             "kind": defn.get("type", "tui"),
+            "desktop_access": _desktop_access_enabled(state),
         }
         row.update(info)
         out.append(row)
@@ -620,7 +621,7 @@ def _apply_box_overrides(container, overrides):
     return normalized
 
 
-def _render_profile():
+def _host_gui_specs():
     uid, gid = os.getuid(), os.getgid()
     runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % uid
     wayland = os.environ.get("WAYLAND_DISPLAY") or _detect_wayland(runtime_dir)
@@ -628,6 +629,17 @@ def _render_profile():
     display = os.environ.get("DISPLAY", ":0")
     match = re.search(r":(\d+)", display)
     x11_socket = "/tmp/.X11-unix/X%s" % (match.group(1) if match else "0")
+    return {
+        "uid": uid,
+        "gid": gid,
+        "runtime_dir": runtime_dir,
+        "wayland": wayland,
+        "x11_socket": x11_socket,
+    }
+
+
+def _render_profile():
+    specs = _host_gui_specs()
     with open(config.PROFILE_TEMPLATE, "r", encoding="utf-8") as fh:
         text = fh.read()
     settings = _load_settings()
@@ -637,11 +649,11 @@ def _render_profile():
     if settings.get("max_processes", 0) > 0:
         extra.append('  limits.processes: "%d"' % settings["max_processes"])
     replacements = {
-        "__UID__": str(uid),
-        "__GID__": str(gid),
-        "__RUNTIME_DIR__": runtime_dir,
-        "__WAYLAND_DISPLAY__": wayland,
-        "__X11_SOCKET__": x11_socket,
+        "__UID__": str(specs["uid"]),
+        "__GID__": str(specs["gid"]),
+        "__RUNTIME_DIR__": specs["runtime_dir"],
+        "__WAYLAND_DISPLAY__": specs["wayland"],
+        "__X11_SOCKET__": specs["x11_socket"],
         "__LIMITS_MEMORY__": _format_memory_limit(settings["memory_mib"]),
         "__LIMITS_SWAP__": "true" if settings["swap"] else "false",
         "__LIMITS_EXTRA__": "\n".join(extra),
@@ -715,6 +727,6 @@ __all__ = [
     '_profile_config_items', '_profile_device_items', '_profile_rows',
     '_parse_resource_value', '_box_resource_state', '_parse_override_field', '_resource_boxes',
     '_profile_summary', '_resources_payload', '_apply_box_overrides',
-    '_render_profile', '_profile_exists', '_prepare_profile', '_missing_tools',
+    '_host_gui_specs', '_render_profile', '_profile_exists', '_prepare_profile', '_missing_tools',
     '_incus_available',
 ]

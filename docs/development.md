@@ -167,6 +167,7 @@ All requests: `{"id": "<str>", "method": "<name>", "params": {...}}`.
 | `agent.gateway` | `{id, action: start\|stop\|status}` | `{gateway: bool}` |
 | `agent.snapshot` | `{id, action: list\|create\|restore\|delete, name?}` | `{snapshots: [...]}` |
 | `agent.import_host` | `{id}` | copies host Hermes/OpenClaw config into the box |
+| `agent.desktop_access` | `{id, enabled: true\|false}` | validates box, refreshes profile, adds/removes local opt-in `gpu`/`pulse`/`wayland`/`x11` devices with rollback and host-state verification; returns `{id, desktop_access}` |
 | `agent.pick_icon_file` | `{id}` | Omarchy portal file chooser → validates image source and returns `{path}` (or canceled) without mutating the box |
 | `agent.update_box` | `{id, name, tagline, description, command?, icon_action?: keep\|file\|url\|reset, icon_path?, icon_url?}` | single transactional editor: validates text/command/image, writes custom JSON or built-in `meta/<id>.json` + optional override PNG, rewires launcher once, rolls back on failure |
 | `agent.remove` | `{id}` | removes launcher + container + custom def/meta/runtime/icon/overrides; workspace kept |
@@ -177,7 +178,8 @@ Agent row fields: `id, name, vendor, tagline, description, builtin, container,
 type, kind, kind_label, kind_description, mode, mode_label, badge_label,
 open_label, icon, icon_default, boxed, exists, status, ipv4, configured,
 gateway, mem_anon, mem_file, mem_current, workspace, workspace_exists,
-snapshots, has_host_config, package, command`, plus `resource` for boxed rows
+snapshots, has_host_config, desktop_access, package, command`, plus `resource`
+for boxed rows
 (`{profiles, effective, display, inherited, inherit_display, sources,
 inherit_sources, overrides, has_override, any_override}`). `type` is `tui`,
 `gui` or `empty`. `_box_kind(defn)` derives `kind` (`agent`, `gui_app`,
@@ -392,6 +394,22 @@ container/cloud-init phases.
   checks the executable after `env` prefixes/assignments using
   `_command_executable()`, and `_open_gui()` normalizes leading `VAR=value`
   commands with `_normalize_gui_command()` so they work after `nohup`.
+- **Opt-in desktop access:** `profile/hako-agent.yaml` has no devices.
+  `_host_gui_specs()` supplies uid/gid/runtime/display paths;
+  `_desktop_device_specs()` builds local `gpu`, `pulse`, `wayland` and `x11`
+  device arguments. Per-box local config `user.hako.desktop_access` defaults
+  off. `_set_box_desktop_access(container, enabled)` adds/removes those local
+  devices with rollback and refreshed host-state verification (failures/partial
+  state reported); `_ensure_box_desktop_access()` reconciles before box start
+  and install, removing local devices unless explicitly enabled and rejecting
+  devices inherited from the shared profile. `_agent_row()` and `_resource_boxes()`
+  expose `desktop_access`. `App.qml` `requestSettingsDesktopAccess()` /
+  `applySettingsDesktopAccess()` and `openAgent()` prompt with a confirmation
+  explaining Wayland/X11 window/screen access, shared clipboard, audio and GPU
+  before enabling; `SettingsDialog.qml` shows the opt-in toggle and
+  `DetailDrawer.qml` shows the current state. Tests cover default-off profile,
+  enable/disable/rollback, inherited-device rejection, RPC validation and UI
+  explanation text.
 - **Profiles and resources:** `DEFAULT_SETTINGS` = 4096 MiB RAM, unlimited CPU (0), unlimited processes (0), swap on, autostart off, persisted in `SETTINGS_FILE`; `_validate_settings()` enforces host bounds and `_render_profile()` renders `hako-agent`. `settings.update_profile` writes, calls `_prepare_profile(force=True)`, rolls back the file/profile on Incus failure, and intentionally does not touch per-box overrides. `_profiles_list()` reads all profiles via `incus profile list --format json`; `_profile_rows()` summarizes role (`Hako managed`/`Incus default`/`Other profile`), usage, config items (bounded cloud-init summaries) and devices. `_box_resource_state()` resolves each box's profile chain (`default` → `hako-agent`) and local Incus config from `incus list --format json`, returning `effective`, `display`, `inherited`, `inherit_display`, `sources`, `inherit_sources`, `overrides`, `has_override` and `any_override`; `_profile_summary()` reports counts (boxes/running/overridden/inherited). `_validate_box_override(s)()` validates per-box values (RAM 512..host, CPU 1..host — 0 is invalid local config, processes 64..65536 — 0 would freeze pids, booleans); `_apply_box_overrides()` applies `incus config set <box> key=value` / `unset` and rolls back applied keys on failure. `_resources_payload()` bundles settings/defaults/host/profile/profiles/boxes for `settings.get` and `system.status`. QML state: `settingsOpen`, `settingsTab` (`box`|`defaults`|`profiles`), `settingsBoxId`, `settingsProfileSel`, `settingsMemory/Cpu/Processes/Swap/Autostart`, `settingsBoxMemory/Cpu/Processes/Swap/Autostart`, `settingsBoxOv*`, `settingsError`, `settingsBusy`, `settingsSeq`, plus `resourceBoxes`, `resourceProfiles`, `resourceProfilesError`; helpers `applyResourcePayload()`, `openSettingsDialog()`, `closeSettingsDialog()`, `selectSettingsTab()`, `selectSettingsProfile()`, `initSettingsForms()`, `populateSettingsProfileForm()`, `populateSettingsBoxForm()`, `settingsBox()`, `settingsProfile()`, `settingsBoxInheritSource()`, `settingsBoxChain()`, `resetSettingsDefaults()`, `resetSettingsBoxField()`, `resetSettingsBoxAll()`, `submitSettingsProfile()`, `submitSettingsBox()`, `submitSettingsActive()`. `ui/SettingsDialog.qml` has three tabs (This box / All Hako boxes / Incus profiles), shows inherited vs override sources, uses inherited values on Reset, and switches tabs with Ctrl+1/2/3.
 - **URL icon fetching:** `_validate_icon_url()` accepts only http/https
   (bare domains become https), rejects credentials/whitespace/backslashes and
@@ -424,9 +442,10 @@ container/cloud-init phases.
   universal clipboard sends plain Ctrl+C/V instead of terminal copy/paste.
   `_migrate_terminal_launchers()` rewrites old managed `.desktop` files still
   containing `--app-id=Hako.` on `system.status`. `profile/hako-agent.yaml` and
-  `EMPTY_BOX_PACKAGES` include `wl-clipboard` (for `wl-copy`/`wl-paste` over the
-  Wayland proxy), and `_ensure_clipboard_tools_async()` best-effort installs it
-  into older boxes on first terminal/workbench open.
+  `EMPTY_BOX_PACKAGES` include `wl-clipboard`; on boxes opted in to desktop
+  access, `wl-copy` / `wl-paste` work through the Wayland proxy.
+  `_ensure_clipboard_tools_async()` best-effort installs it into older boxes on
+  first terminal/workbench open.
 
 **No host setup automation:** Hako never runs `sudo` or modifies the host;
 never add a host-setup script, `system.host_setup` RPC, or commands that touch

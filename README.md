@@ -20,6 +20,12 @@ app** from the Arch / Omarchy repositories — launched from your normal app men
 - **One shared folder** — only `~/Agents/<id>` is mounted at `/workspace`
   (also aliased from `/root/workspace` when absent). Everything else in `/root`
   stays private to the box.
+- **Desktop access is opt-in** — boxes start with no display, clipboard, audio
+  or GPU access. For a GUI or audio app, enable it for that box in **Settings →
+  This box** (or confirm when opening a GUI app). Hako explains first that apps
+  will connect to your Wayland/X11 session as your user — screen contents and
+  window control, shared clipboard, audio devices and GPU. Terminal-only agents
+  and Empty boxes do not need it.
 - **Agents** — **Hermes** (TUI) and **OpenClaw** (gateway + Web UI) install
   inside the box with badged launchers. Press `s` for the official setup wizard,
   `o` to open the agent, `g` to start/stop OpenClaw's loopback-only dashboard.
@@ -27,8 +33,9 @@ app** from the Arch / Omarchy repositories — launched from your normal app men
   (git, Node.js, Python, `base-devel`, `yay`, OpenSSH, ripgrep); no agent and
   no wizard, just a root terminal at `/workspace`.
 - **Single app** — search Arch/Omarchy packages as you type, install just that
-  app in its own box, extract its icon and add a badged launcher. GUI apps use
-  the box's Wayland/X11 proxy; terminal apps open in a box terminal.
+  app in its own box, extract its icon and add a badged launcher. Terminal apps
+  open in a box terminal. GUI apps need that box's opt-in desktop access, which
+  Hako explains in a confirmation before enabling.
 - **Edit & tune** — press `e` to edit a box's icon, title, tagline, notes and
   app launch command in one dialog. Press `,` for **Settings**: per-box
   resource overrides, shared `hako-agent` defaults and a read-only view of all

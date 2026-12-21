@@ -23,7 +23,7 @@ An Omarchy shell plugin (`io.github.0-minus-0.hako`, kinds `bar-widget` + `overl
 - Entry points: `App.qml` (overlay controller + `ui/` components), `BarWidget.qml` (bar), `hako.py` (thin CLI/RPC entrypoint over `hako_core/` modules).
 - Plugin IPC target: `io.github.0-minus-0.hako`.
 - Containers: `hako-hermes`, `hako-openclaw`, named `hako-empty-<slug>`, `hako-custom-<slug>` (prefix `hako-`).
-- Profile: `hako-agent` rendered from `profile/hako-agent.yaml` (placeholders `__UID__`, `__GID__`, `__RUNTIME_DIR__`, `__WAYLAND_DISPLAY__`, `__X11_SOCKET__`, `__LIMITS_MEMORY__`, `__LIMITS_SWAP__`, `__LIMITS_EXTRA__`, `__BOOT_AUTOSTART__`), imported automatically by `_prepare_profile()`.
+- Profile: `hako-agent` rendered from `profile/hako-agent.yaml` (placeholders `__WAYLAND_DISPLAY__`, `__X11_SOCKET__`, `__LIMITS_MEMORY__`, `__LIMITS_SWAP__`, `__LIMITS_EXTRA__`, `__BOOT_AUTOSTART__`); imported automatically by `_prepare_profile()`. The shared profile declares **no desktop devices**; opt-in per box via `user.hako.desktop_access` + local `gpu`/`pulse`/`wayland`/`x11` devices (`agent.desktop_access`, `_set_box_desktop_access`, `_ensure_box_desktop_access`) with confirmation explaining display/window/screen, shared clipboard, audio and GPU access before enabling.
 - Image: `images:archlinux/cloud`.
 - Workspace: `~/Agents/<agent>` ↔ `/workspace`, shared with scoped ACLs (`_prepare_workspace`), plus the convenience symlink `/root/workspace -> /workspace`. `~/Agents` and `~/Agents/<agent>` must be real directories owned by the current user directly under the root; symlinks, non-directories and paths resolving outside are rejected, and `setfacl` is required (fail closed, no `0777` fallback). `/workspace` is canonical; `/root/workspace` is created only when absent (never clobbers a real path/other symlink). Workspace device/ACLs/alias are reconciled on install and every Hako open/shell/setup/gateway path (`_ensure_box_started` / `_ensure_box_workspace`); `/root` otherwise holds private container config.
 - State: `~/.local/state/hako/` (`install.log`, `install.full.log`, `settings.json`, `profile.sha256`, `icons.version`, `custom/<id>.json`, `meta/<id>.json`, `runtime/<id>.json`, `icons/<id>.png`, `icons/overrides/<id>-<hash>.png`).
@@ -86,13 +86,14 @@ App.qml ───────┘   (one bridge process per component)      (thre
 | `agent.gateway` | `{id, action: start\|stop\|status}` | `{gateway: bool}` (OpenClaw) |
 | `agent.snapshot` | `{id, action: list\|create\|restore\|delete, name?}` | `{snapshots: [...]}` |
 | `agent.import_host` | `{id}` | copies host `~/.hermes` or `~/.openclaw` config (excluding runtime/code/tools) into `/root` via tar pipe |
+| `agent.desktop_access` | `{id, enabled}` | adds/removes local `gpu`/`pulse`/`wayland`/`x11` devices with host-state verification + rollback and `user.hako.desktop_access`; UI confirms/explains Wayland/X11 window/screen, shared clipboard, audio and GPU scope before enabling |
 | `agent.pick_icon_file` | `{id}` | Omarchy portal file chooser → validates image source, returns `{path}` (or canceled) without mutating the box |
 | `agent.update_box` | `{id, name, tagline, description, command?, icon_action?: keep\|file\|url\|reset, icon_path?, icon_url?}` | single transactional editor: validates text/command/image first, writes custom JSON or built-in `meta/<id>.json` + optional override PNG, rewires launcher once, rolls back metadata/icons/launcher on failure |
 | `agent.remove` | `{id}` | removes launcher (if any) + deletes container; workspace kept; custom/empty def, meta override, runtime file, cached custom icon and icon overrides removed |
 | `install.status` | — | job snapshot |
 | `log.tail` | `{lines}` | `{text}` (clamped 1..1500, redacted) |
 
-Agent row fields: `id, name, vendor, tagline, description, builtin, container, type, kind, kind_label, kind_description, mode, mode_label, badge_label, open_label, icon, icon_default, custom_icon, boxed, exists, status, ipv4, configured, gateway, mem_anon, mem_file, mem_current, workspace, workspace_exists, snapshots, has_host_config, package, command, resource`. `type` is `tui`, `gui` or `empty`; `_box_kind()` is the single source for labels `Agent · TUI`, `Agent · Web UI`, `GUI app`, `TUI app`, `Empty box` plus the plain-language kind description and open hint. `resource` (boxed rows only) mirrors `{profiles, effective, raw, display, sources, inherited, inherit_display, inherit_sources, overrides, has_override, any_override}`.
+Agent row fields: `id, name, vendor, tagline, description, builtin, container, type, kind, kind_label, kind_description, mode, mode_label, badge_label, open_label, icon, icon_default, custom_icon, boxed, exists, status, ipv4, configured, desktop_access, gateway, mem_anon, mem_file, mem_current, workspace, workspace_exists, snapshots, has_host_config, package, command, resource`. `type` is `tui`, `gui` or `empty`; `_box_kind()` is the single source for labels `Agent · TUI`, `Agent · Web UI`, `GUI app`, `TUI app`, `Empty box` plus the plain-language kind description and open hint. `resource` (boxed rows only) mirrors `{profiles, effective, raw, display, sources, inherited, inherit_display, inherit_sources, overrides, has_override, any_override}`.
 
 ## 5. Job model
 
@@ -143,6 +144,7 @@ Verify a real box when touching install/open paths: open the overlay, check the 
 ## 10. Never-do list
 
 - Never add a host setup script or invoke `sudo`/host-mutating commands from the plugin; host setup is manual docs only.
+- Never put desktop proxies (`gpu`, `pulse`, `wayland`, `x11`) in the shared `hako-agent` profile or enable desktop access without an explicit per-box opt-in and confirmation explaining the access scope.
 - No third-party Python packages; no socket API for Incus.
 - No `omarchy.*` plugin id, no symlinks in the plugin folder.
 - Never write host launchers without validating the command and sanitizing metadata first.

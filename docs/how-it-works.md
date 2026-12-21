@@ -79,10 +79,16 @@ The profile gives every container:
   `hako-agent`; edit them under **Settings → All Hako boxes**
   (`settings.update_profile` → `_render_profile` → profile edit). A box with
   local overrides keeps its own values.
-- **GUI / audio proxies** (bound to the current user, never the network):
+- **Desktop access is opt-in (not in the shared profile):** the default
+  `hako-agent` profile contains no display, audio or GPU devices. When you
+  enable desktop session access for one box (after the confirmation explains
+  that apps can see/control windows and screen contents, use the shared
+  clipboard, audio devices and GPU as your user), Hako adds local `gpu`,
+  `pulse`, `wayland` and `x11` devices to that box:
   - Wayland socket → `/mnt/wayland`
   - X11 socket → `/mnt/X0`
   - PulseAudio socket → `/mnt/pulse.sock`
+  Disabling removes those local devices again.
 - **Environment** written to `/etc/profile`: `DISPLAY=:0`,
   `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR=/run/user/1000`, `PULSE_SERVER`, and
   `PATH` including `/root/.local/bin`, `/root/.openclaw/bin` and
@@ -347,9 +353,10 @@ For every non-empty box Hako writes:
 - Terminal windows (box shell, agent TUI, setup and TUI `.desktop` launchers)
   use `TUI.hako.*` app IDs so Hyprland tags them `terminal` and Omarchy's
   `SUPER+C/V` universal clipboard sends terminal copy/paste chords. The
-  profile and Empty box packages include `wl-clipboard` so `wl-copy` /
-  `wl-paste` work inside boxes through the Wayland proxy; older boxes install
-  it best-effort on first terminal open.
+  profile and Empty box packages include `wl-clipboard`; on a box where the
+  user opted in to desktop access, `wl-copy` / `wl-paste` work inside the box
+  through its Wayland proxy. Older boxes install `wl-clipboard` best-effort on
+  first terminal/workbench open.
 
 Hako only deletes desktop files/wrappers that contain its ownership markers.
 On plugin updates the icon version file (`~/.local/state/hako/icons.version`)

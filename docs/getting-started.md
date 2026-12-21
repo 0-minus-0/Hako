@@ -97,6 +97,19 @@ confirmation, or let your AI agent guide you step by step.
 7. **Open or reopen Hako and press Recheck.** Hako imports the `hako-agent`
    profile automatically once Incus is reachable.
 
+## Desktop access is opt-in
+
+Boxes start with **no access** to your display, clipboard, audio or GPU. When a
+box needs GUI or audio support, enable it explicitly:
+
+- **Settings → This box → Enable desktop access…**, or open a GUI app and
+  confirm the prompt.
+- Hako explains the scope before enabling: apps in that box can connect to your
+  Wayland/X11 session as your user, see and control windows and screen contents,
+  use the shared clipboard, play/record audio and access the GPU.
+- Only enable boxes you trust with that access; terminal-only agents and Empty
+  boxes do not need it. You can turn it off again in **Settings → This box**.
+
 ## Install the plugin
 
 ```bash
@@ -165,8 +178,9 @@ For development from a local checkout, copy the repository into
   covers package names and descriptions). Press `Enter` to install the
   highlighted/exact package, or double-click a suggestion. Hako creates
   `hako-custom-<package>`, installs just that package, detects a launch command
-  and icon, and adds a badged launcher. GUI apps open through the box's
-  Wayland/X11 proxy; terminal apps open in a box terminal. Cards and the detail
+  and icon, and adds a badged launcher. GUI apps open through the box's opt-in
+  desktop access (off by default — Hako explains the scope and asks before
+  enabling it); terminal apps open in a box terminal. Cards and the detail
   drawer label the box kind (`Agent · TUI`, `Agent · Web UI`, `GUI app`,
   `TUI app`, `Empty box`), and the detail drawer, Help (`?`) and Edit box
   dialog explain what each type means and how it opens. Because boxes run apps

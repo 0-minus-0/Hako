@@ -117,6 +117,16 @@ _ICON_NAME_RE = re.compile(r"^[A-Za-z0-9_@+.-]{1,80}$")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
+def _desktop_access_enabled(state):
+    """Whether a box explicitly opted in to host desktop proxies."""
+    if not isinstance(state, dict):
+        return False
+    cfg = state.get("config")
+    if not isinstance(cfg, dict):
+        return False
+    return str(cfg.get(config.DESKTOP_ACCESS_KEY, "")).strip().lower() in ("true", "on", "yes", "1")
+
+
 def _valid_id(value):
     return isinstance(value, str) and bool(_ID_RE.match(value)) and ".." not in value
 
@@ -319,4 +329,4 @@ def _stream(cmd, timeout=3600, phase=None):
             return 124
 
 
-__all__ = ['_run', '_incus', '_container_root', '_ensure_state_dirs', '_write_private', '_read_json', '_runtime_get', '_runtime_set', '_ID_RE', '_PKG_RE', '_SNAP_RE', '_CONTAINER_RE', '_SEARCH_RE', '_EMPTY_NAME_RE', '_ICON_NAME_RE', '_ANSI_RE', '_valid_id', '_valid_pkg', '_valid_snapshot', '_valid_search', '_valid_empty_name', '_valid_container', '_slug_for', '_clean_meta', '_ANSI', '_NOISE', '_SECRET_RE', '_strip_ansi', '_redact', '_log_reset', '_append_log', '_log', '_log_full', '_job_lock', '_job', '_set_job', '_job_snapshot', '_steps', '_mark', '_set_active_progress', '_stream']
+__all__ = ['_run', '_incus', '_container_root', '_ensure_state_dirs', '_write_private', '_read_json', '_runtime_get', '_runtime_set', '_desktop_access_enabled', '_ID_RE', '_PKG_RE', '_SNAP_RE', '_CONTAINER_RE', '_SEARCH_RE', '_EMPTY_NAME_RE', '_ICON_NAME_RE', '_ANSI_RE', '_valid_id', '_valid_pkg', '_valid_snapshot', '_valid_search', '_valid_empty_name', '_valid_container', '_slug_for', '_clean_meta', '_ANSI', '_NOISE', '_SECRET_RE', '_strip_ansi', '_redact', '_log_reset', '_append_log', '_log', '_log_full', '_job_lock', '_job', '_set_job', '_job_snapshot', '_steps', '_mark', '_set_active_progress', '_stream']

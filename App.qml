@@ -499,14 +499,54 @@ Item {
     root.dismissedFinished = root.job.finished || 0
   }
 
-  function openAgent(a) {
-    if (!a || a.newBox === true) return
+  function doOpenAgent(a) {
     root.banner = ""
     root.working = a.id === "openclaw" && !a.gateway ? "Waking OpenClaw gateway…" : "Opening " + a.name + "…"
     Rpc.call("agent.open", { id: a.id }, function(err, res) {
       root.working = ""
       if (err) { root.banner = String(err); return }
       root.backgroundWindow()
+    })
+  }
+
+  function openAgent(a) {
+    if (!a || a.newBox === true) return
+    if (a.type === "gui" && a.id !== "openclaw" && a.desktop_access !== true) {
+      root.askConfirm("Desktop session access is off for " + a.name + ".\nOpening this GUI app requires enabling desktop access for this box. Apps inside will then connect to your Wayland/X11 displays, shared clipboard, audio devices and GPU as your user — they can see and control windows and screen contents. Only continue for apps you trust.",
+        "Enable and open", function() {
+          root.working = "Enabling desktop access for " + a.name + "…"
+          Rpc.call("agent.desktop_access", { id: a.id, enabled: true }, function(err, res) {
+            root.working = ""
+            if (err) { root.banner = String(err); return }
+            root.refreshAll()
+            root.refreshAgents()
+            root.doOpenAgent(a)
+          })
+        })
+      return
+    }
+    root.doOpenAgent(a)
+  }
+
+  function requestSettingsDesktopAccess() {
+    var b = root.settingsBox()
+    if (!b) { root.settingsError = "Select a boxed card first"; return }
+    if (b.desktop_access === true) {
+      root.applySettingsDesktopAccess(b.id, false)
+      return
+    }
+    root.askConfirm("Enable desktop session access for " + b.name + "?\nApps in this box will connect to your Wayland and X11 displays, shared clipboard, audio devices and GPU as your user — they can see and control windows and screen contents. Only enable this for boxes that need a GUI or audio.\n\nYou can turn it off again in Settings.",
+      "Enable desktop access", function() { root.applySettingsDesktopAccess(b.id, true) })
+  }
+
+  function applySettingsDesktopAccess(id, enabled) {
+    root.settingsError = ""
+    root.settingsBusy = enabled ? "Enabling desktop access…" : "Disabling desktop access…"
+    Rpc.call("agent.desktop_access", { id: id, enabled: enabled }, function(err, res) {
+      root.settingsBusy = ""
+      if (err) { root.settingsError = String(err); root.banner = String(err); return }
+      root.refreshAll()
+      root.refreshAgents()
     })
   }
 

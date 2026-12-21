@@ -282,8 +282,9 @@ first line).
   ```bash
   incus exec <box> -- bash -lc 'command -v wl-paste || pacman -S --needed wl-clipboard'
   ```
-  Then `wl-paste` inside the box reads the host clipboard and `wl-copy` writes
-  to it through the Wayland proxy (for example
+  Then, for a box with **desktop access enabled** (off by default), `wl-paste`
+  inside the box reads the host clipboard and `wl-copy` writes to it through the
+  box's opt-in Wayland proxy (for example
   `printf test | incus exec <box> -- wl-copy`).
 
 ## Editing a box (icon, title and notes)
@@ -383,17 +384,22 @@ first line).
   chain. Only `hako-agent` defaults and per-box local overrides are editable
   from Hako; other profiles are read-only. Invalid values show an inline error
   and leave the profile or box unchanged. Security isolation keys are fixed.
-- **Single GUI app does not appear** — open its launcher again, then inspect
-  output inside the box:
+- **Single GUI app does not appear or desktop access is off** — boxes have no
+  display/audio/GPU access by default. Enable **Settings → This box → Enable
+  desktop access…** (or confirm when opening the GUI app); Hako explains first
+  that apps in the box can see and control windows and screen contents through
+  Wayland/X11, use the shared clipboard, audio devices and GPU as your user.
+  Only enable trusted boxes; disable it again in Settings. Then open its
+  launcher again and inspect output inside the box:
   `incus exec <box> -- cat /root/.hako/gui.log`. Edit its launch command via
   `e` (for example extra flags a browser needs in a container). Apps that
   explicitly refuse to run as root (such as Zed:
   `Error: Running Zed as root or via sudo is unsupported`) need their
   documented override, for example `ZED_ALLOW_ROOT=true zeditor` (Hako adds
   this automatically for Zed on install and migrates existing custom boxes).
-  The box already proxies Wayland, X11, PulseAudio and the GPU; it does not
-  run a full desktop session, so apps that require desktop portals, a system
-  tray or keyring may need flags or may not work.
+  A box with desktop access enabled proxies Wayland, X11, PulseAudio and the
+  GPU; it does not run a full desktop session, so apps that require desktop
+  portals, a system tray or keyring may need flags or may not work.
 
 ## Resetting Hako state
 

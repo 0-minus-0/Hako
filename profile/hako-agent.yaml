@@ -1,11 +1,12 @@
 # Hako agent box profile — rendered by hako.py before import.
 #
-# Placeholders are replaced with the host user's real ids and socket paths:
-#   __UID__ __GID__ __RUNTIME_DIR__ __WAYLAND_DISPLAY__ __X11_SOCKET__
+# Placeholders are replaced with the host user's real socket paths:
+#   __WAYLAND_DISPLAY__ __X11_SOCKET__ (and unused legacy id placeholders)
 #
 # Each agent gets its own full system container built from this profile:
-# Arch Linux + Omarchy repo + systemd, with Wayland/X11/Pulse proxies and
-# resource limits from Hako Settings. The agent works as root inside the box.
+# Arch Linux + Omarchy repo + systemd, with resource limits from Hako Settings.
+# Desktop/audio/GPU proxies are opt-in per box (added as local devices), never
+# in this shared default profile. The agent works as root inside the box.
 # Nothing from the host home is mounted except the workspace folder added per
 # container.
 config:
@@ -101,39 +102,4 @@ config:
   limits.memory: __LIMITS_MEMORY__
   limits.memory.swap: "__LIMITS_SWAP__"
 __LIMITS_EXTRA__
-description: "Hako agent box — Arch + Omarchy repo, systemd, root inside, host sealed; Wayland/X11/Pulse proxies"
-devices:
-  gpu:
-    gid: "__GID__"
-    type: gpu
-    uid: "__UID__"
-  pulse:
-    bind: instance
-    connect: unix:__RUNTIME_DIR__/pulse/native
-    gid: "__GID__"
-    listen: unix:/mnt/pulse.sock
-    mode: "0700"
-    security.gid: "__GID__"
-    security.uid: "__UID__"
-    type: proxy
-    uid: "__UID__"
-  wayland:
-    bind: instance
-    connect: unix:__RUNTIME_DIR__/__WAYLAND_DISPLAY__
-    gid: "__GID__"
-    listen: unix:/mnt/wayland
-    mode: "0700"
-    security.gid: "__GID__"
-    security.uid: "__UID__"
-    type: proxy
-    uid: "__UID__"
-  x11:
-    bind: instance
-    connect: unix:__X11_SOCKET__
-    gid: "__GID__"
-    listen: unix:/mnt/X0
-    mode: "0700"
-    security.gid: "__GID__"
-    security.uid: "__UID__"
-    type: proxy
-    uid: "__UID__"
+description: "Hako agent box — Arch + Omarchy repo, systemd, root inside, host sealed; desktop access opt-in per box"

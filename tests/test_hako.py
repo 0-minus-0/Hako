@@ -1248,6 +1248,210 @@ class WorkspaceTests(unittest.TestCase):
         ])
 
 
+class DesktopAccessTests(unittest.TestCase):
+    def setUp(self):
+        self.specs_patch = mock.patch.object(hako_profiles, "_host_gui_specs", return_value={
+            "uid": 1000,
+            "gid": 1000,
+            "runtime_dir": "/run/user/1000",
+            "wayland": "wayland-1",
+            "x11_socket": "/tmp/.X11-unix/X0",
+        })
+        self.specs_patch.start()
+        self.addCleanup(self.specs_patch.stop)
+        self.specs = hako_containers._desktop_device_specs()
+
+    def _state(self, enabled=False, devices=None):
+        devices = devices or {}
+        config = {"user.hako.desktop_access": "true"} if enabled else {}
+        return {
+            "exists": True,
+            "status": "running",
+            "config": config,
+            "devices": devices,
+            "expanded_devices": dict(devices),
+        }
+
+    def _devices(self):
+        out = {}
+        for name, (dtype, opts) in self.specs.items():
+            dev = {"type": dtype}
+            for opt in opts:
+                key, value = opt.split("=", 1)
+                dev[key] = value
+            out[name] = dev
+        return out
+
+    def test_profile_has_no_default_desktop_proxies(self):
+        with open(os.path.join(REPO, "profile", "hako-agent.yaml"), encoding="utf-8") as fh:
+            template = fh.read()
+        self.assertNotIn("devices:", template)
+        self.assertNotIn("type: proxy", template)
+        self.assertNotIn("type: gpu", template)
+        with mock.patch.object(hako_profiles, "_load_settings", return_value=dict(hako.DEFAULT_SETTINGS)):
+            rendered = hako._render_profile()
+        self.assertNotIn("devices:", rendered)
+        self.assertNotIn("type: proxy", rendered)
+        self.assertNotIn("type: gpu", rendered)
+        self.assertIn("desktop access opt-in", rendered)
+
+    def test_desktop_access_enable_adds_devices_and_disable_removes_them(self):
+        calls = []
+
+        def fake_incus(args, timeout=120, input_text=None, binary=False):
+            calls.append(args)
+            return 0, "", ""
+
+        states = [self._state(False, {}), self._state(True, self._devices())]
+        with mock.patch.object(hako_containers, "_container_state", side_effect=states), \
+             mock.patch.object(hako_containers, "_incus", side_effect=fake_incus):
+            self.assertTrue(hako_containers._set_box_desktop_access("hako-demo", True))
+        add_calls = calls[:-1]
+        self.assertEqual([call[4] for call in add_calls],
+                         ["gpu", "pulse", "wayland", "x11"])
+        for call in add_calls:
+            self.assertEqual(call[:3], ["config", "device", "add"])
+            self.assertEqual(call[3], "hako-demo")
+        wayland_call = next(call for call in add_calls if call[4] == "wayland")
+        self.assertIn("connect=unix:/run/user/1000/wayland-1", wayland_call)
+        x11_call = next(call for call in add_calls if call[4] == "x11")
+        self.assertIn("connect=unix:/tmp/.X11-unix/X0", x11_call)
+        self.assertEqual(calls[-1],
+                         ["config", "set", "hako-demo", "user.hako.desktop_access=true"])
+
+        calls = []
+        states = [self._state(True, self._devices()), self._state(False, {})]
+        with mock.patch.object(hako_containers, "_container_state", side_effect=states), \
+             mock.patch.object(hako_containers, "_incus", side_effect=fake_incus):
+            self.assertFalse(hako_containers._set_box_desktop_access("hako-demo", False))
+        remove_calls = calls[:-1]
+        self.assertEqual([call[4] for call in remove_calls],
+                         ["gpu", "pulse", "wayland", "x11"])
+        for call in remove_calls:
+            self.assertEqual(call[:3], ["config", "device", "remove"])
+        self.assertEqual(calls[-1],
+                         ["config", "unset", "hako-demo", "user.hako.desktop_access"])
+
+    def test_desktop_access_enable_is_idempotent_and_rolls_back_on_failure(self):
+        with mock.patch.object(hako_containers, "_container_state",
+                               return_value=self._state(True, self._devices())), \
+             mock.patch.object(hako_containers, "_incus",
+                               side_effect=AssertionError("unexpected incus call")):
+            self.assertTrue(hako_containers._set_box_desktop_access("hako-demo", True))
+
+        calls = []
+
+        def fake_incus(args, timeout=120, input_text=None, binary=False):
+            calls.append(args)
+            if args[:3] == ["config", "device", "add"] and args[4] == "pulse":
+                return 1, "", "pulse add failed"
+            return 0, "", ""
+
+        with mock.patch.object(hako_containers, "_container_state",
+                               return_value=self._state(False, {})), \
+             mock.patch.object(hako_containers, "_incus", side_effect=fake_incus):
+            with self.assertRaises(hako.SandboxError) as raised:
+                hako_containers._set_box_desktop_access("hako-demo", True)
+        self.assertIn("failed to add desktop device pulse", str(raised.exception))
+        self.assertEqual([call[4] for call in calls], ["gpu", "pulse", "gpu"])
+        self.assertEqual(calls[0][:3], ["config", "device", "add"])
+        self.assertEqual(calls[1][:3], ["config", "device", "add"])
+        self.assertEqual(calls[2], ["config", "device", "remove", "hako-demo", "gpu"])
+        self.assertFalse(any(call[:3] == ["config", "set"] for call in calls))
+
+    def test_ensure_box_desktop_access_reconciles_and_rejects_inherited(self):
+        with mock.patch.object(hako_containers, "_incus") as incus:
+            self.assertFalse(hako_containers._ensure_box_desktop_access(
+                "hako-demo", self._state(False, {})))
+        incus.assert_not_called()
+
+        with mock.patch.object(hako_containers, "_set_box_desktop_access",
+                               return_value=True) as setter:
+            self.assertTrue(hako_containers._ensure_box_desktop_access(
+                "hako-demo", self._state(True, {})))
+        setter.assert_called_once_with("hako-demo", True)
+
+        with mock.patch.object(hako_containers, "_set_box_desktop_access",
+                               return_value=False) as setter:
+            self.assertFalse(hako_containers._ensure_box_desktop_access(
+                "hako-demo", self._state(False, self._devices())))
+        setter.assert_called_once_with("hako-demo", False)
+
+        inherited = self._state(False, {})
+        inherited["expanded_devices"] = {"wayland": self._devices()["wayland"]}
+        with self.assertRaises(hako.SandboxError) as raised:
+            hako_containers._ensure_box_desktop_access("hako-demo", inherited)
+        self.assertIn("inherited from the hako-agent profile", str(raised.exception))
+
+    def test_desktop_access_rpc_and_ui_explain_opt_in(self):
+        defn = {"id": "demo", "name": "Demo", "container": "hako-demo"}
+        with mock.patch.object(hako_rpc, "_get_def", return_value=defn), \
+             mock.patch.object(hako_rpc, "_container_state", return_value={"exists": True}), \
+             mock.patch.object(hako_rpc, "_prepare_profile") as prepare, \
+             mock.patch.object(hako_rpc, "_set_box_desktop_access", return_value=True) as setter:
+            res = hako_rpc.rpc_agent_desktop_access({"id": "demo", "enabled": True})
+        self.assertEqual(res, {"id": "demo", "desktop_access": True})
+        prepare.assert_called_once_with()
+        setter.assert_called_once_with("hako-demo", True)
+        with mock.patch.object(hako_rpc, "_get_def", return_value=defn), \
+             mock.patch.object(hako_rpc, "_container_state", return_value={"exists": True}), \
+             mock.patch.object(hako_rpc, "_prepare_profile"), \
+             mock.patch.object(hako_rpc, "_set_box_desktop_access") as setter:
+            with self.assertRaises(hako.SandboxError):
+                hako_rpc.rpc_agent_desktop_access({"id": "demo", "enabled": "yes"})
+        setter.assert_not_called()
+        self.assertIn("agent.desktop_access", hako_rpc._METHODS)
+        self.assertTrue(hako_containers._desktop_access_enabled(
+            self._state(True, self._devices())))
+
+        with open(os.path.join(REPO, "App.qml"), encoding="utf-8") as fh:
+            app_qml = fh.read()
+        with open(os.path.join(REPO, "ui", "SettingsDialog.qml"), encoding="utf-8") as fh:
+            settings_qml = fh.read()
+        for text in ("Wayland and X11 displays", "shared clipboard", "audio devices and GPU",
+                     "Only enable this for boxes that need a GUI or audio",
+                     "requestSettingsDesktopAccess", "applySettingsDesktopAccess"):
+            self.assertIn(text, app_qml)
+        self.assertIn("Desktop session access — opt-in", settings_qml)
+        self.assertIn("Off by default", settings_qml)
+        self.assertIn("Enable desktop access…", settings_qml)
+        for rel in ("README.md", "docs/security.md", "docs/getting-started.md",
+                    "docs/troubleshooting.md", "skills/hako/SKILL.md"):
+            with open(os.path.join(REPO, rel), encoding="utf-8") as fh:
+                doc = fh.read()
+            self.assertIn("opt-in", doc, rel)
+            self.assertIn("clipboard", doc, rel)
+            self.assertIn("GPU", doc, rel)
+
+    def test_ensure_box_started_reconciles_desktop_access_before_start(self):
+        defn = {"id": "demo", "container": "hako-demo"}
+        events = []
+
+        def fake_desktop(container, state=None):
+            events.append(("desktop", container))
+            return False
+
+        def fake_started(container):
+            events.append(("start", container))
+
+        with mock.patch.object(hako_containers, "_container_state", return_value={
+            "exists": True, "status": "stopped", "config": {}, "devices": {},
+        }), mock.patch.object(hako_containers, "_verified_workspace_dir"), \
+             mock.patch.object(hako_containers, "_require_setfacl"), \
+             mock.patch.object(hako_containers, "_ensure_box_desktop_access",
+                               side_effect=fake_desktop), \
+             mock.patch.object(hako_containers, "_ensure_started", side_effect=fake_started), \
+             mock.patch.object(hako_containers, "_ensure_box_workspace",
+                               side_effect=lambda d: events.append(("workspace", d["id"]))):
+            got = hako_containers._ensure_box_started(defn)
+        self.assertEqual(got, "hako-demo")
+        self.assertEqual(events, [
+            ("desktop", "hako-demo"),
+            ("start", "hako-demo"),
+            ("workspace", "demo"),
+        ])
+
+
 class SettingsTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

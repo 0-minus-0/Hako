@@ -174,11 +174,17 @@ first.
   the host folder, Incus `workspace` device (`source`/`path`), ACLs while
   running, and the `/root/workspace` alias. Raw `incus exec` starts in `/root`
   by Incus default; use `incus exec --cwd /workspace <box> -- bash` manually.
+- **Desktop access is off by default.** For GUI/audio apps, the owner enables
+  **Settings → This box → Enable desktop access…** (or confirms when opening a
+  GUI app). Hako explains that apps in the box can then connect to the host
+  Wayland/X11 session as the user — see/control windows and screen contents,
+  shared clipboard, audio and GPU. Only enable boxes that need it and are
+  trusted; terminal-only agents do not.
 - **Clipboard:** box terminals use `TUI.hako.*` app IDs so Hyprland tags them
   as terminals and Omarchy's universal clipboard (`SUPER+C` / `SUPER+V`, or
-  `Ctrl+Shift+C/V` directly) works with the host. Every box also has
-  `wl-clipboard`, so `wl-copy` / `wl-paste` work inside the box through the
-  Wayland proxy.
+  `Ctrl+Shift+C/V` directly) works with the host. A box with desktop access
+  enabled also has `wl-clipboard`, so `wl-copy` / `wl-paste` work through its
+  opt-in Wayland proxy.
 
 ### Editing a box: icon, title, notes and command
 

@@ -405,6 +405,7 @@ def _agent_row(defn, containers):
         "workspace": workspace,
         "workspace_exists": os.path.isdir(workspace) and not os.path.islink(workspace),
         "snapshots": [],
+        "desktop_access": _desktop_access_enabled(state),
         "has_host_config": _has_host_config(defn),
         "package": defn.get("package", ""),
         "command": defn.get("command", ""),

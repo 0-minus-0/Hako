@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.7 — 2026-12-21
+
+### Security
+- **Desktop session access is now opt-in per box (off by default).** Removed `gpu`, `pulse`, `wayland` and `x11` devices from the shared `hako-agent` profile, so terminal-only agents and Empty boxes no longer receive host display, clipboard, audio or GPU devices. Enabling desktop access adds those devices as local box devices only after an explicit per-box opt-in (`user.hako.desktop_access`) and a confirmation explaining that apps can connect to the host Wayland/X11 session as the user — seeing/controlling windows and screen contents, using the shared clipboard, audio devices and GPU.
+- Added `agent.desktop_access` RPC with rollback/verification; `_ensure_box_desktop_access()` reconciles devices before start/install and rejects devices inherited from the shared profile. Added **Settings → This box → Enable desktop access…**, a GUI-open confirmation prompt when desktop access is off, and desktop-access status in the detail drawer. Docs and agent skill updated.
+
 ## 1.2.6 — 2026-12-21
 
 ### Removed

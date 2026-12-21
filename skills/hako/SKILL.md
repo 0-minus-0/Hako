@@ -25,6 +25,14 @@ Repository: <https://github.com/0-minus-0/Hako>
 - **Do not weaken isolation** to fix a problem: no privileged containers, no
   host-home mounts, no `security.privileged=true`, no disabling idmap/AppArmor,
   no exposing the OpenClaw dashboard beyond `127.0.0.1`.
+- **Desktop access is opt-in and off by default.** Do not tell a user a box
+  already exposes display/clipboard/audio/GPU access and never enable it for
+  them. For GUI/audio apps, explain that enabling desktop session access lets
+  apps in that box connect to the host Wayland/X11 session as the user (see and
+  control windows and screen contents, shared clipboard, audio devices and
+  GPU), get explicit user confirmation, then use **Settings → This box → Enable
+  desktop access…** or the GUI-open prompt. Terminal-only agents need no desktop
+  access.
 - **No passwordless sudo/sudoers entries**, no download-pipe-shell installers,
   and no arbitrary Incus config keys beyond Hako's documented resource limits.
 - **Secrets stay in the box.** Do not ask users to paste API keys into chat,
@@ -55,7 +63,7 @@ Repository: <https://github.com/0-minus-0/Hako>
 | `~/.local/share/applications/hako-<id>.desktop` | Badged launcher (not created for named Empty boxes) |
 | `~/.local/bin/hako-<id>` | Launcher wrapper |
 | `~/.local/share/icons/hako/<id>.png` | Composited launcher icon |
-| Incus profile `hako-agent` | Shared base system, repos, GUI proxies and default limits |
+| Incus profile `hako-agent` | Shared base system, repos, default limits; no desktop proxies |
 | Incus containers `hako-hermes`, `hako-openclaw`, `hako-empty-<slug>`, `hako-custom-<slug>` | Boxes |
 
 ## First diagnostics (read-only)
@@ -239,6 +247,23 @@ setfacl --set="u::rwx,u:$USER:rwx,u:<mapped-uid>:rwx,g::---,m::rwx,o::---" ~/Age
 setfacl -d --set="u::rw-,u:$USER:rw-,u:<mapped-uid>:rw-,g::---,m::rw-,o::---" ~/Agents/<id>
 getfacl -n -p ~/Agents/<id>
 ```
+
+### GUI app will not open / desktop access is off
+
+Boxes have no display, audio or GPU access by default. For GUI/audio apps, have
+the user enable **Settings → This box → Enable desktop access…** or confirm the
+GUI-open prompt. Explain first that apps in the box will connect to the host
+Wayland/X11 session as the user — seeing/controlling windows and screen
+contents, shared clipboard, audio devices and GPU — and only enable boxes they
+trust. Check state with:
+
+```bash
+incus config get <box> user.hako.desktop_access
+incus config device show <box>
+```
+
+Disabling in Settings removes the local `gpu`, `pulse`, `wayland` and `x11`
+devices again. Terminal-only agents and Empty boxes do not need desktop access.
 
 ### Hermes or OpenClaw setup / gateway
 

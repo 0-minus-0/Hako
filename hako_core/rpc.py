@@ -355,6 +355,20 @@ def rpc_agent_import_host(params):
     return {"imported": True, "from": src}
 
 
+def rpc_agent_desktop_access(params):
+    params = params if isinstance(params, dict) else {}
+    agent_id = str(params.get("id", "")).strip()
+    defn = _get_def(agent_id)
+    if not isinstance(params.get("enabled"), bool):
+        raise SandboxError("enabled must be true or false")
+    container = defn["container"]
+    if not _container_state(container)["exists"]:
+        raise SandboxError("box does not exist")
+    _prepare_profile()
+    enabled = _set_box_desktop_access(container, params["enabled"])
+    return {"id": agent_id, "desktop_access": bool(enabled)}
+
+
 def rpc_agent_pick_icon_file(params):
     agent_id = str((params or {}).get("id", "")).strip()
     defn = _get_def(agent_id)
@@ -436,6 +450,7 @@ _METHODS = {
     "agent.gateway": rpc_agent_gateway,
     "agent.snapshot": rpc_agent_snapshot,
     "agent.import_host": rpc_agent_import_host,
+    "agent.desktop_access": rpc_agent_desktop_access,
     "agent.pick_icon_file": rpc_agent_pick_icon_file,
     "agent.update_box": rpc_agent_update_box,
     "agent.remove": rpc_agent_remove,
@@ -445,4 +460,4 @@ _METHODS = {
 }
 
 
-__all__ = ['rpc_ping', '_settings_payload', 'rpc_settings_get', 'rpc_settings_update_profile', 'rpc_settings_update_box', 'rpc_system_status', 'rpc_agents_list', '_begin_job', 'rpc_agent_install', 'rpc_agent_setup', 'rpc_agent_open', 'rpc_agent_open_cli', 'rpc_agent_shell', 'rpc_agent_workspace', 'rpc_packages_search', 'rpc_agent_gateway', 'rpc_agent_snapshot', 'rpc_agent_import_host', 'rpc_agent_pick_icon_file', 'rpc_agent_update_box', 'rpc_agent_remove', 'rpc_install_status', 'rpc_log_tail', '_METHODS']
+__all__ = ['rpc_ping', '_settings_payload', 'rpc_settings_get', 'rpc_settings_update_profile', 'rpc_settings_update_box', 'rpc_system_status', 'rpc_agents_list', '_begin_job', 'rpc_agent_install', 'rpc_agent_setup', 'rpc_agent_open', 'rpc_agent_open_cli', 'rpc_agent_shell', 'rpc_agent_workspace', 'rpc_packages_search', 'rpc_agent_gateway', 'rpc_agent_snapshot', 'rpc_agent_import_host', 'rpc_agent_desktop_access', 'rpc_agent_pick_icon_file', 'rpc_agent_update_box', 'rpc_agent_remove', 'rpc_install_status', 'rpc_log_tail', '_METHODS']

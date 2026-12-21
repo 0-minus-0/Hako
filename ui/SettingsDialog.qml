@@ -32,6 +32,7 @@ Rectangle {
     case "boxSwapReset": return swapReset
     case "boxAutostart": return boxAutostartButton
     case "boxAutostartReset": return autostartReset
+    case "boxDesktopAccess": return desktopAccessButton
     case "boxResetAll": return boxResetAllButton
     case "profileMemory": return profileMemoryField
     case "profileCpu": return profileCpuField
@@ -52,7 +53,7 @@ Rectangle {
     return [
       "boxMemory", "boxMemoryReset", "boxCpu", "boxCpuReset",
       "boxProcesses", "boxProcessesReset", "boxSwap", "boxSwapReset",
-      "boxAutostart", "boxAutostartReset", "boxResetAll",
+      "boxAutostart", "boxAutostartReset", "boxDesktopAccess", "boxResetAll",
       "profileMemory", "profileCpu", "profileProcesses",
       "profileSwap", "profileAutostart", "profileResetDefaults",
       "profiles", "cancel", "boxSave",
@@ -82,7 +83,7 @@ Rectangle {
       raw = [
         "boxMemory", "boxMemoryReset", "boxCpu", "boxCpuReset",
         "boxProcesses", "boxProcessesReset", "boxSwap", "boxSwapReset",
-        "boxAutostart", "boxAutostartReset", "boxResetAll"
+        "boxAutostart", "boxAutostartReset", "boxDesktopAccess", "boxResetAll"
       ]
     } else if (app.settingsTab === "defaults") {
       raw = [
@@ -909,6 +910,60 @@ Rectangle {
                         Qt.callLater(function() { if (app.settingsOpen) settingsDialogRoot.focusControl("boxAutostart") })
                       }
                     }
+                  }
+                }
+              }
+            }
+
+            // Desktop session access (opt-in)
+            Rectangle {
+              width: parent.width
+              height: desktopAccessCol.implicitHeight + Style.space(16)
+              radius: Style.space(8)
+              color: Util.alpha(app.foreground, 0.028)
+              border.width: 1; border.color: app.stroke
+              Column {
+                id: desktopAccessCol
+                anchors.left: parent.left; anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Style.space(10); anchors.rightMargin: Style.space(10)
+                spacing: 5
+                Text {
+                  textFormat: Text.PlainText
+                  text: "Desktop session access — opt-in"
+                  color: app.foreground
+                  font.family: app.fontFamily; font.pixelSize: Style.font.caption; font.bold: true
+                }
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  text: "Off by default. If enabled for this box, apps inside connect to your Wayland/X11 displays, shared clipboard, audio devices and GPU as your user — they can see and control windows and screen contents. Only enable this for boxes that need a GUI or audio."
+                  color: app.dim
+                  font.family: app.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 2)
+                  wrapMode: Text.WordWrap
+                }
+                Row {
+                  width: parent.width; spacing: Style.space(8)
+                  Button {
+                    id: desktopAccessButton
+                    focusable: true
+                    text: (boxInfo && boxInfo.desktop_access === true)
+                      ? "Disable desktop access…" : "Enable desktop access…"
+                    fontFamily: app.fontFamily; fontSize: Style.font.caption
+                    foreground: (boxInfo && boxInfo.desktop_access === true) ? app.urgentColor : app.foreground
+                    bordered: true
+                    enabled: app.settingsBusy === "" && boxInfo !== null
+                    onClicked: app.requestSettingsDesktopAccess()
+                  }
+                  Text {
+                    textFormat: Text.PlainText
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.max(0, parent.width - Style.space(230))
+                    text: (boxInfo && boxInfo.desktop_access === true)
+                      ? "Enabled for this box" : "Off (default)"
+                    color: (boxInfo && boxInfo.desktop_access === true) ? app.warningColor : app.dim
+                    font.family: app.fontFamily; font.pixelSize: Math.max(9, Style.font.caption - 2)
+                    wrapMode: Text.WordWrap
                   }
                 }
               }

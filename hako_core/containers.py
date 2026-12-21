@@ -580,6 +580,231 @@ def _workspace_targets(defn):
     return agent_id, container
 
 
+def _desktop_device_specs():
+    from .profiles import _host_gui_specs
+    specs = _host_gui_specs()
+    uid, gid = str(specs["uid"]), str(specs["gid"])
+    runtime_dir = str(specs["runtime_dir"])
+    proxy_base = [
+        "bind=instance",
+        "mode=0700",
+        "uid=" + uid,
+        "gid=" + gid,
+        "security.uid=" + uid,
+        "security.gid=" + gid,
+    ]
+    return {
+        "gpu": ("gpu", ["uid=" + uid, "gid=" + gid]),
+        "pulse": ("proxy", [
+            "listen=unix:/mnt/pulse.sock",
+            "connect=unix:%s/pulse/native" % runtime_dir,
+        ] + proxy_base),
+        "wayland": ("proxy", [
+            "listen=unix:/mnt/wayland",
+            "connect=unix:%s/%s" % (runtime_dir, specs["wayland"]),
+        ] + proxy_base),
+        "x11": ("proxy", [
+            "listen=unix:/mnt/X0",
+            "connect=unix:%s" % specs["x11_socket"],
+        ] + proxy_base),
+    }
+
+
+def _device_option_map(opts):
+    out = {}
+    for opt in opts:
+        key, value = str(opt).split("=", 1)
+        out[key] = value
+    return out
+
+
+def _desktop_devices_match(state, specs):
+    local = state.get("devices") if isinstance(state.get("devices"), dict) else {}
+    for name, (dtype, opts) in specs.items():
+        dev = local.get(name)
+        if not isinstance(dev, dict) or str(dev.get("type") or "") != dtype:
+            return False
+        for key, value in _device_option_map(opts).items():
+            if str(dev.get(key) or "") != value:
+                return False
+    return True
+
+
+def _local_desktop_device_names(state):
+    local = state.get("devices") if isinstance(state.get("devices"), dict) else {}
+    return [name for name in config.DESKTOP_DEVICE_NAMES if name in local]
+
+
+def _add_local_desktop_device(container, name, dtype, opts):
+    try:
+        rc, out, err = _incus(
+            ["config", "device", "add", container, name, dtype] + list(opts),
+            timeout=30,
+        )
+    except SandboxError as exc:
+        raise SandboxError(
+            "failed to add desktop device %s to %s: %s" % (name, container, exc)
+        ) from exc
+    if rc != 0:
+        raise SandboxError(
+            "failed to add desktop device %s to %s: %s"
+            % (name, container, (err or out).strip() or "exit %s" % rc)
+        )
+
+
+def _set_box_desktop_access(container, enabled):
+    """Explicitly opt a box in or out of host display, audio and GPU access."""
+    state = _container_state(container)
+    if not state.get("exists"):
+        raise SandboxError("box does not exist")
+    specs = _desktop_device_specs()
+    local = state.get("devices") if isinstance(state.get("devices"), dict) else {}
+    if enabled:
+        was_enabled = _desktop_access_enabled(state)
+        if was_enabled and _desktop_devices_match(state, specs):
+            return True
+        added = []
+        removed = []
+        flag_set = False
+        try:
+            for name, (dtype, opts) in specs.items():
+                existing = local.get(name)
+                wanted = _device_option_map(opts)
+                if (isinstance(existing, dict)
+                        and str(existing.get("type") or "") == dtype
+                        and all(str(existing.get(k) or "") == v for k, v in wanted.items())):
+                    continue
+                if name in local:
+                    try:
+                        rc, out, err = _incus(
+                            ["config", "device", "remove", container, name], timeout=30)
+                    except SandboxError as exc:
+                        raise SandboxError(
+                            "failed to replace desktop device %s on %s: %s"
+                            % (name, container, exc)
+                        ) from exc
+                    if rc != 0:
+                        raise SandboxError(
+                            "failed to replace desktop device %s on %s: %s"
+                            % (name, container, (err or out).strip() or "exit %s" % rc)
+                        )
+                    removed.append((name, existing))
+                _add_local_desktop_device(container, name, dtype, opts)
+                added.append(name)
+            if not was_enabled:
+                try:
+                    rc, out, err = _incus(
+                        ["config", "set", container, "%s=true" % config.DESKTOP_ACCESS_KEY],
+                        timeout=30,
+                    )
+                except SandboxError as exc:
+                    raise SandboxError(
+                        "failed to enable desktop access on %s: %s" % (container, exc)
+                    ) from exc
+                if rc != 0:
+                    raise SandboxError(
+                        "failed to enable desktop access on %s: %s"
+                        % (container, (err or out).strip() or "exit %s" % rc)
+                    )
+                flag_set = True
+            fresh = _container_state(container)
+            if not _desktop_access_enabled(fresh) or not _desktop_devices_match(fresh, specs):
+                raise SandboxError("desktop access could not be verified on %s" % container)
+            return True
+        except SandboxError:
+            for name in added:
+                try:
+                    _incus(["config", "device", "remove", container, name], timeout=30)
+                except SandboxError:
+                    pass
+            for name, old in removed:
+                if isinstance(old, dict):
+                    old_opts = ["%s=%s" % (k, v) for k, v in old.items() if k != "type"]
+                    try:
+                        _incus(["config", "device", "add", container, name,
+                                str(old.get("type") or "")] + old_opts, timeout=30)
+                    except SandboxError:
+                        pass
+            if flag_set:
+                try:
+                    _incus(["config", "unset", container, config.DESKTOP_ACCESS_KEY], timeout=30)
+                except SandboxError:
+                    pass
+            raise
+    try:
+        for name in config.DESKTOP_DEVICE_NAMES:
+            if name not in local:
+                continue
+            try:
+                rc, out, err = _incus(
+                    ["config", "device", "remove", container, name], timeout=30)
+            except SandboxError as exc:
+                raise SandboxError(
+                    "failed to remove desktop device %s from %s: %s" % (name, container, exc)
+                ) from exc
+            if rc != 0:
+                raise SandboxError(
+                    "failed to remove desktop device %s from %s: %s"
+                    % (name, container, (err or out).strip() or "exit %s" % rc)
+                )
+        if _desktop_access_enabled(state):
+            try:
+                rc, out, err = _incus(
+                    ["config", "unset", container, config.DESKTOP_ACCESS_KEY], timeout=30)
+            except SandboxError as exc:
+                raise SandboxError(
+                    "failed to disable desktop access on %s: %s" % (container, exc)
+                ) from exc
+            if rc != 0:
+                raise SandboxError(
+                    "failed to disable desktop access on %s: %s"
+                    % (container, (err or out).strip() or "exit %s" % rc)
+                )
+        fresh = _container_state(container)
+        if _desktop_access_enabled(fresh):
+            raise SandboxError("desktop access flag is still set on %s" % container)
+        if _local_desktop_device_names(fresh):
+            raise SandboxError("desktop devices are still attached to %s" % container)
+        expanded = fresh.get("expanded_devices") if isinstance(fresh.get("expanded_devices"), dict) else {}
+        local_fresh = fresh.get("devices") if isinstance(fresh.get("devices"), dict) else {}
+        inherited = [name for name in config.DESKTOP_DEVICE_NAMES
+                     if name in expanded and name not in local_fresh]
+        if inherited:
+            raise SandboxError(
+                "desktop devices are still inherited from the profile on %s: %s"
+                % (container, ", ".join(inherited))
+            )
+        return False
+    except SandboxError:
+        raise
+
+
+def _ensure_box_desktop_access(container, state=None):
+    """Reconcile desktop devices with the box's explicit opt-in flag."""
+    if state is None:
+        state = _container_state(container)
+    if not state.get("exists"):
+        raise SandboxError("box does not exist")
+    desired = _desktop_access_enabled(state)
+    specs = _desktop_device_specs()
+    if desired:
+        if _desktop_devices_match(state, specs):
+            return True
+        return _set_box_desktop_access(container, True)
+    if _local_desktop_device_names(state):
+        return _set_box_desktop_access(container, False)
+    expanded = state.get("expanded_devices") if isinstance(state.get("expanded_devices"), dict) else {}
+    local = state.get("devices") if isinstance(state.get("devices"), dict) else {}
+    inherited = [name for name in config.DESKTOP_DEVICE_NAMES
+                 if name in expanded and name not in local]
+    if inherited:
+        raise SandboxError(
+            "desktop devices are inherited from the hako-agent profile on %s (%s); "
+            "refresh the profile or restart the box" % (container, ", ".join(inherited))
+        )
+    return False
+
+
 def _ensure_box_workspace(defn):
     """Reconcile the host folder, Incus workspace device, ACLs and /root/workspace alias."""
     agent_id, container = _workspace_targets(defn)
@@ -597,6 +822,7 @@ def _ensure_box_started(defn):
     try:
         _require_setfacl()
         _verified_workspace_dir(_workspace_path(agent_id), agent_id)
+        _ensure_box_desktop_access(container, state)
         _ensure_started(container)
     except SandboxError as exc:
         _cleanup_workspace_after_failure(container, exc)
@@ -605,4 +831,4 @@ def _ensure_box_started(defn):
     return container
 
 
-__all__ = ['_containers_map', '_container_state', '_wait_ready', '_ensure_container', '_ensure_started', '_container_memory', '_snapshots', '_workspace_path', '_require_setfacl', '_verified_workspace_dir', '_parse_effective_acl', '_verify_workspace_acl', '_container_root_host_uid', '_prepare_workspace', '_workspace_device_matches', '_workspace_device_entries', '_confirm_box_stopped', '_detach_workspace_device', '_cleanup_workspace_after_failure', '_ensure_workspace_device', '_ensure_workspace_link', '_ensure_box_workspace', '_ensure_box_started']
+__all__ = ['_containers_map', '_container_state', '_wait_ready', '_ensure_container', '_ensure_started', '_container_memory', '_snapshots', '_workspace_path', '_require_setfacl', '_verified_workspace_dir', '_parse_effective_acl', '_verify_workspace_acl', '_container_root_host_uid', '_prepare_workspace', '_workspace_device_matches', '_workspace_device_entries', '_confirm_box_stopped', '_detach_workspace_device', '_cleanup_workspace_after_failure', '_ensure_workspace_device', '_ensure_workspace_link', '_desktop_device_specs', '_desktop_devices_match', '_set_box_desktop_access', '_ensure_box_desktop_access', '_ensure_box_workspace', '_ensure_box_started']

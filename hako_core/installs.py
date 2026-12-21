@@ -153,6 +153,7 @@ def _do_install(agent_id, params=None):
         _set_job(detail="Preparing container %s…" % container)
         _log("Preparing box %s…" % container)
         _ensure_container(container, log=_log)
+        _ensure_box_desktop_access(container)
         _log("Container %s ready" % container)
         _mark(done="Container: " + container)
         _mark(step=install_step)

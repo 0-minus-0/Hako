@@ -57,7 +57,7 @@ Item {
           { label: "Incus reachable", ok: app.system.incus_ok === true,
             detail: app.system.incus_ok === true ? "" : String(app.system.incus_error || "") },
           { label: "Machine profile ready", ok: app.system.profile_ok === true,
-            detail: app.system.profile_ok === true ? "Arch + Omarchy repo, systemd, GUI proxies" : String(app.system.profile_error || "Imported automatically when Incus is reachable") },
+            detail: app.system.profile_ok === true ? "Arch + Omarchy repo, systemd; desktop access opt-in per box" : String(app.system.profile_error || "Imported automatically when Incus is reachable") },
           { label: "Host tools", ok: app.hostToolsMissing.length === 0,
             detail: app.hostToolsMissing.length === 0 ? "" : "Missing: " + app.hostToolsMissing.join(", ") }
         ]

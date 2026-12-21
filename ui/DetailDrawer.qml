@@ -231,6 +231,14 @@ BorderSurface {
           }
           FactRow {
             app: detailCard.app
+            label: "desktop access"
+            value: app.currentAgent() && app.currentAgent().desktop_access === true
+              ? "enabled · Wayland/X11/audio/GPU" : "off · opt-in in Settings"
+            valueColor: app.currentAgent() && app.currentAgent().desktop_access === true
+              ? app.warningColor : app.dim
+          }
+          FactRow {
+            app: detailCard.app
             visible: app.currentAgent() !== null && app.currentAgent().newBox !== true
               && app.currentAgent().type !== "empty" && String(app.currentAgent().package || "") !== ""
             label: "package"
