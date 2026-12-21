@@ -242,8 +242,7 @@ def rpc_agent_shell(params):
 def rpc_agent_workspace(params):
     agent_id = str(params.get("id", "")).strip()
     defn = _get_def(agent_id)
-    path = _workspace_path(agent_id)
-    os.makedirs(path, exist_ok=True)
+    path = _verified_workspace_dir(_workspace_path(agent_id), agent_id)
     _spawn_detached([config.XDG_OPEN, path])
     return {"path": path}
 

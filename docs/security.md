@@ -38,6 +38,13 @@ Inside the box, the agent **can still**:
 | Network | The box has its own network stack and outbound network access through Incus. OpenClaw's dashboard proxy listens only on `127.0.0.1` on the host. |
 | Kernel | All containers share the host kernel. |
 
+Workspace permissions are scoped: Hako verifies `~/Agents/<id>` is a real
+directory owned by you directly under the real `~/Agents` root (rejecting
+symlinks, non-directories and escapes), requires `setfacl`, and grants access
+only to your host UID and the container root's mapped subordinate UID with
+group/other denied. Missing or failing `setfacl` fails closed — Hako refuses to
+mount/open and leaves new folders at `0700`, never `0777`.
+
 ## Limitations to know
 
 - **Not a virtual machine.** System containers share the Linux kernel with the

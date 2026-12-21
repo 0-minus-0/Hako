@@ -481,11 +481,14 @@ class WorkspaceTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self._saved = hako_config.AGENTS_ROOT
+        self._saved_setfacl = hako_config.SETFACL
         hako_config.AGENTS_ROOT = os.path.join(self.tmp.name, "Agents")
-        os.makedirs(hako_config.AGENTS_ROOT)
+        hako_config.SETFACL = "/usr/bin/setfacl"
+        os.makedirs(hako_config.AGENTS_ROOT, mode=0o700)
 
     def tearDown(self):
         hako_config.AGENTS_ROOT = self._saved
+        hako_config.SETFACL = self._saved_setfacl
         self.tmp.cleanup()
 
     def test_containers_map_keeps_devices(self):
@@ -621,22 +624,23 @@ class WorkspaceTests(unittest.TestCase):
         self.assertFalse(os.path.exists(path))
 
     def test_prepare_workspace_defers_acl_when_container_not_running(self):
-        path = os.path.join(self.tmp.name, "ws-defer")
+        path = os.path.join(hako_config.AGENTS_ROOT, "ws-defer")
         os.makedirs(path)
         os.chmod(path, 0o750)
         with mock.patch.object(hako_config, "SETFACL", "/usr/bin/setfacl"), \
              mock.patch.object(hako_containers, "_container_root_host_uid", return_value=None), \
              mock.patch.object(hako_containers, "_run") as run:
-            hako_containers._prepare_workspace("hako-demo", path)
+            got = hako_containers._prepare_workspace("hako-demo", path)
         run.assert_not_called()
+        self.assertEqual(got, path)
         self.assertEqual(os.stat(path).st_mode & 0o777, 0o750)
 
-    def test_prepare_workspace_applies_acls_when_running(self):
-        path = os.path.join(self.tmp.name, "ws-acl")
+    def test_prepare_workspace_applies_scoped_acls_when_running(self):
+        path = os.path.join(hako_config.AGENTS_ROOT, "ws-acl")
         os.makedirs(path)
         with mock.patch.object(hako_config, "SETFACL", "/usr/bin/setfacl"), \
              mock.patch.object(hako_containers, "_container_root_host_uid", return_value=1000000), \
-             mock.patch.object(hako_containers, "_run") as run:
+             mock.patch.object(hako_containers, "_run", return_value=(0, "", "")) as run:
             hako_containers._prepare_workspace("hako-demo", path)
         self.assertEqual(run.call_count, 2)
         first = run.call_args_list[0].args[0]
@@ -644,8 +648,95 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(first[:2], ["/usr/bin/setfacl", "-m"])
         self.assertIn("u:%d:rwx" % os.getuid(), first[2])
         self.assertIn("u:1000000:rwx", first[2])
+        self.assertIn("g::---", first[2])
+        self.assertIn("o::---", first[2])
         self.assertEqual(second[:3], ["/usr/bin/setfacl", "-d", "-m"])
+        self.assertIn("g::---", second[3])
+        self.assertIn("o::---", second[3])
         self.assertTrue(first[-1] == path and second[-1] == path)
+
+    def test_workspace_dir_is_created_private_and_verified(self):
+        path = os.path.join(hako_config.AGENTS_ROOT, "fresh")
+        got = hako_containers._verified_workspace_dir(path, "fresh")
+        self.assertEqual(got, path)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o700)
+
+    def test_workspace_rejects_symlink_folder_and_outside_paths(self):
+        outside = os.path.join(self.tmp.name, "outside")
+        os.makedirs(outside)
+        link = os.path.join(hako_config.AGENTS_ROOT, "linked")
+        os.symlink(outside, link)
+        nested = os.path.join(hako_config.AGENTS_ROOT, "sub", "nested")
+        with mock.patch.object(hako_containers, "_run") as run:
+            for bad in (link, outside, nested):
+                with self.subTest(path=bad):
+                    with self.assertRaises(hako.SandboxError):
+                        hako_containers._prepare_workspace("hako-demo", bad)
+        run.assert_not_called()
+
+    def test_workspace_rejects_symlinked_agents_root(self):
+        real = os.path.join(self.tmp.name, "real-agents")
+        os.makedirs(real)
+        link = os.path.join(self.tmp.name, "linked-agents")
+        os.symlink(real, link)
+        with mock.patch.object(hako_config, "AGENTS_ROOT", link):
+            with self.assertRaises(hako.SandboxError):
+                hako_containers._verified_workspace_dir(os.path.join(link, "demo"), "demo")
+
+    def test_prepare_workspace_fails_closed_without_setfacl(self):
+        path = os.path.join(hako_config.AGENTS_ROOT, "no-acl")
+        os.makedirs(path, mode=0o700)
+        with mock.patch.object(hako_config, "SETFACL", ""), \
+             mock.patch.object(hako_containers, "_container_root_host_uid", return_value=1000000), \
+             mock.patch.object(hako_containers, "_run") as run:
+            with self.assertRaises(hako.SandboxError):
+                hako_containers._prepare_workspace("hako-demo", path)
+        run.assert_not_called()
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o700)
+
+    def test_prepare_workspace_fails_closed_on_setfacl_error(self):
+        path = os.path.join(hako_config.AGENTS_ROOT, "acl-fail")
+        os.makedirs(path, mode=0o700)
+        with mock.patch.object(hako_config, "SETFACL", "/usr/bin/setfacl"), \
+             mock.patch.object(hako_containers, "_container_root_host_uid", return_value=1000000), \
+             mock.patch.object(hako_containers, "_run", return_value=(1, "", "Operation not permitted")):
+            with self.assertRaises(hako.SandboxError):
+                hako_containers._prepare_workspace("hako-demo", path)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o700)
+
+    def test_prepare_workspace_rejects_privileged_root_mapping(self):
+        path = os.path.join(hako_config.AGENTS_ROOT, "bad-map")
+        os.makedirs(path, mode=0o700)
+        for mapped in (0, os.getuid()):
+            with self.subTest(mapped=mapped), \
+                 mock.patch.object(hako_containers, "_container_root_host_uid", return_value=mapped), \
+                 mock.patch.object(hako_containers, "_run") as run:
+                with self.assertRaises(hako.SandboxError):
+                    hako_containers._prepare_workspace("hako-demo", path)
+            run.assert_not_called()
+
+    def test_workspace_device_not_mounted_when_acl_missing_or_fails(self):
+        for setup in ("missing", "fails"):
+            with self.subTest(setup=setup):
+                path = os.path.join(hako_config.AGENTS_ROOT, "nomount-" + setup)
+                setfacl = "" if setup == "missing" else "/usr/bin/setfacl"
+                with mock.patch.object(hako_config, "SETFACL", setfacl), \
+                     mock.patch.object(hako_containers, "_container_state", return_value={
+                         "exists": True, "status": "running", "devices": {},
+                     }), \
+                     mock.patch.object(hako_containers, "_incus") as incus, \
+                     mock.patch.object(hako_containers, "_container_root_host_uid", return_value=1000000), \
+                     mock.patch.object(hako_containers, "_run", return_value=(1, "", "denied")):
+                    with self.assertRaises(hako.SandboxError):
+                        hako_containers._ensure_workspace_device("hako-demo", "demo-" + setup)
+                incus.assert_not_called()
+                if os.path.exists(path):
+                    self.assertEqual(os.stat(path).st_mode & 0o777, 0o700)
+
+    def test_required_host_tools_includes_setfacl_and_no_0777_fallback(self):
+        self.assertIn("setfacl", hako_config.REQUIRED_HOST_TOOLS)
+        with open(os.path.join(REPO, "hako_core", "containers.py"), encoding="utf-8") as fh:
+            self.assertNotIn("0777", fh.read())
 
     def test_shell_and_open_entrypoints_reconcile_workspace_before_launch(self):
         empty = {"id": "empty-demo", "container": "hako-empty-demo", "name": "Demo", "type": "empty"}

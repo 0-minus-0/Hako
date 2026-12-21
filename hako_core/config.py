@@ -132,7 +132,7 @@ XDG_OPEN = shutil.which("xdg-open") or "/usr/bin/xdg-open"
 SETFACL = shutil.which("setfacl") or ""
 
 
-REQUIRED_HOST_TOOLS = ["incus", "pacman", "magick", "rsvg-convert", "xdg-terminal-exec", "update-desktop-database"]
+REQUIRED_HOST_TOOLS = ["incus", "pacman", "magick", "rsvg-convert", "xdg-terminal-exec", "update-desktop-database", "setfacl"]
 
 
 EMPTY_BOX_PACKAGES = [

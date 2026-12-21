@@ -318,20 +318,26 @@ container/cloud-init phases.
 ## Host wiring and ownership
 
 - **Workspace lifecycle:** `_containers_map()` retains each box's local and
-  expanded `devices` from `incus list --format json`. `_ensure_workspace_device(container, agent_id)`
-  validates ids, creates `~/Agents/<id>`, checks that the local `workspace`
-  device is a `disk` with `path=/workspace` and `source=~/Agents/<id>`, removes
-  and re-adds a mismatched device, and calls `_prepare_workspace()`.
-  `_prepare_workspace()` grants ACLs to the host uid and the host uid mapped to
-  container root while the container is running; if that uid map is
-  unavailable it returns without widening permissions. `0777` is only a
-  fallback when `setfacl` is absent or fails. `_ensure_workspace_link(container)`
+  expanded `devices` from `incus list --format json`.
+  `_ensure_workspace_device(container, agent_id)` validates ids, requires
+  `setfacl`, verifies `~/Agents/<id>` with `_verified_workspace_dir()` (real
+  directory owned by the current user directly under the real `~/Agents` root;
+  rejects symlinks, non-directories and escapes; creates missing folders
+  `0700`), checks that the local `workspace` device is a `disk` with
+  `path=/workspace` and `source=<verified path>`, removes a mismatched device,
+  and calls `_prepare_workspace()` before adding the mount.
+  `_prepare_workspace()` re-verifies the path and applies scoped ACLs to the
+  host uid and the host uid mapped to container root while the container is
+  running; group/other access is denied. If the uid map is unavailable it
+  returns without widening permissions (new folders stay `0700`). Missing
+  `setfacl` or a failed ACL command raises `SandboxError` — there is no `0777`
+  fallback. `_ensure_workspace_link(container)`
   runs an idempotent `sh` check inside the box, creates
   `/root/workspace -> /workspace` only when `/root/workspace` is absent, never
   replaces a real directory/file or different symlink, and returns
   `present|created|blocked|other|error` best-effort. `_ensure_box_started(defn)`
-  creates the host folder before starting, starts the box, and then calls
-  `_ensure_box_workspace(defn)` (device + ACL + alias). Used by install wiring,
+  verifies the host folder and requires `setfacl` before starting, starts the
+  box, and then calls `_ensure_box_workspace(defn)` (device + ACL + alias). Used by install wiring,
   `runtime._attach_cli`, `runtime._open_rpc`, `agent.shell`, `agent.setup`,
   `agent.gateway`; snapshot restore re-reconciles when it restarts a box.
   `/workspace` remains canonical; `/root` is never mounted or moved.

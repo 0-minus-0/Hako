@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.2 — 2026-12-21
+
+### Fixed
+- **Workspace preparation now fails closed**: removed the `0777` fallback when `setfacl` is missing or fails. Scoped ACLs grant only the host UID and the container root's mapped subordinate UID, with group/other access denied; missing/failing `setfacl` raises a clear error and new workspace folders stay `0700`. `setfacl` is now part of `REQUIRED_HOST_TOOLS`, so the setup card reports a missing `acl` package before a box is opened.
+- **Verified workspace source path**: Hako now requires `~/Agents` and `~/Agents/<id>` to be real directories owned by the current user, rejecting symlinks, non-directories and paths that resolve outside `~/Agents`. The verified canonical path is used for scoped ACLs and Incus workspace mounts, and workspace opening uses the same validation.
+
 ## 1.2.1 — 2026-12-20
 
 ### Fixed

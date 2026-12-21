@@ -8,6 +8,7 @@ import re
 import shlex
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -184,6 +185,58 @@ def _workspace_path(agent_id):
     return os.path.join(config.AGENTS_ROOT, agent_id)
 
 
+def _require_setfacl():
+    if not config.SETFACL:
+        raise SandboxError(
+            "setfacl (acl package) is required for shared workspace permissions — "
+            "install acl or run Hako's setup, then reopen the box"
+        )
+    return config.SETFACL
+
+
+def _verified_workspace_dir(path, agent_id=None):
+    """Create/verify a real workspace directory directly beneath ~/Agents.
+
+    Never follows a symlink for ~/Agents or the per-box folder, and checks the
+    resolved path is still inside the resolved workspace root. Returns the
+    canonical path for ACL and Incus device operations.
+    """
+    root = os.path.abspath(config.AGENTS_ROOT)
+    if os.path.islink(root):
+        raise SandboxError("workspace root must be a real directory, not a symlink: %s" % root)
+    try:
+        os.makedirs(root, mode=0o700, exist_ok=True)
+    except OSError as exc:
+        raise SandboxError("could not create workspace root: %s" % exc) from exc
+    root_st = os.lstat(root)
+    if stat.S_ISLNK(root_st.st_mode) or not stat.S_ISDIR(root_st.st_mode):
+        raise SandboxError("workspace root must be a real directory: %s" % root)
+    real_root = os.path.realpath(root)
+
+    path_abs = os.path.abspath(path)
+    name = os.path.basename(path_abs)
+    if os.path.dirname(path_abs) != root or not name or name in (".", "..") or "/" in name or "\\" in name:
+        raise SandboxError("workspace folder must be a direct child of %s" % root)
+    if agent_id is not None and name != agent_id:
+        raise SandboxError("workspace folder does not match agent id: %s" % path_abs)
+    try:
+        os.mkdir(path_abs, 0o700)
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        raise SandboxError("could not create workspace folder: %s" % exc) from exc
+    st = os.lstat(path_abs)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        raise SandboxError("workspace folder must be a real directory, not a symlink: %s" % path_abs)
+    if st.st_uid != os.getuid():
+        raise SandboxError("workspace folder must be owned by the current user: %s" % path_abs)
+    real_path = os.path.realpath(path_abs)
+    expected = os.path.join(real_root, name)
+    if real_path != expected or os.path.commonpath([real_root, real_path]) != real_root:
+        raise SandboxError("workspace folder resolves outside ~/Agents: %s" % path_abs)
+    return real_path
+
+
 def _container_root_host_uid(container):
     """Host uid that container root maps to (from the container's uid_map)."""
     try:
@@ -203,32 +256,41 @@ def _container_root_host_uid(container):
 
 
 def _prepare_workspace(container, path):
-    """Shared folder writable by both the host user and the container's root."""
-    try:
-        os.makedirs(path, exist_ok=True)
-    except OSError as exc:
-        raise SandboxError("could not create workspace folder: %s" % exc) from exc
+    """Apply scoped ACLs to a verified workspace folder; fail closed otherwise."""
+    setfacl = _require_setfacl()
+    path = _verified_workspace_dir(path)
     host_uid = os.getuid()
     root_host_uid = _container_root_host_uid(container)
-    if config.SETFACL:
-        if root_host_uid is None:
-            # Container is stopped or its uid map is unavailable. Leave any
-            # existing permissions/ACLs alone; reapply when it is running.
-            return
+    if root_host_uid is None:
+        # Container is stopped or its uid map is unavailable. Leave any
+        # existing permissions/ACLs alone; reapply when it is running. A new
+        # folder stays at mode 0700 meanwhile.
+        return path
+    if root_host_uid in (0, host_uid):
+        raise SandboxError(
+            "container root does not map to an unprivileged subordinate UID; "
+            "refusing to grant shared workspace access"
+        )
+    commands = (
+        [setfacl, "-m",
+         "u::rwx,u:%d:rwx,u:%d:rwx,g::---,m::rwx,o::---" % (host_uid, root_host_uid),
+         path],
+        [setfacl, "-d", "-m",
+         "u::rw-,u:%d:rw-,u:%d:rw-,g::---,m::rw-,o::---" % (host_uid, root_host_uid),
+         path],
+    )
+    for args in commands:
         try:
-            _run([config.SETFACL, "-m",
-                  "u::rwx,u:%d:rwx,u:%d:rwx,g::rwx,m::rwx,o::---" % (host_uid, root_host_uid),
-                  path], timeout=15)
-            _run([config.SETFACL, "-d", "-m",
-                  "u::rw-,u:%d:rw-,u:%d:rw-,g::rw-,m::rw-,o::---" % (host_uid, root_host_uid),
-                  path], timeout=15)
-            return
-        except SandboxError:
-            pass
-    try:
-        os.chmod(path, 0o777)
-    except OSError:
-        pass
+            rc, out, err = _run(args, timeout=15)
+        except SandboxError as exc:
+            raise SandboxError("could not apply scoped workspace ACLs: %s" % exc) from exc
+        if rc != 0:
+            lines = (err or out or "").strip().splitlines()
+            raise SandboxError(
+                "could not apply scoped workspace ACLs: %s"
+                % (lines[0] if lines else "setfacl failed (exit %s)" % rc)
+            )
+    return path
 
 
 def _workspace_device_matches(device, path):
@@ -246,11 +308,8 @@ def _ensure_workspace_device(container, agent_id):
         raise SandboxError("bad container name")
     if not _valid_id(agent_id):
         raise SandboxError("bad agent id")
-    path = _workspace_path(agent_id)
-    try:
-        os.makedirs(path, exist_ok=True)
-    except OSError as exc:
-        raise SandboxError("could not create workspace folder: %s" % exc) from exc
+    _require_setfacl()
+    path = _verified_workspace_dir(_workspace_path(agent_id), agent_id)
     state = _container_state(container)
     devices = state.get("devices") if isinstance(state.get("devices"), dict) else {}
     existing = devices.get(config.WORKSPACE_DEVICE)
@@ -262,6 +321,9 @@ def _ensure_workspace_device(container, agent_id):
         if rc != 0:
             raise SandboxError("failed to reset workspace device: %s" % (err or out).strip())
         existing = None
+    # Verify scope/ACLs before adding the mount. Stopped containers keep the
+    # folder at 0700 and defer ACLs until start/reconcile.
+    _prepare_workspace(container, path)
     if existing is None:
         rc, out, err = _incus(
             ["config", "device", "add", container, config.WORKSPACE_DEVICE, "disk",
@@ -270,7 +332,6 @@ def _ensure_workspace_device(container, agent_id):
         )
         if rc != 0:
             raise SandboxError("failed to share workspace folder: %s" % (err or out).strip())
-    _prepare_workspace(container, path)
     return path
 
 
@@ -326,14 +387,11 @@ def _ensure_box_started(defn):
     state = _container_state(container)
     if not state["exists"]:
         raise SandboxError("box %s does not exist — box the agent first" % container)
-    path = _workspace_path(agent_id)
-    try:
-        os.makedirs(path, exist_ok=True)
-    except OSError as exc:
-        raise SandboxError("could not create workspace folder: %s" % exc) from exc
+    _require_setfacl()
+    _verified_workspace_dir(_workspace_path(agent_id), agent_id)
     _ensure_started(container)
     _ensure_box_workspace(defn)
     return container
 
 
-__all__ = ['_containers_map', '_container_state', '_wait_ready', '_ensure_container', '_ensure_started', '_container_memory', '_snapshots', '_workspace_path', '_container_root_host_uid', '_prepare_workspace', '_workspace_device_matches', '_ensure_workspace_device', '_ensure_workspace_link', '_ensure_box_workspace', '_ensure_box_started']
+__all__ = ['_containers_map', '_container_state', '_wait_ready', '_ensure_container', '_ensure_started', '_container_memory', '_snapshots', '_workspace_path', '_require_setfacl', '_verified_workspace_dir', '_container_root_host_uid', '_prepare_workspace', '_workspace_device_matches', '_ensure_workspace_device', '_ensure_workspace_link', '_ensure_box_workspace', '_ensure_box_started']

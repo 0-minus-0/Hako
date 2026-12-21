@@ -238,13 +238,16 @@ Each box gets an Incus disk device:
 incus config device add <container> workspace disk source=~/Agents/<agent> path=/workspace
 ```
 
-Hako then applies a default ACL (`setfacl`) granting the host uid and the
-host uid that container root maps to (read from `/proc/self/uid_map` inside the
-container, typically `1000000`) access to the folder and new files. If `setfacl`
-is unavailable, the folder is `chmod 0777`. If the container is stopped or its
-uid map cannot be read, ACL setup is deferred (existing permissions are left
-alone and reapplied when the box is running). Nothing else from the host home
-is mounted into a box.
+Hako first verifies `~/Agents/<agent>` is a real directory owned by the host
+user directly under the real `~/Agents` root — symlinks, non-directories and
+paths resolving outside the root are rejected. It then applies access and
+default ACLs (`setfacl`) granting only the host uid and the host uid that
+container root maps to (read from `/proc/self/uid_map` inside the container,
+typically `1000000`), with group/other denied. `setfacl` is required: if it is
+missing or fails, Hako fails closed and the folder stays `0700` (never `0777`).
+If the container is stopped or its uid map cannot be read, ACL setup is
+deferred (existing permissions are left alone and reapplied when the box is
+running). Nothing else from the host home is mounted into a box.
 
 `/workspace` is the canonical shared path. For tools and file pickers that
 start in `$HOME` (`/root` inside a box), Hako also creates the convenience
@@ -256,10 +259,14 @@ config, keys, histories), and `HOME` is never moved to `/workspace`.
 Hako reconciles the workspace on install and whenever it opens a box (shell,
 setup, TUI/GUI, dashboard, or host launcher via `--attach`/`--open`):
 
-1. Ensure the host folder `~/Agents/<agent>` exists before starting the box.
-2. Verify the Incus `workspace` device is `type=disk`, `source=~/Agents/<agent>`
+1. Verify `~/Agents/<agent>` is a real directory owned by you, directly under
+   the real `~/Agents` root (create it `0700` if missing; reject symlinks and
+   escapes), and require `setfacl`.
+2. Check the Incus `workspace` device is `type=disk`, `source=~/Agents/<agent>`
    and `path=/workspace`; remove and re-add it if it differs.
-3. Reapply ACLs while the container is running.
+3. Apply scoped ACLs (host uid + container root's mapped uid only) while the
+   container is running, before mounting a new/changed workspace; fail closed
+   if ACLs cannot be applied.
 4. Best-effort create `/root/workspace -> /workspace` if that path is free.
 
 Hako's own terminals and agent launches start in `/workspace`; raw

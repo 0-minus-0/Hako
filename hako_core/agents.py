@@ -403,7 +403,7 @@ def _agent_row(defn, containers):
         "mem_file": 0,
         "mem_current": 0,
         "workspace": workspace,
-        "workspace_exists": os.path.isdir(workspace),
+        "workspace_exists": os.path.isdir(workspace) and not os.path.islink(workspace),
         "snapshots": [],
         "has_host_config": _has_host_config(defn),
         "package": defn.get("package", ""),
