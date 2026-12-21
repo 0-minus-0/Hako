@@ -265,22 +265,25 @@ setup, TUI/GUI, dashboard, or host launcher via `--attach`/`--open`):
 1. Verify `~/Agents/<agent>` is a real directory owned by you, directly under
    the real `~/Agents` root (create it `0700` if missing; reject symlinks and
    escapes), and require `setfacl`/`getfacl`.
-2. Before starting a stopped box, detach any existing Incus `workspace`
-   device and verify from fresh state that it is gone, so Incus cannot mount
-   an unverified workspace at boot. A device inherited from an Incus profile
-   is rejected.
+2. Before starting a stopped box, detach any existing local Incus `workspace`
+   device while stopped and confirm from fresh host Incus state that the device
+   is gone and the box remains stopped, so Incus cannot mount an unverified
+   workspace at boot. A device inherited from an Incus profile is rejected.
 3. Check the Incus `workspace` device is `type=disk`, `source=~/Agents/<agent>`
-   and `path=/workspace`; detach and verify removal if it differs. On failure
-   to verify removal, do not start the box.
+   and `path=/workspace`. If it differs on a running box, stop the box and
+   confirm its stopped state from host Incus data, detach and verify removal,
+   then restart before ACL preparation. If any step fails, do not leave the box
+   running with the unverified device.
 4. Replace the complete access/default ACLs (host uid + container root's mapped
    uid only) with `setfacl --set` while the container is running, then verify
    the effective ACL with `getfacl`; fail closed if tools fail or unexpected
    entries remain. When the uid map is unavailable, strip legacy grants and
    keep the folder host-only `0700`.
 5. Attach the `workspace` device only after ACL verification succeeds. If
-   reconciliation fails, verify the device and live `/workspace` mount are
-   absent (stopping the box if needed), and report failures from cleanup
-   instead of hiding them.
+   reconciliation fails, stop a running box and confirm its stopped state from
+   host Incus data, remove any local workspace device and verify absence from
+   refreshed host state (never trusting guest-reported mount state), and report
+   cleanup failures instead of hiding them.
 6. Best-effort create `/root/workspace -> /workspace` if that path is free.
 
 Hako's own terminals and agent launches start in `/workspace`; raw

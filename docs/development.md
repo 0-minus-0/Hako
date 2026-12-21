@@ -325,37 +325,43 @@ container/cloud-init phases.
   rejects symlinks, non-directories and escapes; creates missing folders
   `0700`), checks that the local `workspace` device is a `disk` with
   `path=/workspace` and `source=<verified path>` (rejecting a `workspace`
-  device inherited from a profile), detaches a mismatched device with
-  `_detach_workspace_device()` — which requires a successful
-  `config device remove`, re-reads fresh state to confirm the device is gone
-  from both local and expanded devices, and for a running box checks
-  `/proc/self/mountinfo` inside the box to confirm `/workspace` is not
-  mounted — and calls `_prepare_workspace()` before adding the mount.
-  `_prepare_workspace()` re-verifies the path and replaces the complete
-  access/default ACLs (`setfacl --set`) for the host uid and the host uid
-  mapped to container root only; group/other access is denied. It verifies the
-  effective ACL with `getfacl -n -p` and rejects unexpected named users,
-  groups or masks. If the uid map is unavailable, legacy ACL grants/default
-  entries are removed and the folder is hardened to host-only mode `0700`
-  before attaching. Missing `setfacl`/`getfacl` or any failed ACL command
-  raises `SandboxError` — there is no `0777` fallback. On reconciliation
-  failure with an existing device, `_cleanup_workspace_after_failure()`
-  verifies the device and live mount are absent, raising cleanup failures
-  instead of swallowing them and stopping a running box if removal cannot be
-  verified. When `config device add` fails, cleanup also confirms no partial
-  device remains. `_ensure_workspace_link(container)`
-  runs an idempotent `sh` check inside the box, creates
-  `/root/workspace -> /workspace` only when `/root/workspace` is absent, never
-  replaces a real directory/file or different symlink, and returns
-  `present|created|blocked|other|error` best-effort. `_ensure_box_started(defn)`
-  verifies the host folder and requires `setfacl`/`getfacl` before starting;
-  `_ensure_started()` detaches and verifies removal of any existing workspace
-  device before `incus start` for a stopped box, then `_ensure_box_workspace(defn)`
-  reconciles ACLs and re-adds the device (device + ACL + alias). If
-  reconciliation fails after Hako started the box, it is stopped again. Used
-  by install wiring, `--attach`/`--open`, `agent.open`, `agent.shell`,
-  `agent.setup`, `agent.gateway`, host-config import; snapshot restore
-  re-reconciles through `_ensure_box_started()` without swallowing failures.
+  device inherited from a profile), and routes validation, mismatch repair,
+  ACL preparation, and device-add failures through one cleanup path.
+  `_confirm_box_stopped(container, state)` stops a non-stopped box via Incus,
+  re-reads host container state, and requires status `stopped`.
+  `_detach_workspace_device()` requires that host-confirmed stopped state,
+  removes a local workspace device with `config device remove`, re-reads fresh
+  host state to confirm `workspace` is absent from both local and expanded
+  devices, and requires the box to still be `stopped`; a profile-inherited
+  device is rejected. A mismatched device on a running box is repaired by
+  stopping and confirming stopped, detaching, restarting via `_ensure_started()`,
+  then preparing ACLs and adding the workspace. `_prepare_workspace()`
+  re-verifies the path and replaces the complete access/default ACLs
+  (`setfacl --set`) for the host uid and the host uid mapped to container root
+  only; group/other access is denied. It verifies the effective ACL with
+  `getfacl -n -p` and rejects unexpected named users, groups or masks. If the
+  uid map is unavailable, legacy ACL grants/default entries are removed and the
+  folder is hardened to host-only mode `0700` before attaching. Missing
+  `setfacl`/`getfacl` or any failed ACL command raises `SandboxError` — there
+  is no `0777` fallback. On any reconciliation failure,
+  `_cleanup_workspace_after_failure()` stops a running box and confirms its
+  host-reported stopped state, removes any local workspace device while stopped
+  and verifies its absence from fresh host state, and raises a combined error
+  when stop/removal cannot be verified instead of trusting guest-side mount
+  reports. `_ensure_workspace_link(container)` runs an idempotent `sh` check
+  inside the box, creates `/root/workspace -> /workspace` only when
+  `/root/workspace` is absent, never replaces a real directory/file or
+  different symlink, and returns `present|created|blocked|other|error`
+  best-effort. `_ensure_box_started(defn)` verifies the host folder and
+  requires `setfacl`/`getfacl` before starting; its validation/start failures
+  also route through workspace cleanup, and `_ensure_started()` confirms the
+  stopped state and detaches/verifies any existing workspace device before
+  `incus start`, after which `_ensure_box_workspace(defn)` reconciles ACLs and
+  re-adds the device (device + ACL + alias). If reconciliation fails after Hako
+  started the box, cleanup stops it again and confirms host state. Used by
+  install wiring, `--attach`/`--open`, `agent.open`, `agent.shell`,
+  `agent.setup`, `agent.gateway`, and host-config import; snapshot restore
+  re-reconciles through `_ensure_box_started()` and propagates failures.
   `/workspace` remains canonical; `/root` is never mounted or moved.
 - `_wire_agent(defn)` composites `<icon> + assets/badge.png` into
   `~/.local/share/icons/hako/<id>.png`, writes the wrapper

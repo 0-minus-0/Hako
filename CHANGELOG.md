@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.5 — 2026-12-21
+
+### Fixed
+- **Host-side workspace mount verification**: removed guest-executed `/proc/self/mountinfo` attestation for running boxes. Hako now uses host Incus state only: `_confirm_box_stopped()` stops a non-stopped box and verifies host status `stopped`; `_detach_workspace_device()` only removes a local `workspace` device from a host-confirmed stopped box and verifies from refreshed host state that the device is gone and the box remains stopped.
+- **Every reconciliation failure routes through fail-closed cleanup**: validation, profile-inherited device rejection, mismatched-device repair, ACL preparation, and device add are wrapped in one cleanup path. A running box is stopped and host-confirmed `stopped`, its local workspace device is removed and verified absent while stopped, and cleanup errors are reported as combined failures. Mismatched running boxes are repaired via confirmed stop, verified detach, restart, ACL verification, and add; failures stop the box again. Early `_ensure_box_started()` validation and start failures also trigger cleanup.
+
 ## 1.2.4 — 2026-12-21
 
 ### Fixed

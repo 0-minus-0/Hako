@@ -186,10 +186,13 @@ requires `setfacl`/`getfacl`, verifies the Incus `workspace` device points to
 `~/Agents/<agent>` at `/workspace`, repairs a missing/mismatched device, and
 replaces the complete access/default ACLs while the container is running,
 verifying the effective ACL and rejecting unexpected grants. A stopped box
-with an existing workspace device has that device detached and verified absent
-before `incus start`, then re-added only after ACL verification. If
-reconciliation fails, Hako verifies the workspace device and live `/workspace`
-mount are absent (stopping the box if removal cannot be confirmed) and reports
+with an existing workspace device has that device detached while stopped and
+verified absent from host state before `incus start`, then re-added only after
+ACL verification. A mismatched device on a running box is repaired by stopping
+it, confirming host-reported `stopped`, detaching, restarting, and reconciling.
+If reconciliation fails, Hako stops the box and confirms its stopped state from
+host Incus data, removes any local workspace device and verifies absence from
+fresh host state (never trusting guest-reported mount state), and reports
 cleanup errors. Hako never widens a folder to `0777`: missing/failing ACL tools
 fail closed and the folder stays `0700`; when the container is stopped or its
 mapped UID cannot be read, legacy ACL grants are removed and the folder is kept

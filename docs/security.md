@@ -44,16 +44,20 @@ symlinks, non-directories and escapes), requires `setfacl` and `getfacl`,
 replaces the complete access/default ACLs with access only for your host UID
 and the container root's mapped subordinate UID (group/other denied), and
 verifies the effective ACL rejects unexpected users, groups or masks. Before
-starting a stopped box, Hako detaches any existing `workspace` device and
-confirms from fresh Incus state that it is gone, so the box cannot boot with an
-unverified mount; the device is added back only after ACL verification. When
-reconciliation fails, Hako verifies the device and live `/workspace` mount are
-absent (stopping the box if cleanup cannot be confirmed) and reports any
-failure instead of ignoring it; a `workspace` device inherited from an Incus
-profile is rejected. Missing or failing ACL tools fail closed — Hako refuses
-to mount/open and leaves new folders at `0700`, never `0777`. If the mapped
-container-root UID is unavailable, legacy ACL grants are stripped and the
-folder stays host-only `0700` until the box is running.
+starting a stopped box, Hako detaches any existing local `workspace` device
+while the box is stopped and confirms from fresh host Incus state that the
+device is gone and the box remains stopped, so the box cannot boot with an
+unverified mount; the device is added back only after ACL verification. Any
+workspace reconciliation failure triggers cleanup: a running box is stopped and
+its stopped state is confirmed from host Incus data (the guest is never trusted
+to attest mount state), then any local workspace device is removed while
+stopped and absence is verified from refreshed host state. Cleanup failures
+are reported instead of ignored; a `workspace` device inherited from an Incus
+profile is rejected and cannot be detached locally. Missing or failing ACL
+tools fail closed — Hako refuses to mount/open and leaves new folders at
+`0700`, never `0777`. If the mapped container-root UID is unavailable, legacy
+ACL grants are stripped and the folder stays host-only `0700` until the box is
+running.
 
 ## Limitations to know
 

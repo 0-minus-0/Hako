@@ -206,13 +206,17 @@ reconcile the `workspace` device (`type=disk`, `source=<verified path>`,
 `setfacl --set` (host uid + mapped container root uid only, group/other `---`)
 while running, verify the effective ACL with `getfacl -n -p` (unexpected
 entries rejected), and create the `/root/workspace` alias. Before starting a
-stopped box Hako detaches any existing `workspace` device and verifies it is
-gone, then re-adds it only after ACL verification. If ACL tools are missing or
-fail, Hako fails closed and the folder stays `0700` — never `0777`; no mount is
-added when preparation fails. On reconciliation failure Hako detaches and
-verifies the device and live `/workspace` mount are absent (stopping the box if
-removal cannot be verified) and reports cleanup failures; a profile-inherited
-`workspace` device is rejected. If the mapped root UID is unavailable
+stopped box Hako detaches any existing local `workspace` device while stopped
+and verifies from fresh host Incus state that it is gone and the box remains
+stopped, then re-adds it only after ACL verification. A mismatched device on a
+running box is repaired by stopping it, confirming host-reported `stopped`,
+detaching, restarting, and reconciling. If ACL tools are missing or fail, Hako
+fails closed and the folder stays `0700` — never `0777`; no mount is added when
+preparation fails. On reconciliation failure Hako stops the box and confirms
+its stopped state from host Incus data, removes any local workspace device and
+verifies absence from fresh host state (never trusting guest-reported mount
+state), and reports cleanup failures; a profile-inherited `workspace` device is
+rejected and cannot be detached locally. If the mapped root UID is unavailable
 (container stopped or uid map unreadable), Hako strips legacy ACL and default
 grants and leaves the folder host-only `0700`. If an existing `/root/workspace`
 is a real file/directory or wrong symlink, leave it alone and tell the user;
