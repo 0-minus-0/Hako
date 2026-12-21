@@ -264,11 +264,14 @@ incus config device show <box>
 
 Disabling in Settings removes the owned local `hako-desktop-gpu`,
 `hako-desktop-pulse`, `hako-desktop-wayland` and `hako-desktop-x11` devices
-again; unrelated local devices (including generic `gpu`/`pulse`/`wayland`/`x11`
-devices with different settings) are preserved. Terminal-only agents and Empty
-boxes do not need desktop access. If an enable/disable reports partial cleanup,
-check `incus config device show <box>` and `user.hako.desktop_access` and retry
-disabling; never delete local devices that Hako does not own.
+again; Hako tracks managed names in `user.hako.desktop_devices` so devices are
+still recognized if the session/display endpoints changed. Unrelated local
+devices (including generic `gpu`/`pulse`/`wayland`/`x11` devices with different
+settings) are preserved. Terminal-only agents and Empty boxes do not need
+desktop access. If an enable/disable reports partial cleanup, check
+`incus config device show <box>`, `user.hako.desktop_access` and
+`user.hako.desktop_devices`, then retry disabling; never delete local devices
+that Hako does not own.
 
 ### Hermes or OpenClaw setup / gateway
 

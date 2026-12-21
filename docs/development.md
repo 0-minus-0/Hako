@@ -398,14 +398,19 @@ container/cloud-init phases.
   `_host_gui_specs()` supplies uid/gid/runtime/display paths;
   `_desktop_device_specs()` builds reserved local `hako-desktop-gpu`,
   `hako-desktop-pulse`, `hako-desktop-wayland` and `hako-desktop-x11` device
-  arguments. Per-box local config `user.hako.desktop_access` defaults off.
-  Ownership requires the reserved name plus matching device type and options:
-  unrelated/mismatched local devices are preserved, enabling refuses
-  reserved-name conflicts, and legacy generic names (`gpu`, `pulse`, `wayland`,
-  `x11`) are migrated/removed only when they exactly match the expected spec.
-  `_set_box_desktop_access(container, enabled)` adds/removes owned devices with
-  transactional rollback that checks every command result and reads back host
-  state; if rollback or disable leaves devices/flag behind, it raises an
+  arguments. Per-box local config `user.hako.desktop_access` defaults off and
+  `user.hako.desktop_devices` records the reserved managed device names across
+  upgrades/session changes. A reserved device is owned when tracked (with the
+  expected type) or when its reserved type/stable listen shape matches even if
+  runtime/display endpoints differ; unrelated/mismatched local devices are
+  preserved, enabling refuses reserved-name conflicts, and legacy generic names
+  (`gpu`, `pulse`, `wayland`, `x11`) are migrated/removed only when they exactly
+  match the expected spec.
+  `_set_box_desktop_access(container, enabled)` adds/removes owned devices
+  (replacing stale tracked endpoints), maintains/clears
+  `user.hako.desktop_devices`, and uses transactional rollback that checks every
+  command result and reads back host state including devices, flag and tracking;
+  if rollback or disable leaves devices/flag/tracking behind, it raises an
   explicit partial-cleanup error naming what remains (surfaced in the UI).
   `_ensure_box_desktop_access()` reconciles before box start/install, removing
   owned local devices unless explicitly enabled and rejecting desktop devices

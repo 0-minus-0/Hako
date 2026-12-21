@@ -410,8 +410,11 @@ first line).
   needed, then retry. If enabling/disabling reports `partial cleanup`, Hako
   read back the box state and names the devices or flag still active — retry
   disabling, and inspect with `incus config device show <box>` and
-  `incus config get <box> user.hako.desktop_access`; do not delete devices you
-  did not create for Hako.
+  `incus config get <box> user.hako.desktop_access` and
+  `incus config get <box> user.hako.desktop_devices`; do not delete devices you
+  did not create for Hako. Hako tracks managed device names in
+  `user.hako.desktop_devices` so old-endpoint proxies remain removable after
+  `WAYLAND_DISPLAY`/`DISPLAY`/runtime directory changes.
 
 ## Resetting Hako state
 

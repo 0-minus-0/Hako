@@ -43,9 +43,12 @@ confirming when opening a GUI app with access off) stores an explicit per-box
 flag and attaches reserved local Incus devices (`hako-desktop-gpu`,
 `hako-desktop-pulse`, `hako-desktop-wayland`, `hako-desktop-x11`); Hako removes
 them again when you disable it. Hako only treats a device as its own when the
-reserved name, type and options match the expected spec, preserves unrelated
-local devices, and verifies/read-backs state after a failed opt-in or disable,
-reporting partial cleanup instead of hiding leftover access. The confirmation warns that apps
+reserved name/type/options match the expected spec or the device is recorded
+in the box's `user.hako.desktop_devices` tracking key (so a previously managed
+proxy is still recognized and removed after session/display endpoints change),
+preserves unrelated local devices, and verifies/read-backs devices, flag and
+tracking after a failed opt-in or disable, reporting partial cleanup instead of
+hiding leftover access. The confirmation warns that apps
 inside the box then connect to your Wayland/X11 displays as your user —
 including seeing/controlling windows and screen contents, shared clipboard,
 audio devices and GPU access.

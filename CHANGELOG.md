@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.9 — 2026-12-21
+
+### Security
+- **Tracked desktop devices remain removable after session endpoint changes.** Added per-box local config `user.hako.desktop_devices` recording managed reserved device names. Ownership now recognizes a reserved device when it is tracked with the expected type, or when its reserved type/stable listen shape matches, even if the current host `WAYLAND_DISPLAY`/`DISPLAY`/`XDG_RUNTIME_DIR` endpoints differ. Enabling replaces stale tracked devices with current endpoints, disabling removes them and verifies read-back even across endpoint changes, and tracking config is restored on rollback and verified/cleared on disable. Added regression tests for old-endpoint disable success/partial cleanup, stale-endpoint enable replacement/rollback and tracking write failure rollback (128 tests pass).
+
 ## 1.2.8 — 2026-12-21
 
 ### Security

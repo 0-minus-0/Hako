@@ -89,9 +89,11 @@ The profile gives every container:
   - Wayland socket → `/mnt/wayland`
   - X11 socket → `/mnt/X0`
   - PulseAudio socket → `/mnt/pulse.sock`
-  Disabling removes those local devices again. Hako preserves unrelated local
-  devices and verifies rollback/cleanup from fresh host state, reporting any
-  leftover devices or flag as partial cleanup.
+  Hako records managed device names in `user.hako.desktop_devices` so stale
+  devices are still recognized after session endpoint changes and replaced or
+  removed. Disabling removes those local devices again. Hako preserves
+  unrelated local devices and verifies rollback/cleanup from fresh host state,
+  reporting any leftover devices, flag or tracking as partial cleanup.
 - **Environment** written to `/etc/profile`: `DISPLAY=:0`,
   `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR=/run/user/1000`, `PULSE_SERVER`, and
   `PATH` including `/root/.local/bin`, `/root/.openclaw/bin` and

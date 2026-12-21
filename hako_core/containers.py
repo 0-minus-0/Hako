@@ -657,6 +657,55 @@ def _desktop_device_matches(dev, spec):
     return _device_identity(dev) == expected
 
 
+def _desktop_tracking_value():
+    return ",".join(config.DESKTOP_DEVICE_NAMES)
+
+
+def _config_raw(state, key):
+    cfg = state.get("config") if isinstance(state, dict) else None
+    if not isinstance(cfg, dict) or key not in cfg:
+        return None
+    return str(cfg.get(key) if cfg.get(key) is not None else "")
+
+
+def _tracked_desktop_device_names(state):
+    raw = _config_raw(state, config.DESKTOP_DEVICES_KEY)
+    if not raw:
+        return []
+    names = []
+    for part in raw.split(","):
+        name = part.strip()
+        if name in config.DESKTOP_DEVICE_NAMES and name not in names:
+            names.append(name)
+    return names
+
+
+def _desktop_device_shape_matches(dev, spec):
+    """Recognize a reserved device even when session endpoints changed."""
+    if not isinstance(dev, dict):
+        return False
+    dtype, opts = spec
+    if str(dev.get("type") or "") != str(dtype):
+        return False
+    if str(dtype) == "gpu":
+        return True
+    expected = _device_option_map(opts)
+    return str(dev.get("listen") or "") == str(expected.get("listen") or "")
+
+
+def _desktop_managed_device_matches(dev, spec, tracked=False):
+    if _desktop_device_matches(dev, spec):
+        return True
+    if not isinstance(dev, dict):
+        return False
+    dtype, _ = spec
+    if str(dev.get("type") or "") != str(dtype):
+        return False
+    if tracked:
+        return True
+    return _desktop_device_shape_matches(dev, spec)
+
+
 def _desktop_local_devices(state):
     local = state.get("devices") if isinstance(state, dict) else None
     return local if isinstance(local, dict) else {}
@@ -667,13 +716,15 @@ def _desktop_local_ownership(state, specs=None):
     if specs is None:
         specs = _desktop_device_specs()
     local = _desktop_local_devices(state)
+    tracked = set(_tracked_desktop_device_names(state))
     owned = []
     conflicts = []
     for name in config.DESKTOP_DEVICE_NAMES:
         if name not in local:
             continue
         spec = specs.get(name)
-        if spec and _desktop_device_matches(local[name], spec):
+        if spec and _desktop_managed_device_matches(
+                local[name], spec, tracked=name in tracked):
             owned.append(name)
         else:
             conflicts.append(name)
@@ -753,7 +804,8 @@ def _restore_local_device(container, name, dev):
 
 
 def _rollback_enable_desktop(container, before_state, attempted_adds,
-                             removed_devices, flag_attempted):
+                             removed_devices, flag_attempted,
+                             tracking_attempted):
     action_errors = []
     for name in attempted_adds:
         ok, detail = _incus_result(["config", "device", "remove", container, name])
@@ -763,18 +815,28 @@ def _rollback_enable_desktop(container, before_state, attempted_adds,
         ok, detail = _restore_local_device(container, name, old)
         if not ok:
             action_errors.append("restore %s: %s" % (name, detail))
-    before_cfg = before_state.get("config") if isinstance(before_state.get("config"), dict) else {}
-    before_raw = str(before_cfg[config.DESKTOP_ACCESS_KEY]) if config.DESKTOP_ACCESS_KEY in before_cfg else None
+    before_flag = _config_raw(before_state, config.DESKTOP_ACCESS_KEY)
     if flag_attempted:
-        if before_raw is None:
+        if before_flag is None:
             ok, detail = _incus_result(
                 ["config", "unset", container, config.DESKTOP_ACCESS_KEY])
         else:
             ok, detail = _incus_result(
                 ["config", "set", container,
-                 "%s=%s" % (config.DESKTOP_ACCESS_KEY, before_raw)])
+                 "%s=%s" % (config.DESKTOP_ACCESS_KEY, before_flag)])
         if not ok:
             action_errors.append("restore desktop access flag: %s" % detail)
+    before_tracking = _config_raw(before_state, config.DESKTOP_DEVICES_KEY)
+    if tracking_attempted:
+        if before_tracking is None:
+            ok, detail = _incus_result(
+                ["config", "unset", container, config.DESKTOP_DEVICES_KEY])
+        else:
+            ok, detail = _incus_result(
+                ["config", "set", container,
+                 "%s=%s" % (config.DESKTOP_DEVICES_KEY, before_tracking)])
+        if not ok:
+            action_errors.append("restore desktop device tracking: %s" % detail)
     fresh = _container_state(container)
     issues = []
     if not fresh.get("exists"):
@@ -789,11 +851,15 @@ def _rollback_enable_desktop(container, before_state, attempted_adds,
                 issues.append("device %s is still attached" % name)
             elif before_snap[name] != fresh_snap[name]:
                 issues.append("device %s differs from its previous configuration" % name)
-        fresh_cfg = fresh.get("config") if isinstance(fresh.get("config"), dict) else {}
-        fresh_raw = str(fresh_cfg[config.DESKTOP_ACCESS_KEY]) if config.DESKTOP_ACCESS_KEY in fresh_cfg else None
-        if before_raw != fresh_raw:
+        fresh_flag = _config_raw(fresh, config.DESKTOP_ACCESS_KEY)
+        if before_flag != fresh_flag:
             issues.append(
-                "desktop access flag is %r (expected %r)" % (fresh_raw, before_raw))
+                "desktop access flag is %r (expected %r)" % (fresh_flag, before_flag))
+        fresh_tracking = _config_raw(fresh, config.DESKTOP_DEVICES_KEY)
+        if before_tracking != fresh_tracking:
+            issues.append(
+                "desktop device tracking is %r (expected %r)"
+                % (fresh_tracking, before_tracking))
     return issues, action_errors
 
 
@@ -813,12 +879,15 @@ def _set_box_desktop_access(container, enabled):
             )
         legacy_owned = [name for name in owned
                         if name in config.LEGACY_DESKTOP_DEVICE_NAMES]
-        if was_enabled and _desktop_devices_match(state, specs) and not legacy_owned:
+        if (was_enabled and _desktop_devices_match(state, specs)
+                and not legacy_owned
+                and _tracked_desktop_device_names(state) == list(config.DESKTOP_DEVICE_NAMES)):
             return True
         before_devices = _desktop_local_devices(state)
         attempted_adds = []
         removed_devices = []
         flag_attempted = False
+        tracking_attempted = False
         try:
             for role in config.DESKTOP_DEVICE_ROLES:
                 managed = config.DESKTOP_DEVICE_PREFIX + role
@@ -837,8 +906,18 @@ def _set_box_desktop_access(container, enabled):
                             % (legacy, container, detail)
                         )
                     removed_devices.append((legacy, before_devices[legacy]))
-                if isinstance(before_devices.get(managed), dict):
-                    continue
+                existing = before_devices.get(managed)
+                if isinstance(existing, dict):
+                    if _desktop_device_matches(existing, spec):
+                        continue
+                    ok, detail = _incus_result(
+                        ["config", "device", "remove", container, managed])
+                    if not ok:
+                        raise SandboxError(
+                            "failed to replace desktop device %s on %s: %s"
+                            % (managed, container, detail)
+                        )
+                    removed_devices.append((managed, existing))
                 attempted_adds.append(managed)
                 _add_local_desktop_device(container, managed, dtype, opts)
             if not was_enabled:
@@ -851,9 +930,20 @@ def _set_box_desktop_access(container, enabled):
                         "failed to enable desktop access on %s: %s"
                         % (container, detail)
                     )
+            if _tracked_desktop_device_names(state) != list(config.DESKTOP_DEVICE_NAMES):
+                tracking_attempted = True
+                ok, detail = _incus_result(
+                    ["config", "set", container,
+                     "%s=%s" % (config.DESKTOP_DEVICES_KEY, _desktop_tracking_value())])
+                if not ok:
+                    raise SandboxError(
+                        "failed to track desktop devices on %s: %s"
+                        % (container, detail)
+                    )
             fresh = _container_state(container)
             if (not _desktop_access_enabled(fresh)
-                    or not _desktop_devices_match(fresh, specs)):
+                    or not _desktop_devices_match(fresh, specs)
+                    or _tracked_desktop_device_names(fresh) != list(config.DESKTOP_DEVICE_NAMES)):
                 raise SandboxError(
                     "desktop access could not be verified on %s" % container)
             fresh_local = _desktop_local_devices(fresh)
@@ -870,7 +960,8 @@ def _set_box_desktop_access(container, enabled):
             return True
         except SandboxError as exc:
             issues, action_errors = _rollback_enable_desktop(
-                container, state, attempted_adds, removed_devices, flag_attempted)
+                container, state, attempted_adds, removed_devices,
+                flag_attempted, tracking_attempted)
             if issues:
                 message = (
                     "%s; partial cleanup on %s: %s"
@@ -892,6 +983,28 @@ def _set_box_desktop_access(container, enabled):
             ["config", "unset", container, config.DESKTOP_ACCESS_KEY])
         if not ok:
             command_errors.append("disable desktop access: %s" % detail)
+    fresh_pre = _container_state(container)
+    if fresh_pre.get("exists"):
+        remaining_owned = _local_desktop_device_names(fresh_pre)
+        remaining_managed = [
+            name for name in remaining_owned
+            if name in config.DESKTOP_DEVICE_NAMES
+        ]
+        current_tracking = _config_raw(state, config.DESKTOP_DEVICES_KEY)
+        if remaining_managed:
+            desired_tracking = ",".join(remaining_managed)
+            if current_tracking != desired_tracking:
+                ok, detail = _incus_result(
+                    ["config", "set", container,
+                     "%s=%s" % (config.DESKTOP_DEVICES_KEY, desired_tracking)])
+                if not ok:
+                    command_errors.append(
+                        "update desktop device tracking: %s" % detail)
+        elif current_tracking is not None:
+            ok, detail = _incus_result(
+                ["config", "unset", container, config.DESKTOP_DEVICES_KEY])
+            if not ok:
+                command_errors.append("clear desktop device tracking: %s" % detail)
     fresh = _container_state(container)
     issues = []
     if not fresh.get("exists"):
@@ -909,6 +1022,8 @@ def _set_box_desktop_access(container, enabled):
                 "desktop devices are still inherited from the profile: %s"
                 % ", ".join(inherited)
             )
+        if not remaining and _config_raw(fresh, config.DESKTOP_DEVICES_KEY) is not None:
+            issues.append("desktop device tracking was not cleared")
     if issues:
         message = (
             "failed to disable desktop access on %s: partial cleanup; %s"
@@ -932,7 +1047,8 @@ def _ensure_box_desktop_access(container, state=None):
         owned, _ = _desktop_local_ownership(state, specs)
         legacy_owned = [name for name in owned
                         if name in config.LEGACY_DESKTOP_DEVICE_NAMES]
-        if _desktop_devices_match(state, specs) and not legacy_owned:
+        if (_desktop_devices_match(state, specs) and not legacy_owned
+                and _tracked_desktop_device_names(state) == list(config.DESKTOP_DEVICE_NAMES)):
             return True
         return _set_box_desktop_access(container, True)
     if _local_desktop_device_names(state):
