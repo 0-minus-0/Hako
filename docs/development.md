@@ -410,8 +410,14 @@ container/cloud-init phases.
   (replacing stale tracked endpoints), maintains/clears
   `user.hako.desktop_devices`, and uses transactional rollback that checks every
   command result and reads back host state including devices, flag and tracking;
-  if rollback or disable leaves devices/flag/tracking behind, it raises an
-  explicit partial-cleanup error naming what remains (surfaced in the UI).
+  rollback only removes devices whose add command actually succeeded, preserving
+  unrelated devices that appeared concurrently. Inherited profile desktop
+  devices are rejected before enabling and after read-back. If rollback or
+  disable leaves devices/flag/tracking behind, it raises an explicit
+  partial-cleanup error naming what remains (surfaced in the UI). Tests include
+  stateful failure injection at every enable/disable command step, partial
+  cleanup/retry recovery, crash leftovers, canonical tracking, and admin-device
+  preservation.
   `_ensure_box_desktop_access()` reconciles before box start/install, removing
   owned local devices unless explicitly enabled and rejecting desktop devices
   inherited from the shared profile. `_agent_row()` and `_resource_boxes()`

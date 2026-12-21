@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.10 — 2026-12-21
+
+### Security
+- **Desktop access state-machine hardening.** Rollback now removes only devices whose add command actually succeeded, so a failed add cannot delete an unrelated device that appeared under a reserved name; leftover differences are surfaced as partial cleanup. Enabling and startup reconciliation reject desktop devices inherited from the shared `hako-agent` profile both before mutation and after read-back. Disable tracking updates use the fresh pre-cleanup read-back, and ownership checks reuse the captured session specs consistently. Added stateful failure-injection tests for every enable and disable command step, crash-leftover cleanup, partial-disable retry across old endpoints, unordered tracking canonicalization, inherited-profile blocking and round-trip admin-device preservation (135 tests pass).
+
 ## 1.2.9 — 2026-12-21
 
 ### Security

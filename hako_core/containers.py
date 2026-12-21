@@ -742,8 +742,8 @@ def _desktop_devices_match(state, specs):
     return True
 
 
-def _local_desktop_device_names(state):
-    owned, _ = _desktop_local_ownership(state)
+def _local_desktop_device_names(state, specs=None):
+    owned, _ = _desktop_local_ownership(state, specs)
     return owned
 
 
@@ -803,11 +803,11 @@ def _restore_local_device(container, name, dev):
     )
 
 
-def _rollback_enable_desktop(container, before_state, attempted_adds,
+def _rollback_enable_desktop(container, before_state, added_devices,
                              removed_devices, flag_attempted,
                              tracking_attempted):
     action_errors = []
-    for name in attempted_adds:
+    for name in added_devices:
         ok, detail = _incus_result(["config", "device", "remove", container, name])
         if not ok:
             action_errors.append("remove %s: %s" % (name, detail))
@@ -871,6 +871,12 @@ def _set_box_desktop_access(container, enabled):
     specs = _desktop_device_specs()
     if enabled:
         was_enabled = _desktop_access_enabled(state)
+        inherited = _inherited_desktop_device_names(state, specs)
+        if inherited:
+            raise SandboxError(
+                "desktop devices are inherited from the hako-agent profile on %s (%s); "
+                "refresh the profile or restart the box" % (container, ", ".join(inherited))
+            )
         owned, conflicts = _desktop_local_ownership(state, specs)
         if conflicts:
             raise SandboxError(
@@ -884,7 +890,7 @@ def _set_box_desktop_access(container, enabled):
                 and _tracked_desktop_device_names(state) == list(config.DESKTOP_DEVICE_NAMES)):
             return True
         before_devices = _desktop_local_devices(state)
-        attempted_adds = []
+        added_devices = []
         removed_devices = []
         flag_attempted = False
         tracking_attempted = False
@@ -918,8 +924,8 @@ def _set_box_desktop_access(container, enabled):
                             % (managed, container, detail)
                         )
                     removed_devices.append((managed, existing))
-                attempted_adds.append(managed)
                 _add_local_desktop_device(container, managed, dtype, opts)
+                added_devices.append(managed)
             if not was_enabled:
                 flag_attempted = True
                 ok, detail = _incus_result(
@@ -946,6 +952,12 @@ def _set_box_desktop_access(container, enabled):
                     or _tracked_desktop_device_names(fresh) != list(config.DESKTOP_DEVICE_NAMES)):
                 raise SandboxError(
                     "desktop access could not be verified on %s" % container)
+            fresh_inherited = _inherited_desktop_device_names(fresh, specs)
+            if fresh_inherited:
+                raise SandboxError(
+                    "desktop devices are still inherited from the profile on %s: %s"
+                    % (container, ", ".join(fresh_inherited))
+                )
             fresh_local = _desktop_local_devices(fresh)
             leftover = [
                 name for name, spec in _legacy_desktop_name_specs(specs).items()
@@ -960,7 +972,7 @@ def _set_box_desktop_access(container, enabled):
             return True
         except SandboxError as exc:
             issues, action_errors = _rollback_enable_desktop(
-                container, state, attempted_adds, removed_devices,
+                container, state, added_devices, removed_devices,
                 flag_attempted, tracking_attempted)
             if issues:
                 message = (
@@ -985,12 +997,12 @@ def _set_box_desktop_access(container, enabled):
             command_errors.append("disable desktop access: %s" % detail)
     fresh_pre = _container_state(container)
     if fresh_pre.get("exists"):
-        remaining_owned = _local_desktop_device_names(fresh_pre)
+        remaining_owned = _local_desktop_device_names(fresh_pre, specs)
         remaining_managed = [
             name for name in remaining_owned
             if name in config.DESKTOP_DEVICE_NAMES
         ]
-        current_tracking = _config_raw(state, config.DESKTOP_DEVICES_KEY)
+        current_tracking = _config_raw(fresh_pre, config.DESKTOP_DEVICES_KEY)
         if remaining_managed:
             desired_tracking = ",".join(remaining_managed)
             if current_tracking != desired_tracking:
@@ -1012,7 +1024,7 @@ def _set_box_desktop_access(container, enabled):
     else:
         if _desktop_access_enabled(fresh):
             issues.append("desktop access flag is still set")
-        remaining = _local_desktop_device_names(fresh)
+        remaining = _local_desktop_device_names(fresh, specs)
         if remaining:
             issues.append(
                 "desktop devices are still attached: %s" % ", ".join(remaining))
@@ -1044,6 +1056,12 @@ def _ensure_box_desktop_access(container, state=None):
     desired = _desktop_access_enabled(state)
     specs = _desktop_device_specs()
     if desired:
+        inherited = _inherited_desktop_device_names(state, specs)
+        if inherited:
+            raise SandboxError(
+                "desktop devices are inherited from the hako-agent profile on %s (%s); "
+                "refresh the profile or restart the box" % (container, ", ".join(inherited))
+            )
         owned, _ = _desktop_local_ownership(state, specs)
         legacy_owned = [name for name in owned
                         if name in config.LEGACY_DESKTOP_DEVICE_NAMES]
@@ -1051,7 +1069,7 @@ def _ensure_box_desktop_access(container, state=None):
                 and _tracked_desktop_device_names(state) == list(config.DESKTOP_DEVICE_NAMES)):
             return True
         return _set_box_desktop_access(container, True)
-    if _local_desktop_device_names(state):
+    if _local_desktop_device_names(state, specs):
         return _set_box_desktop_access(container, False)
     inherited = _inherited_desktop_device_names(state, specs)
     if inherited:
